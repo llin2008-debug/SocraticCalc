@@ -2,19 +2,16 @@ import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   Calculator,
-  FlaskConical,
   Library,
   MessageSquare,
-  Send,
   Settings,
   Sparkles
 } from 'lucide-react';
-import { KatexSelfCheckCard } from './components/common/KatexSelfCheckCard';
+import { ChatWorkspace } from './components/chat/ChatWorkspace';
 import { SettingsModal } from './components/settings/SettingsModal';
 import {
   loadAppSettings,
-  saveAppSettings,
-  TUTOR_TONE_PRESETS
+  saveAppSettings
 } from './components/settings/settingsStorage';
 import type { AppSettings } from './types/settings';
 
@@ -50,10 +47,6 @@ export default function App() {
       }
     }));
   };
-
-  const activeToneLabel =
-    TUTOR_TONE_PRESETS.find((t) => t.id === settings.toneConfig.preset)?.label ??
-    '温和鼓励';
 
   return (
     <div className="flex min-h-[100dvh] w-full max-w-full flex-col bg-slate-50 text-slate-900">
@@ -148,115 +141,60 @@ export default function App() {
         </nav>
       </header>
 
-      {/* 主体内容区（严格 min-w-0 防止内部宽公式撑破移动端宽度） */}
-      <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-4 sm:py-4">
-        {activeTab === 'chat' && (
-          <>
-            <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm">
-              <div className="flex items-start gap-2.5">
-                <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-                  <FlaskConical className="h-4 w-4" />
+      {/* 主体内容区：解题对话自带底部固定输入栏，错题本与真题库保持独立容器 */}
+      {activeTab === 'chat' ? (
+        <ChatWorkspace
+          settings={settings}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      ) : (
+        <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-4 sm:py-4">
+          {activeTab === 'notebook' && (
+            <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                  <BookOpen className="h-5 w-5" />
                 </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-slate-900">
-                    当前运行模式：
-                    <span className={demoMode ? 'text-emerald-600' : 'text-indigo-600'}>
-                      {demoMode
-                        ? '免 Key 演示模式'
-                        : settings.modelConfig.model.trim()
-                          ? `真实模型（${settings.modelConfig.model.trim()}）`
-                          : '真实模型（待设置模型名）'}
-                    </span>
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                    当前语气：<span className="font-medium text-slate-700">{activeToneLabel}</span>
-                    {settings.toneConfig.customNote.trim()
-                      ? `（${settings.toneConfig.customNote.trim()}）`
-                      : ''}
-                    {' · '}真题关联：
-                    <span className="font-medium text-slate-700">
-                      {settings.enableRag ? '已开启' : '已关闭'}
-                    </span>
-                    。点击右上角齿轮可配置接口、测试连通性与调整语气。
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    错题本与 HTML 学案导出（模块占位）
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    成员 B 负责区域 · 契约类型{' '}
+                    <code className="rounded bg-slate-100 px-1">src/types/mistake.ts</code>{' '}
+                    已冻结
                   </p>
                 </div>
               </div>
-            </div>
+              <p className="mt-3 text-xs leading-relaxed text-slate-600">
+                后续步骤将在此接入本地错题持久化、学科/考点筛选、JSON 备份恢复，以及精简（1~2 题）/ 标准（3 题）/ 强化（5 题）三档可打印单文件 HTML 学案导出。
+              </p>
+            </section>
+          )}
 
-            <KatexSelfCheckCard />
-          </>
-        )}
-
-        {activeTab === 'notebook' && (
-          <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                <BookOpen className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  错题本与 HTML 学案导出（模块占位）
-                </h2>
-                <p className="text-xs text-slate-500">
-                  成员 B 负责区域 · 契约类型{' '}
-                  <code className="rounded bg-slate-100 px-1">src/types/mistake.ts</code>{' '}
-                  已冻结
-                </p>
+          {activeTab === 'rag' && (
+            <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+                  <Library className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    期末真题库与伪向量检索（模块占位）
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    契约类型 <code className="rounded bg-slate-100 px-1">src/types/rag.ts</code> 已冻结
+                  </p>
+                </div>
               </div>
-            </div>
-            <p className="mt-3 text-xs leading-relaxed text-slate-600">
-              后续步骤将在此接入本地错题持久化、学科/考点筛选、JSON 备份恢复，以及精简（1~2 题）/ 标准（3 题）/ 强化（5 题）三档可打印单文件 HTML 学案导出。
-            </p>
-          </section>
-        )}
-
-        {activeTab === 'rag' && (
-          <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                <Library className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  期末真题库与伪向量检索（模块占位）
-                </h2>
-                <p className="text-xs text-slate-500">
-                  契约类型 <code className="rounded bg-slate-100 px-1">src/types/rag.ts</code> 已冻结
-                </p>
-              </div>
-            </div>
-            <p className="mt-3 text-xs leading-relaxed text-slate-600">
-              后续步骤将在此支持高数 / 线代标准 Markdown 真题一键加载与导入、公式防截断切分，以及基于{' '}
-              <code className="rounded bg-slate-100 px-1">Intl.Segmenter(&apos;zh-CN&apos;)</code>{' '}
-              + 数学算子特征的实时检索调试台。
-            </p>
-          </section>
-        )}
-      </main>
-
-      {/* 解题对话页底部固定输入栏骨架（预留 safe-area-inset-bottom 安全距离） */}
-      {activeTab === 'chat' && (
-        <footer className="sticky bottom-0 z-10 w-full border-t border-slate-200/80 bg-white/95 backdrop-blur">
-          <div className="safe-bottom mx-auto w-full max-w-3xl px-3 pt-2.5 sm:px-4">
-            <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2">
-              <input
-                type="text"
-                disabled
-                aria-label="题目输入栏骨架"
-                placeholder="下一步将接入防剧透对话与题目截图粘贴…"
-                className="min-w-0 flex-1 bg-transparent text-sm text-slate-500 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed"
-              />
-              <button
-                type="button"
-                disabled
-                aria-label="发送（骨架占位）"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-200 text-slate-400 disabled:cursor-not-allowed"
-              >
-                <Send className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        </footer>
+              <p className="mt-3 text-xs leading-relaxed text-slate-600">
+                后续步骤将在此支持高数 / 线代标准 Markdown 真题一键加载与导入、公式防截断切分，以及基于{' '}
+                <code className="rounded bg-slate-100 px-1">Intl.Segmenter(&apos;zh-CN&apos;)</code>{' '}
+                + 数学算子特征的实时检索调试台。
+              </p>
+            </section>
+          )}
+        </main>
       )}
 
       <SettingsModal

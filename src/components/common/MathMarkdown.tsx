@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
@@ -64,17 +64,56 @@ export function preprocessMathMarkdown(raw: string): string {
  */
 export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className = '' }) => {
   const prepared = useMemo(() => preprocessMathMarkdown(content), [content]);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [hasOverflowMath, setHasOverflowMath] = useState(false);
+
+  useEffect(() => {
+    const root = containerRef.current;
+    if (!root) return;
+
+    const checkOverflow = () => {
+      const displayNodes = root.querySelectorAll<HTMLElement>('.katex-display');
+      let overflow = false;
+      displayNodes.forEach((node) => {
+        if (node.scrollWidth > node.clientWidth + 4) {
+          overflow = true;
+        }
+      });
+      setHasOverflowMath(overflow);
+    };
+
+    checkOverflow();
+    const rafId = window.requestAnimationFrame(checkOverflow);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(checkOverflow);
+      observer.observe(root);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+    };
+  }, [prepared]);
 
   return (
-    <div
-      className={`min-w-0 max-w-full break-words text-[15px] leading-relaxed text-slate-800 [&_p+p]:mt-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[13px] ${className}`}
-    >
-      <ReactMarkdown
-        remarkPlugins={[remarkMath]}
-        rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false }]]}
+    <div ref={containerRef} className="min-w-0 max-w-full">
+      <div
+        className={`min-w-0 max-w-full break-words text-[15px] leading-7 text-slate-800 [&_p+p]:mt-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[13px] ${className}`}
       >
-        {prepared}
-      </ReactMarkdown>
+        <ReactMarkdown
+          remarkPlugins={[remarkMath]}
+          rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false }]]}
+        >
+          {prepared}
+        </ReactMarkdown>
+      </div>
+      {hasOverflowMath && (
+        <p className="mt-1 text-right text-[11px] text-slate-400 select-none">
+          ↔ 宽公式/矩阵可左右滑动查看
+        </p>
+      )}
     </div>
   );
 };

@@ -26,16 +26,16 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     label: 'Google Gemini 兼容接口',
     shortLabel: 'Gemini 兼容',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
-    defaultModel: 'gemini-2.5-flash',
-    hint: 'OpenAI 兼容端点，建议模型 gemini-2.5-flash'
+    defaultModel: 'gemini-4-hydrogen',
+    hint: 'OpenAI 兼容端点，建议模型 gemini-4-hydrogen（或 gemini-3.8-flash）'
   },
   {
     id: 'deepseek',
     label: 'DeepSeek',
     shortLabel: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-chat',
-    hint: '官方接口，支持 deepseek-chat / deepseek-reasoner'
+    defaultModel: 'deepseek-flash',
+    hint: '官方接口，默认 deepseek-flash（原生支持识图）'
   },
   {
     id: 'custom',

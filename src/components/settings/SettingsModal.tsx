@@ -352,11 +352,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="text"
                   value={settings.modelConfig.model}
                   onChange={(e) => updateModelConfig({ model: e.target.value })}
-                  placeholder="例如 gemini-2.5-flash 或 deepseek-chat"
+                  placeholder="例如 gemini-4-hydrogen 或 deepseek-flash"
                   autoComplete="off"
                   spellCheck={false}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
                 />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  模型名随官方迭代更新，若测连报 404 可手动替换为最新模型 ID
+                </p>
               </div>
             </div>
 

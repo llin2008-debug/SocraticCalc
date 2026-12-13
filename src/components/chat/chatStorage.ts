@@ -1,0 +1,390 @@
+import {
+  DEFAULT_IMAGE_ONLY_PROMPT,
+  SOCRATIC_ACTION_TAGS,
+  stripReadyForQuizTag
+} from '../../lib/prompts/socratic';
+import type { ChatMessage, ChatMessageContentPart } from '../../services/llm';
+import type { SubjectType } from '../../types/rag';
+
+export const CHAT_SESSIONS_STORAGE_KEY = 'socraticcalc_chat_sessions_v1';
+export const CHAT_ACTIVE_SESSION_KEY = 'socraticcalc_active_session_id_v1';
+
+export type SocraticActionType = 'STRONG_HINT' | 'SHOW_STEP';
+
+export interface StoredChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  imageDataUrl?: string;
+  imageEvicted?: boolean;
+  actionType?: SocraticActionType;
+  readyForQuiz?: boolean;
+  isDemo?: boolean;
+  createdAt: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  subject: SubjectType;
+  messages: StoredChatMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LoadedChatState {
+  sessions: ChatSession[];
+  activeSessionId: string;
+}
+
+export interface SaveSessionsResult {
+  ok: boolean;
+  evictedOldImages: boolean;
+  errorMessage?: string;
+}
+
+export const SUBJECT_LABELS: Record<
+  SubjectType,
+  { full: string; short: string; defaultTitle: string }
+> = {
+  calculus: {
+    full: '高等数学',
+    short: '高数',
+    defaultTitle: '高等数学 · 新题引导'
+  },
+  linalg: {
+    full: '线性代数',
+    short: '线代',
+    defaultTitle: '线性代数 · 新题引导'
+  }
+};
+
+export function generateChatId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function createChatSession(params?: {
+  title?: string;
+  subject?: SubjectType;
+}): ChatSession {
+  const subject: SubjectType = params?.subject === 'linalg' ? 'linalg' : 'calculus';
+  const trimmedTitle = params?.title?.trim();
+  const now = new Date().toISOString();
+
+  return {
+    id: generateChatId('sess'),
+    title: trimmedTitle || SUBJECT_LABELS[subject].defaultTitle,
+    subject,
+    messages: [],
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+function isValidSubject(value: unknown): value is SubjectType {
+  return value === 'calculus' || value === 'linalg';
+}
+
+function normalizeMessage(raw: unknown): StoredChatMessage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Record<string, unknown>;
+  if (item.role !== 'user' && item.role !== 'assistant') return null;
+
+  const rawText = typeof item.text === 'string' ? item.text : '';
+  const actionType: SocraticActionType | undefined =
+    item.actionType === 'STRONG_HINT' || item.actionType === 'SHOW_STEP'
+      ? item.actionType
+      : undefined;
+
+  let text = rawText;
+  let readyForQuiz = typeof item.readyForQuiz === 'boolean' ? item.readyForQuiz : false;
+
+  if (item.role === 'assistant') {
+    const stripped = stripReadyForQuizTag(rawText);
+    text = stripped.cleanContent;
+    readyForQuiz = readyForQuiz || stripped.readyForQuiz;
+  }
+
+  return {
+    id: typeof item.id === 'string' && item.id ? item.id : generateChatId('msg'),
+    role: item.role,
+    text,
+    imageDataUrl:
+      typeof item.imageDataUrl === 'string' && item.imageDataUrl.startsWith('data:image/')
+        ? item.imageDataUrl
+        : undefined,
+    imageEvicted: item.imageEvicted === true ? true : undefined,
+    actionType,
+    readyForQuiz: readyForQuiz ? true : undefined,
+    isDemo: item.isDemo === true ? true : undefined,
+    createdAt:
+      typeof item.createdAt === 'string' && item.createdAt
+        ? item.createdAt
+        : new Date().toISOString()
+  };
+}
+
+function normalizeSession(raw: unknown): ChatSession | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const subject: SubjectType = isValidSubject(obj.subject) ? obj.subject : 'calculus';
+  const rawMessages = Array.isArray(obj.messages) ? obj.messages : [];
+  const messages = rawMessages
+    .map(normalizeMessage)
+    .filter((msg): msg is StoredChatMessage => msg !== null);
+
+  const now = new Date().toISOString();
+  const createdAt =
+    typeof obj.createdAt === 'string' && obj.createdAt ? obj.createdAt : now;
+  const updatedAt =
+    typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : createdAt;
+
+  return {
+    id: typeof obj.id === 'string' && obj.id ? obj.id : generateChatId('sess'),
+    title:
+      typeof obj.title === 'string' && obj.title.trim()
+        ? obj.title.trim()
+        : SUBJECT_LABELS[subject].defaultTitle,
+    subject,
+    messages,
+    createdAt,
+    updatedAt
+  };
+}
+
+export function loadChatSessions(): LoadedChatState {
+  if (typeof window === 'undefined') {
+    const initial = createChatSession({ subject: 'calculus' });
+    return { sessions: [initial], activeSessionId: initial.id };
+  }
+
+  try {
+    const raw = window.localStorage.getItem(CHAT_SESSIONS_STORAGE_KEY);
+    const savedActiveId = window.localStorage.getItem(CHAT_ACTIVE_SESSION_KEY);
+    if (!raw) {
+      const initial = createChatSession({ subject: 'calculus' });
+      return { sessions: [initial], activeSessionId: initial.id };
+    }
+
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) {
+      throw new Error('Invalid chat sessions structure');
+    }
+
+    const sessions = parsed
+      .map(normalizeSession)
+      .filter((s): s is ChatSession => s !== null);
+
+    if (sessions.length === 0) {
+      const initial = createChatSession({ subject: 'calculus' });
+      return { sessions: [initial], activeSessionId: initial.id };
+    }
+
+    const activeExists = savedActiveId && sessions.some((s) => s.id === savedActiveId);
+    return {
+      sessions,
+      activeSessionId: activeExists ? savedActiveId : sessions[0].id
+    };
+  } catch {
+    const initial = createChatSession({ subject: 'calculus' });
+    return { sessions: [initial], activeSessionId: initial.id };
+  }
+}
+
+function isQuotaExceededError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { name?: string; code?: number };
+  return (
+    err.name === 'QuotaExceededError' ||
+    err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    err.code === 22 ||
+    err.code === 1014
+  );
+}
+
+function stripImagesFromSession(
+  session: ChatSession,
+  preserveLatestImageCount: number
+): { session: ChatSession; strippedCount: number } {
+  let strippedCount = 0;
+  let keptCount = 0;
+
+  const reversedMessages = [...session.messages].reverse().map((msg) => {
+    if (!msg.imageDataUrl) return msg;
+    if (keptCount < preserveLatestImageCount) {
+      keptCount += 1;
+      return msg;
+    }
+    strippedCount += 1;
+    const { imageDataUrl: _removed, ...rest } = msg;
+    return {
+      ...rest,
+      imageEvicted: true
+    };
+  });
+
+  return {
+    session: {
+      ...session,
+      messages: reversedMessages.reverse()
+    },
+    strippedCount
+  };
+}
+
+/**
+ * 将会话列表持久化至 localStorage；遇到 QuotaExceededError 时阶梯清理历史图片保留全部文字，杜绝崩溃
+ */
+export function saveChatSessions(
+  sessions: ChatSession[],
+  activeSessionId: string
+): SaveSessionsResult {
+  if (typeof window === 'undefined') {
+    return { ok: true, evictedOldImages: false };
+  }
+
+  const tryWrite = (candidateSessions: ChatSession[]) => {
+    window.localStorage.setItem(
+      CHAT_SESSIONS_STORAGE_KEY,
+      JSON.stringify(candidateSessions)
+    );
+    window.localStorage.setItem(CHAT_ACTIVE_SESSION_KEY, activeSessionId);
+  };
+
+  try {
+    tryWrite(sessions);
+    return { ok: true, evictedOldImages: false };
+  } catch (firstError) {
+    if (!isQuotaExceededError(firstError)) {
+      return {
+        ok: false,
+        evictedOldImages: false,
+        errorMessage: '浏览器本地存储暂不可用，当前对话将保留在本次会话内存中。'
+      };
+    }
+
+    // 阶梯 1：优先剥离非当前会话中的历史附图，保留全部文字与当前会话图片
+    let totalStripped = 0;
+    const tier1Sessions = sessions.map((session) => {
+      if (session.id === activeSessionId) return session;
+      const res = stripImagesFromSession(session, 0);
+      totalStripped += res.strippedCount;
+      return res.session;
+    });
+
+    if (totalStripped > 0) {
+      try {
+        tryWrite(tier1Sessions);
+        return { ok: true, evictedOldImages: true };
+      } catch {
+        // 继续降级
+      }
+    }
+
+    // 阶梯 2：剥离当前会话早期历史附图，仅尽量保留最新 1 张图
+    const tier2Sessions = tier1Sessions.map((session) => {
+      if (session.id !== activeSessionId) return session;
+      const res = stripImagesFromSession(session, 1);
+      totalStripped += res.strippedCount;
+      return res.session;
+    });
+
+    try {
+      tryWrite(tier2Sessions);
+      return { ok: true, evictedOldImages: true };
+    } catch {
+      // 阶梯 3：剥离所有缓存附图，力保文字记录落盘不丢失
+      const tier3Sessions = tier2Sessions.map((session) => {
+        const res = stripImagesFromSession(session, 0);
+        return res.session;
+      });
+      try {
+        tryWrite(tier3Sessions);
+        return { ok: true, evictedOldImages: true };
+      } catch {
+        return {
+          ok: false,
+          evictedOldImages: true,
+          errorMessage: '浏览器本地存储空间已满，建议删除部分旧会话以继续持久化保存。'
+        };
+      }
+    }
+  }
+}
+
+/**
+ * 将本地会话消息转换为 llm.ts 所需的 OpenAI 兼容消息数组：
+ * - 无图用户消息严格保持纯 string 格式，确保兼容所有纯文本模型接口
+ * - 有图用户消息转为多模态 content 数组（text + image_url）
+ * - 纯图无文字时自动补全默认苏格拉底引导文本
+ */
+export function toApiChatMessages(
+  systemPrompt: string,
+  messages: StoredChatMessage[]
+): ChatMessage[] {
+  const apiMessages: ChatMessage[] = [{ role: 'system', content: systemPrompt }];
+
+  for (const msg of messages) {
+    if (msg.role === 'assistant') {
+      apiMessages.push({
+        role: 'assistant',
+        content: msg.text
+      });
+      continue;
+    }
+
+    const actionPrefix =
+      msg.actionType === 'STRONG_HINT'
+        ? `${SOCRATIC_ACTION_TAGS.STRONG_HINT}\n`
+        : msg.actionType === 'SHOW_STEP'
+          ? `${SOCRATIC_ACTION_TAGS.SHOW_STEP}\n`
+          : '';
+
+    const trimmedText = msg.text.trim();
+    let effectiveBody = trimmedText;
+    if (!effectiveBody) {
+      if (msg.imageDataUrl) {
+        effectiveBody = DEFAULT_IMAGE_ONLY_PROMPT;
+      } else if (msg.actionType === 'STRONG_HINT') {
+        effectiveBody = '我在这步卡住了，请给我一个当前步骤的强提示（不要直接给最终答案）。';
+      } else if (msg.actionType === 'SHOW_STEP') {
+        effectiveBody = '我还是不太会变形，请仅演示当前卡住的这一步，然后把下一步交给我算。';
+      } else {
+        effectiveBody = '请继续按苏格拉底方式引导我思考。';
+      }
+    }
+
+    const fullText = `${actionPrefix}${effectiveBody}`.trim();
+
+    if (msg.imageDataUrl) {
+      const parts: ChatMessageContentPart[] = [
+        { type: 'text', text: fullText },
+        {
+          type: 'image_url',
+          image_url: {
+            url: msg.imageDataUrl,
+            detail: 'auto'
+          }
+        }
+      ];
+      apiMessages.push({
+        role: 'user',
+        content: parts
+      });
+    } else {
+      apiMessages.push({
+        role: 'user',
+        content: fullText
+      });
+    }
+  }
+
+  return apiMessages;
+}
+
+export function sessionContainsImages(messages: StoredChatMessage[]): boolean {
+  return messages.some((msg) => Boolean(msg.imageDataUrl));
+}
