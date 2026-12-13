@@ -113,8 +113,47 @@ export function buildSocraticSystemPrompt({
 const READY_FOR_QUIZ_FENCED_REGEX =
   /```[a-zA-Z0-9_-]*[\r\n\s]*\[READY_FOR_QUIZ\][\r\n\s]*```/gi;
 
+const READY_FOR_QUIZ_UNCLOSED_FENCE_REGEX =
+  /```[a-zA-Z0-9_-]*[\r\n\s]*\[READY_FOR_QUIZ\][\r\n\s]*`{0,2}[ \t]*$/i;
+
 const READY_FOR_QUIZ_WRAPPED_REGEX =
   /(?:\*{1,3}|_{1,3}|`{1,3})?[ \t]*\[READY_FOR_QUIZ\][ \t]*(?:\*{1,3}|_{1,3}|`{1,3})?/gi;
+
+const TRAILING_PARTIAL_TAG_REGEX =
+  /(?:\r?\n[ \t]*)?(?:\*{1,3}|_{1,3}|`{1,3}(?:[a-zA-Z0-9_-]*[\r\n\s]+)?)?(\[[A-Za-z_]{0,15})(?:\][ \t]*(?:\*{1,3}|_{1,3}|`{1,3})?)?[ \t]*$/;
+
+const TRAILING_LONELY_WRAPPER_LINE_REGEX =
+  /\r?\n[ \t]*(?:\*{1,3}|_{1,3}|`{1,3}(?:[a-zA-Z0-9_-]*[\r\n\s]*)?)$/;
+
+/**
+ * 流式输出实时防标记闪烁处理器：
+ * 1. 立即剥离已经完整出现的 [READY_FOR_QUIZ]（含加粗/反引号/代码块包裹）
+ * 2. 暂隐末尾正在吐出的半截前缀碎片（如 `[`、`[READY`、`**[READY_FOR`、新行孤立 `**` / `` ``` ``），
+ *    确保用户在流式生成期间永远看不到内部英文标记在气泡末尾闪烁。
+ */
+export function sanitizeStreamingAssistantText(raw: string): string {
+  if (!raw) return '';
+
+  let text = raw
+    .replace(READY_FOR_QUIZ_FENCED_REGEX, '')
+    .replace(READY_FOR_QUIZ_UNCLOSED_FENCE_REGEX, '')
+    .replace(READY_FOR_QUIZ_WRAPPED_REGEX, '');
+
+  const partialMatch = text.match(TRAILING_PARTIAL_TAG_REGEX);
+  if (partialMatch) {
+    const candidatePrefix = partialMatch[1].toUpperCase();
+    if (READY_FOR_QUIZ_TAG.startsWith(candidatePrefix)) {
+      text = text.slice(0, text.length - partialMatch[0].length);
+    }
+  }
+
+  // 若新起一行仅吐出孤立的包裹前缀（如 `**` 或 `` ``` ``），先暂隐等待后续字符决定归属
+  if (TRAILING_LONELY_WRAPPER_LINE_REGEX.test(text)) {
+    text = text.replace(TRAILING_LONELY_WRAPPER_LINE_REGEX, '');
+  }
+
+  return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trimEnd();
+}
 
 /**
  * 识别并彻底剥离模型回复中的 [READY_FOR_QUIZ] 标记，
@@ -132,6 +171,7 @@ export function stripReadyForQuizTag(raw: string): StrippedQuizTagResult {
 
   const cleaned = raw
     .replace(READY_FOR_QUIZ_FENCED_REGEX, '')
+    .replace(READY_FOR_QUIZ_UNCLOSED_FENCE_REGEX, '')
     .replace(READY_FOR_QUIZ_WRAPPED_REGEX, '')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')

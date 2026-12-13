@@ -46,6 +46,7 @@ export interface StoredChatMessage {
   readyForQuiz?: boolean;
   isDemo?: boolean;
   isRemedial?: boolean;
+  stopped?: boolean;
   manualCollected?: boolean;
   ragCitations?: StoredRagCitation[];
   createdAt: string;
@@ -245,6 +246,7 @@ function normalizeMessage(raw: unknown): StoredChatMessage | null {
     readyForQuiz: readyForQuiz ? true : undefined,
     isDemo: item.isDemo === true ? true : undefined,
     isRemedial: item.isRemedial === true ? true : undefined,
+    stopped: item.stopped === true ? true : undefined,
     manualCollected: item.manualCollected === true ? true : undefined,
     ragCitations: normalizeRagCitations(item.ragCitations),
     createdAt:

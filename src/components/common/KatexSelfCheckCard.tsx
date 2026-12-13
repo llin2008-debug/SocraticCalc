@@ -19,7 +19,7 @@ export const KatexSelfCheckCard: React.FC = () => {
   return (
     <section
       aria-label="KaTeX 渲染自检卡片"
-      className="min-w-0 max-w-full rounded-2xl border border-blue-200/80 bg-white p-4 shadow-sm"
+      className="min-w-0 max-w-full rounded-2xl border border-indigo-200/80 bg-white p-4 shadow-sm"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <div className="flex min-w-0 items-center gap-2">

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, MessageSquare, Plus, Trash2, X } from 'lucide-react';
+import { Check, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { SubjectType } from '../../types/rag';
 import { SUBJECT_LABELS, type ChatSession } from './chatStorage';
 
@@ -10,6 +10,7 @@ export interface SessionDrawerProps {
   sendingSessionId: string | null;
   onSelectSession: (sessionId: string) => void;
   onCreateSession: (params: { title: string; subject: SubjectType }) => void;
+  onRenameSession: (sessionId: string, newTitle: string) => void;
   onDeleteSession: (sessionId: string) => void;
   onClose: () => void;
 }
@@ -34,22 +35,34 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
   sendingSessionId,
   onSelectSession,
   onCreateSession,
+  onRenameSession,
   onDeleteSession,
   onClose
 }) => {
   const [newSubject, setNewSubject] = useState<SubjectType>('calculus');
   const [newTitle, setNewTitle] = useState('');
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setEditingSessionId(null);
+      setEditingTitle('');
+      return;
+    }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (editingSessionId) {
+          setEditingSessionId(null);
+          setEditingTitle('');
+          return;
+        }
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  }, [editingSessionId, open, onClose]);
 
   if (!open) {
     return null;
@@ -67,6 +80,25 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
     });
     setNewTitle('');
     onClose();
+  };
+
+  const handleStartRename = (session: ChatSession) => {
+    setEditingSessionId(session.id);
+    setEditingTitle(session.title);
+  };
+
+  const handleCommitRename = (sessionId: string) => {
+    const trimmed = editingTitle.trim();
+    if (trimmed) {
+      onRenameSession(sessionId, trimmed);
+    }
+    setEditingSessionId(null);
+    setEditingTitle('');
+  };
+
+  const handleCancelRename = () => {
+    setEditingSessionId(null);
+    setEditingTitle('');
   };
 
   return (
@@ -171,6 +203,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
               {sortedSessions.map((session) => {
                 const isActive = session.id === activeSessionId;
                 const isGenerating = session.id === sendingSessionId;
+                const isEditing = session.id === editingSessionId;
                 const isFinished = session.messages.some(
                   (m) => m.role === 'assistant' && m.readyForQuiz
                 );
@@ -183,58 +216,123 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                         : 'border-slate-200/80 bg-white hover:border-slate-300'
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectSession(session.id);
-                        onClose();
-                      }}
-                      className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
-                    >
-                      <span
-                        className={`mt-0.5 inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
-                          session.subject === 'calculus'
-                            ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80'
-                            : 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200/80'
-                        }`}
+                    {isEditing ? (
+                      <form
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          handleCommitRename(session.id);
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-1.5"
                       >
-                        {SUBJECT_LABELS[session.subject].short}
-                      </span>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <p className="truncate text-xs font-semibold text-slate-900 sm:text-sm">
-                            {session.title}
-                          </p>
-                          {isActive && (
-                            <Check className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                          )}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-                          <span className="inline-flex items-center gap-1">
-                            <MessageSquare className="h-3 w-3 text-slate-400" />
-                            {session.messages.length} 条消息
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
+                            session.subject === 'calculus'
+                              ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80'
+                              : 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200/80'
+                          }`}
+                        >
+                          {SUBJECT_LABELS[session.subject].short}
+                        </span>
+                        <input
+                          type="text"
+                          value={editingTitle}
+                          onChange={(e) => setEditingTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              handleCancelRename();
+                            }
+                          }}
+                          autoFocus
+                          maxLength={40}
+                          aria-label="编辑会话标题"
+                          className="min-w-0 flex-1 rounded-xl border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+                        />
+                        <button
+                          type="submit"
+                          aria-label="保存重命名"
+                          title="保存标题"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white transition-colors hover:bg-indigo-700"
+                        >
+                          <Check className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="取消重命名"
+                          title="取消"
+                          onClick={handleCancelRename}
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectSession(session.id);
+                            onClose();
+                          }}
+                          className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                        >
+                          <span
+                            className={`mt-0.5 inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
+                              session.subject === 'calculus'
+                                ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80'
+                                : 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200/80'
+                            }`}
+                          >
+                            {SUBJECT_LABELS[session.subject].short}
                           </span>
-                          <span>{formatShortTime(session.updatedAt)}</span>
-                          {isGenerating && (
-                            <span className="font-medium text-indigo-600">生成中…</span>
-                          )}
-                          {isFinished && !isGenerating && (
-                            <span className="font-medium text-emerald-600">引导完成</span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
 
-                    <button
-                      type="button"
-                      aria-label={`删除会话：${session.title}`}
-                      title="删除会话"
-                      onClick={() => onDeleteSession(session.id)}
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <p className="truncate text-xs font-semibold text-slate-900 sm:text-sm">
+                                {session.title}
+                              </p>
+                              {isActive && (
+                                <Check className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                              )}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                              <span className="inline-flex items-center gap-1">
+                                <MessageSquare className="h-3 w-3 text-slate-400" />
+                                {session.messages.length} 条消息
+                              </span>
+                              <span>{formatShortTime(session.updatedAt)}</span>
+                              {isGenerating && (
+                                <span className="font-medium text-indigo-600">生成中…</span>
+                              )}
+                              {isFinished && !isGenerating && (
+                                <span className="font-medium text-emerald-600">引导完成</span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            aria-label={`重命名会话：${session.title}`}
+                            title="重命名会话"
+                            onClick={() => handleStartRename(session)}
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-indigo-50 hover:text-indigo-600"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`删除会话：${session.title}`}
+                            title="删除会话"
+                            onClick={() => onDeleteSession(session.id)}
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 );
               })}

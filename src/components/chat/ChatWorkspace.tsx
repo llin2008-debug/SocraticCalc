@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowDown,
   BookMarked,
   BookOpen,
   BookmarkCheck,
   BookmarkPlus,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  Copy,
   ImagePlus,
   Lightbulb,
   Loader2,
@@ -17,6 +20,7 @@ import {
   Send,
   SlidersHorizontal,
   Sparkles,
+  Square,
   StepForward,
   X,
   ZoomIn
@@ -31,6 +35,7 @@ import {
 } from '../../lib/prompts/quiz';
 import {
   buildSocraticSystemPrompt,
+  sanitizeStreamingAssistantText,
   stripReadyForQuizTag
 } from '../../lib/prompts/socratic';
 import {
@@ -41,7 +46,11 @@ import {
   DEFAULT_MIN_SCORE,
   retrieveExamChunks
 } from '../../lib/rag/retriever';
-import { LlmServiceError, sendChatCompletion } from '../../services/llm';
+import {
+  LlmServiceError,
+  sendChatCompletion,
+  sendChatCompletionStream
+} from '../../services/llm';
 import {
   addMistake,
   formatVariantQuizQuestionForMistake
@@ -108,15 +117,109 @@ interface ToastNoticeState {
   tone: 'emerald' | 'amber';
 }
 
-function buildAutoSessionTitle(text: string, fallback: string): string {
-  const plain = text
-    .replace(/\$\$[\s\S]*?\$\$/g, ' 公式 ')
-    .replace(/\$[^$\n]+?\$/g, ' 公式 ')
+interface StreamingDraftState {
+  id: string;
+  sessionId: string;
+  rawText: string;
+  isDemo: boolean;
+  isRemedial?: boolean;
+  ragCitations?: StoredRagCitation[];
+  relatedExamTitle?: string;
+}
+
+type AbortReason = 'user_stop' | 'session_switch' | 'session_delete' | 'unmount';
+
+const AUTO_TITLE_MAX_CHARS = 14;
+
+const DEFAULT_PLACEHOLDER_TITLES = new Set<string>([
+  SUBJECT_LABELS.calculus.defaultTitle,
+  SUBJECT_LABELS.linalg.defaultTitle,
+  '新会话',
+  '未命名会话',
+  '高等数学会话',
+  '线性代数会话',
+  '高数会话',
+  '线代会话',
+  '高等数学',
+  '线性代数'
+]);
+
+function isDefaultPlaceholderTitle(title: string, subject: SubjectType): boolean {
+  const trimmed = title.trim();
+  if (!trimmed) return true;
+  if (trimmed === SUBJECT_LABELS[subject].defaultTitle) return true;
+  return DEFAULT_PLACEHOLDER_TITLES.has(trimmed);
+}
+
+function buildAutoSessionTitle(
+  text: string,
+  fallback: string,
+  maxChars = AUTO_TITLE_MAX_CHARS
+): string {
+  const normalized = text
+    .replace(
+      /\\begin\{(?:pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|matrix|array)\}[\s\S]*?\\end\{(?:pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|matrix|array)\}/g,
+      ' 矩阵 '
+    )
+    .replace(/\$\$/g, ' ')
+    .replace(/\$/g, ' ')
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '$1/$2')
+    .replace(/\\int\b/g, '∫')
+    .replace(/\\sum\b/g, '∑')
+    .replace(/\\sqrt\b/g, '√')
+    .replace(/\\lim\b/g, 'lim')
+    .replace(/\\[a-zA-Z]+/g, ' ')
+    .replace(/[{}#>*`]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!plain) return fallback;
-  const chars = Array.from(plain);
-  return chars.length > 18 ? `${chars.slice(0, 18).join('')}…` : plain;
+
+  if (!normalized) return fallback;
+  const chars = Array.from(normalized);
+  return chars.length > maxChars
+    ? `${chars.slice(0, maxChars).join('')}…`
+    : normalized;
+}
+
+/**
+ * 复制文本至剪贴板，兼容非 HTTPS 局域网环境的降级方案（隐藏 textarea + execCommand）
+ */
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard &&
+    typeof window !== 'undefined' &&
+    window.isSecureContext
+  ) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // 降级到 execCommand
+    }
+  }
+
+  if (typeof document === 'undefined') return false;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.readOnly = true;
+  textarea.setAttribute('aria-hidden', 'true');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '-9999px';
+  textarea.style.left = '-9999px';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+
+  try {
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    document.body.removeChild(textarea);
+  }
 }
 
 function toStoredRagCitation(
@@ -256,18 +359,31 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [requestKind, setRequestKind] = useState<
     'chat' | 'quiz' | 'remedial' | null
   >(null);
+  const [streamingDraft, setStreamingDraft] =
+    useState<StreamingDraftState | null>(null);
   const [errorState, setErrorState] = useState<ScopedErrorState | null>(null);
   const [failedRemedial, setFailedRemedial] =
     useState<FailedRemedialContext | null>(null);
   const [toastNotice, setToastNotice] = useState<ToastNoticeState | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [expandedRagMsgIds, setExpandedRagMsgIds] = useState<
     Record<string, boolean>
   >({});
 
   const requestAbortRef = useRef<AbortController | null>(null);
+  const abortReasonRef = useRef<AbortReason | null>(null);
+  const streamingDraftRef = useRef<StreamingDraftState | null>(null);
+  const streamingRafRef = useRef<number | null>(null);
   const lockedQuizSessionsRef = useRef<Set<string>>(new Set());
   const consumedProblemIdRef = useRef<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const isProgrammaticScrollRef = useRef(false);
+  const programmaticScrollTimerRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const touchStartYRef = useRef<number | null>(null);
   const quizCardRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -305,28 +421,258 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   }, [sessions, activeSession.id]);
 
+  const clearStreamingDraft = useCallback(() => {
+    if (streamingRafRef.current !== null) {
+      window.cancelAnimationFrame(streamingRafRef.current);
+      streamingRafRef.current = null;
+    }
+    streamingDraftRef.current = null;
+    setStreamingDraft(null);
+  }, []);
+
+  const scheduleStreamingDraftFlush = useCallback(() => {
+    if (streamingRafRef.current !== null) return;
+    streamingRafRef.current = window.requestAnimationFrame(() => {
+      streamingRafRef.current = null;
+      const latest = streamingDraftRef.current;
+      setStreamingDraft(latest ? { ...latest } : null);
+    });
+  }, []);
+
+  const commitStoppedPartialDraft = useCallback(
+    (draft: StreamingDraftState | null) => {
+      if (!draft) return;
+      const cleanPartial = stripReadyForQuizTag(
+        sanitizeStreamingAssistantText(draft.rawText)
+      ).cleanContent.trim();
+      if (!cleanPartial) {
+        return;
+      }
+
+      const stoppedMsg: StoredChatMessage = {
+        id: draft.id,
+        role: 'assistant',
+        text: cleanPartial,
+        stopped: true,
+        isDemo: draft.isDemo ? true : undefined,
+        isRemedial: draft.isRemedial ? true : undefined,
+        ragCitations:
+          draft.ragCitations && draft.ragCitations.length > 0
+            ? draft.ragCitations
+            : undefined,
+        createdAt: new Date().toISOString()
+      };
+
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === draft.sessionId
+            ? {
+                ...session,
+                messages: [...session.messages, stoppedMsg],
+                ragContext:
+                  draft.ragCitations && draft.ragCitations.length > 0
+                    ? draft.ragCitations
+                    : session.ragContext,
+                relatedExamTitle:
+                  draft.relatedExamTitle ?? session.relatedExamTitle,
+                updatedAt: stoppedMsg.createdAt
+              }
+            : session
+        )
+      );
+    },
+    []
+  );
+
+  const abortActiveRequest = useCallback(
+    (reason: AbortReason) => {
+      const controller = requestAbortRef.current;
+      if (!controller) return;
+
+      abortReasonRef.current = reason;
+      requestAbortRef.current = null;
+      setSendingSessionId(null);
+      setRequestKind(null);
+
+      const draftSnapshot = streamingDraftRef.current;
+      clearStreamingDraft();
+
+      if (reason === 'user_stop' || reason === 'session_switch') {
+        commitStoppedPartialDraft(draftSnapshot);
+      }
+
+      if (
+        (reason === 'session_switch' || reason === 'user_stop') &&
+        requestKind === 'quiz' &&
+        sendingSessionId
+      ) {
+        const targetId = sendingSessionId;
+        setSessions((prev) =>
+          prev.map((session) =>
+            session.id === targetId && session.quizState?.status === 'loading'
+              ? { ...session, quizState: undefined }
+              : session
+          )
+        );
+      }
+
+      controller.abort();
+    },
+    [clearStreamingDraft, commitStoppedPartialDraft, requestKind, sendingSessionId]
+  );
+
   // 组件卸载时中止进行中的异步请求与提示定时器，防止内存泄漏与状态串台
   useEffect(() => {
     return () => {
+      abortReasonRef.current = 'unmount';
       requestAbortRef.current?.abort();
       requestAbortRef.current = null;
+      if (streamingRafRef.current !== null) {
+        window.cancelAnimationFrame(streamingRafRef.current);
+        streamingRafRef.current = null;
+      }
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
       }
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+      if (programmaticScrollTimerRef.current !== null) {
+        window.clearTimeout(programmaticScrollTimerRef.current);
+        programmaticScrollTimerRef.current = null;
+      }
     };
   }, []);
 
-  // 自动滚动至最新消息或变式卡片
+  const scrollPageToBottom = useCallback((behavior: ScrollBehavior) => {
+    if (typeof window === 'undefined') return;
+    const scroller = document.scrollingElement || document.documentElement;
+    isProgrammaticScrollRef.current = true;
+    if (programmaticScrollTimerRef.current !== null) {
+      window.clearTimeout(programmaticScrollTimerRef.current);
+    }
+    window.scrollTo({ top: scroller.scrollHeight, behavior });
+    programmaticScrollTimerRef.current = window.setTimeout(
+      () => {
+        isProgrammaticScrollRef.current = false;
+        programmaticScrollTimerRef.current = null;
+      },
+      behavior === 'smooth' ? 350 : 60
+    );
+  }, []);
+
+  // 监听用户滚动与触控手势：只要用户上滑看题即刻停止自动跟随，贴近底部再恢复
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (typeof window === 'undefined') return;
+    const getScroller = () =>
+      document.scrollingElement || document.documentElement;
+
+    lastScrollTopRef.current = getScroller().scrollTop;
+
+    const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY < -2) {
+        shouldAutoScrollRef.current = false;
+      }
+    };
+
+    const handleTouchStart = (event: TouchEvent) => {
+      touchStartYRef.current = event.touches[0]?.clientY ?? null;
+    };
+
+    const handleTouchMove = (event: TouchEvent) => {
+      if (touchStartYRef.current === null) return;
+      const currentY = event.touches[0]?.clientY ?? touchStartYRef.current;
+      // 手指向下拖动即页面向上回看历史消息
+      if (currentY - touchStartYRef.current > 8) {
+        shouldAutoScrollRef.current = false;
+      }
+    };
+
+    const handleTouchEnd = () => {
+      touchStartYRef.current = null;
+    };
+
+    const handleScroll = () => {
+      const scroller = getScroller();
+      const currentTop = scroller.scrollTop;
+      const distFromBottom =
+        scroller.scrollHeight - (currentTop + window.innerHeight);
+
+      if (!isProgrammaticScrollRef.current && currentTop < lastScrollTopRef.current - 6) {
+        shouldAutoScrollRef.current = false;
+      }
+
+      if (distFromBottom <= 80) {
+        shouldAutoScrollRef.current = true;
+        setShowScrollToBottom(false);
+      } else if (distFromBottom > 140) {
+        setShowScrollToBottom(true);
+      }
+
+      lastScrollTopRef.current = currentTop;
+    };
+
+    window.addEventListener('wheel', handleWheel, { passive: true });
+    window.addEventListener('touchstart', handleTouchStart, { passive: true });
+    window.addEventListener('touchmove', handleTouchMove, { passive: true });
+    window.addEventListener('touchend', handleTouchEnd, { passive: true });
+    window.addEventListener('scroll', handleScroll, { passive: true });
+
+    return () => {
+      window.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('touchstart', handleTouchStart);
+      window.removeEventListener('touchmove', handleTouchMove);
+      window.removeEventListener('touchend', handleTouchEnd);
+      window.removeEventListener('scroll', handleScroll);
+    };
+  }, []);
+
+  // 切换会话时重置跟随状态并定位至底部
+  useEffect(() => {
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+    const rafId = window.requestAnimationFrame(() => {
+      scrollPageToBottom('auto');
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeSession.id, scrollPageToBottom]);
+
+  // 智能自动跟随：仅当用户位于底部附近时才跟随滚动，流式输出使用 auto 避免高频 smooth 抢屏
+  useEffect(() => {
+    if (activeSession.messages.length === 0 && !streamingDraft) {
+      setShowScrollToBottom(false);
+      return;
+    }
+
+    if (shouldAutoScrollRef.current) {
+      const isActiveStream =
+        Boolean(streamingDraft) && streamingDraft?.sessionId === activeSession.id;
+      scrollPageToBottom(isActiveStream ? 'auto' : 'smooth');
+      return;
+    }
+
+    const scroller = document.scrollingElement || document.documentElement;
+    const distFromBottom =
+      scroller.scrollHeight - (scroller.scrollTop + window.innerHeight);
+    if (distFromBottom > 140) {
+      setShowScrollToBottom(true);
+    }
   }, [
     activeSession.id,
     activeSession.messages.length,
     activeSession.quizState?.status,
     activeSession.quizState?.selectedOption,
-    sendingSessionId === activeSession.id
+    streamingDraft,
+    scrollPageToBottom
   ]);
+
+  const handleScrollToBottomClick = useCallback(() => {
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+    scrollPageToBottom('smooth');
+  }, [scrollPageToBottom]);
 
   // 自动伸缩输入文本框高度
   useEffect(() => {
@@ -342,6 +688,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const demoMode = settings.modelConfig.demoMode;
   const isSendingAny = sendingSessionId !== null;
   const isActiveSessionSending = sendingSessionId === activeSession.id;
+  const activeStreamingDraft =
+    streamingDraft && streamingDraft.sessionId === activeSession.id
+      ? streamingDraft
+      : null;
+  const showStopButton =
+    isActiveSessionSending &&
+    (requestKind === 'chat' || requestKind === 'remedial');
   const activeError =
     errorState && errorState.sessionId === activeSession.id ? errorState : null;
   const hasAssistantReply = activeSession.messages.some(
@@ -379,6 +732,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       const controller = new AbortController();
       requestAbortRef.current = controller;
+      abortReasonRef.current = null;
       setSendingSessionId(targetSessionId);
       setRequestKind('chat');
       setErrorState((prev) => (prev?.sessionId === targetSessionId ? null : prev));
@@ -386,14 +740,38 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         prev?.sessionId === targetSessionId ? null : prev
       );
 
+      const ragOutcome = resolveRagCitationsForTurn({
+        enableRag: settings.enableRag,
+        subject,
+        historySnapshot,
+        existingRagContext
+      });
+      const activeCitations = ragOutcome.citations;
+      const draftId = generateChatId('msg');
+
+      // 请求发出前即刻挂载流式占位气泡与 RAG 溯源条，流式过程仅修改内存态不频繁写 localStorage
+      const initialDraft: StreamingDraftState = {
+        id: draftId,
+        sessionId: targetSessionId,
+        rawText: '',
+        isDemo: settings.modelConfig.demoMode,
+        ragCitations: activeCitations.length > 0 ? activeCitations : undefined,
+        relatedExamTitle: ragOutcome.relatedExamTitle
+      };
+      streamingDraftRef.current = initialDraft;
+      setStreamingDraft(initialDraft);
+
+      const handleStreamDelta = (_delta: string, accumulated: string) => {
+        if (controller.signal.aborted) return;
+        if (streamingDraftRef.current?.id !== draftId) return;
+        streamingDraftRef.current = {
+          ...streamingDraftRef.current,
+          rawText: accumulated
+        };
+        scheduleStreamingDraftFlush();
+      };
+
       try {
-        const ragOutcome = resolveRagCitationsForTurn({
-          enableRag: settings.enableRag,
-          subject,
-          historySnapshot,
-          existingRagContext
-        });
-        const activeCitations = ragOutcome.citations;
         const ragHints = activeCitations.map((item) => {
           const tagLabel =
             item.matchedTags.length > 0
@@ -411,7 +789,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             toneConfig: settings.toneConfig,
             messages: historySnapshot,
             ragCitations: activeCitations,
-            signal: controller.signal
+            signal: controller.signal,
+            onDelta: handleStreamDelta
           });
           isDemoReply = true;
         } else {
@@ -421,12 +800,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             ragHints
           });
           const apiMessages = toApiChatMessages(systemPrompt, historySnapshot);
-          const response = await sendChatCompletion(
+          const response = await sendChatCompletionStream(
             settings.modelConfig,
             apiMessages,
             {
               temperature: 0.5,
-              signal: controller.signal
+              signal: controller.signal,
+              onDelta: handleStreamDelta
             }
           );
 
@@ -441,13 +821,25 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           isDemoReply = Boolean(response.isDemo);
         }
 
+        const draftSnapshot =
+          streamingDraftRef.current?.id === draftId
+            ? streamingDraftRef.current
+            : null;
+        if (streamingDraftRef.current?.id === draftId) {
+          clearStreamingDraft();
+        }
+
         if (controller.signal.aborted) {
+          const reason = abortReasonRef.current;
+          if (reason === 'user_stop' || reason === 'session_switch') {
+            commitStoppedPartialDraft(draftSnapshot);
+          }
           return;
         }
 
         const stripped = stripReadyForQuizTag(rawContent);
         const assistantMsg: StoredChatMessage = {
-          id: generateChatId('msg'),
+          id: draftId,
           role: 'assistant',
           text: stripped.cleanContent,
           readyForQuiz: stripped.readyForQuiz ? true : undefined,
@@ -457,7 +849,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           createdAt: new Date().toISOString()
         };
 
-        // 严格锁定 targetSessionId 精准写入，切换会话或已删除会话绝不串台
+        // 仅在流式结束时单次写入 sessions 触发 localStorage 落盘，严格锁定 targetSessionId 防串台
         setSessions((prev) =>
           prev.map((session) =>
             session.id === targetSessionId
@@ -476,10 +868,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           )
         );
       } catch (error) {
+        const draftSnapshot =
+          streamingDraftRef.current?.id === draftId
+            ? streamingDraftRef.current
+            : null;
+        if (streamingDraftRef.current?.id === draftId) {
+          clearStreamingDraft();
+        }
+
         if (
           controller.signal.aborted ||
           (error instanceof LlmServiceError && error.code === 'ABORTED')
         ) {
+          const reason = abortReasonRef.current;
+          if (reason === 'user_stop' || reason === 'session_switch') {
+            commitStoppedPartialDraft(draftSnapshot);
+          }
           return;
         }
 
@@ -508,12 +912,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       } finally {
         if (requestAbortRef.current === controller) {
           requestAbortRef.current = null;
+          abortReasonRef.current = null;
           setSendingSessionId(null);
           setRequestKind(null);
         }
       }
     },
-    [settings.enableRag, settings.modelConfig, settings.toneConfig]
+    [
+      clearStreamingDraft,
+      commitStoppedPartialDraft,
+      scheduleStreamingDraftFlush,
+      settings.enableRag,
+      settings.modelConfig,
+      settings.toneConfig
+    ]
   );
 
   // 响应真题库「去解题」一键跳转：新建对应学科与标题的会话，且仅带入纯净 questionText（严禁剧透解析/答案）
@@ -539,13 +951,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
 
     if (requestAbortRef.current) {
-      // 若另一会话正在请求，则先切到新建会话并把纯净题干填入输入框，不丢题
-      setSessions((prev) => [created, ...prev]);
-      setActiveSessionId(created.id);
-      setInputText(cleanQuestion);
-      setPendingImage(null);
-      setComposerNotice(null);
-      return;
+      // 若另一会话正在流式输出，先同步中止并安全释放锁防串台，再切到新建真题会话
+      abortActiveRequest('session_switch');
     }
 
     const userMsg: StoredChatMessage = {
@@ -572,7 +979,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       hydratedSession.subject,
       [userMsg]
     );
-  }, [executeAssistantRequest, onConsumePendingProblem, pendingExamProblem]);
+  }, [
+    abortActiveRequest,
+    executeAssistantRequest,
+    onConsumePendingProblem,
+    pendingExamProblem
+  ]);
 
   /**
    * 选错变式单选题后自动发起一次简短定向纠偏回复，并追加到对话流中
@@ -590,12 +1002,34 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       const controller = new AbortController();
       requestAbortRef.current = controller;
+      abortReasonRef.current = null;
       setSendingSessionId(targetSessionId);
       setRequestKind('remedial');
       setErrorState((prev) => (prev?.sessionId === targetSessionId ? null : prev));
       setFailedRemedial((prev) =>
         prev?.sessionId === targetSessionId ? null : prev
       );
+
+      const draftId = generateChatId('msg');
+      const initialDraft: StreamingDraftState = {
+        id: draftId,
+        sessionId: targetSessionId,
+        rawText: '',
+        isDemo: settings.modelConfig.demoMode,
+        isRemedial: true
+      };
+      streamingDraftRef.current = initialDraft;
+      setStreamingDraft(initialDraft);
+
+      const handleStreamDelta = (_delta: string, accumulated: string) => {
+        if (controller.signal.aborted) return;
+        if (streamingDraftRef.current?.id !== draftId) return;
+        streamingDraftRef.current = {
+          ...streamingDraftRef.current,
+          rawText: accumulated
+        };
+        scheduleStreamingDraftFlush();
+      };
 
       try {
         let remedialText = '';
@@ -607,7 +1041,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             toneConfig: settings.toneConfig,
             quiz,
             selectedOption,
-            signal: controller.signal
+            signal: controller.signal,
+            onDelta: handleStreamDelta
           });
           isDemoReply = true;
         } else {
@@ -616,12 +1051,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             selectedOption,
             settings.toneConfig
           );
-          const response = await sendChatCompletion(
+          const response = await sendChatCompletionStream(
             settings.modelConfig,
             remedialMessages,
             {
               temperature: 0.4,
-              signal: controller.signal
+              signal: controller.signal,
+              onDelta: handleStreamDelta
             }
           );
 
@@ -636,12 +1072,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           isDemoReply = Boolean(response.isDemo);
         }
 
+        const draftSnapshot =
+          streamingDraftRef.current?.id === draftId
+            ? streamingDraftRef.current
+            : null;
+        if (streamingDraftRef.current?.id === draftId) {
+          clearStreamingDraft();
+        }
+
         if (controller.signal.aborted) {
+          const reason = abortReasonRef.current;
+          if (reason === 'user_stop' || reason === 'session_switch') {
+            commitStoppedPartialDraft(draftSnapshot);
+          }
           return;
         }
 
         const remedialMsg: StoredChatMessage = {
-          id: generateChatId('msg'),
+          id: draftId,
           role: 'assistant',
           text: remedialText,
           isRemedial: true,
@@ -661,10 +1109,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           )
         );
       } catch (error) {
+        const draftSnapshot =
+          streamingDraftRef.current?.id === draftId
+            ? streamingDraftRef.current
+            : null;
+        if (streamingDraftRef.current?.id === draftId) {
+          clearStreamingDraft();
+        }
+
         if (
           controller.signal.aborted ||
           (error instanceof LlmServiceError && error.code === 'ABORTED')
         ) {
+          const reason = abortReasonRef.current;
+          if (reason === 'user_stop' || reason === 'session_switch') {
+            commitStoppedPartialDraft(draftSnapshot);
+          }
           return;
         }
 
@@ -685,12 +1145,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       } finally {
         if (requestAbortRef.current === controller) {
           requestAbortRef.current = null;
+          abortReasonRef.current = null;
           setSendingSessionId(null);
           setRequestKind(null);
         }
       }
     },
-    [settings.modelConfig, settings.toneConfig]
+    [
+      clearStreamingDraft,
+      commitStoppedPartialDraft,
+      scheduleStreamingDraftFlush,
+      settings.modelConfig,
+      settings.toneConfig
+    ]
   );
 
   /**
@@ -1058,6 +1525,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     [activeSession, showToast]
   );
 
+  const handleCopyMessage = useCallback(
+    async (msg: StoredChatMessage) => {
+      const cleanMarkdown = stripReadyForQuizTag(msg.text).cleanContent;
+      if (!cleanMarkdown) return;
+      const ok = await copyTextWithFallback(cleanMarkdown);
+      if (ok) {
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        setCopiedMsgId(msg.id);
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedMsgId(null);
+          copyTimerRef.current = null;
+        }, 1500);
+      } else {
+        showToast('当前环境暂不支持自动复制，请长按手动选择文本', 'amber');
+      }
+    },
+    [showToast]
+  );
+
   const handleImageFile = useCallback(async (file: File) => {
     setComposerNotice(null);
     setIsCompressingImage(true);
@@ -1104,15 +1592,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     };
 
     const nextMessages = [...targetSession.messages, userMsg];
-    const isDefaultTitle =
+    const shouldAutoName =
       targetSession.messages.length === 0 &&
-      targetSession.title === SUBJECT_LABELS[targetSession.subject].defaultTitle;
+      isDefaultPlaceholderTitle(targetSession.title, targetSession.subject);
 
-    const nextTitle = isDefaultTitle
+    const nextTitle = shouldAutoName
       ? trimmedText
-        ? buildAutoSessionTitle(trimmedText, targetSession.title)
+        ? buildAutoSessionTitle(trimmedText, targetSession.title, AUTO_TITLE_MAX_CHARS)
         : `${SUBJECT_LABELS[targetSession.subject].short}截图题引导`
       : targetSession.title;
+
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
 
     setSessions((prev) =>
       prev.map((session) =>
@@ -1154,6 +1645,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     };
 
     const nextMessages = [...targetSession.messages, userMsg];
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
     setSessions((prev) =>
       prev.map((session) =>
         session.id === targetSession.id
@@ -1191,6 +1684,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     };
 
     const nextMessages = [...targetSession.messages, userMsg];
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
 
     setSessions((prev) =>
       prev.map((session) =>
@@ -1231,6 +1726,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   };
 
   const handleCreateSession = (params: { title: string; subject: SubjectType }) => {
+    if (requestAbortRef.current) {
+      abortActiveRequest('session_switch');
+    }
     const created = createChatSession(params);
     setSessions((prev) => [created, ...prev]);
     setActiveSessionId(created.id);
@@ -1238,12 +1736,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setComposerNotice(null);
   };
 
+  const handleRenameSession = useCallback(
+    (sessionId: string, nextRawTitle: string) => {
+      const cleaned = Array.from(nextRawTitle.trim()).slice(0, 40).join('');
+      if (!cleaned) return;
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === sessionId ? { ...session, title: cleaned } : session
+        )
+      );
+    },
+    []
+  );
+
   const handleDeleteSession = (deletedId: string) => {
     if (sendingSessionId === deletedId) {
-      requestAbortRef.current?.abort();
-      requestAbortRef.current = null;
-      setSendingSessionId(null);
-      setRequestKind(null);
+      abortActiveRequest('session_delete');
     }
 
     lockedQuizSessionsRef.current.delete(deletedId);
@@ -1448,6 +1956,101 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   )
               );
 
+              const renderRagCitationsBar = (
+                msgId: string,
+                ragCitations: StoredRagCitation[]
+              ) => {
+                if (ragCitations.length === 0) return null;
+                const isRagExpanded = Boolean(expandedRagMsgIds[msgId]);
+                return (
+                  <div className="w-full max-w-[95%] sm:max-w-[88%]">
+                    <button
+                      type="button"
+                      aria-expanded={isRagExpanded}
+                      onClick={() =>
+                        setExpandedRagMsgIds((prev) => ({
+                          ...prev,
+                          [msgId]: !prev[msgId]
+                        }))
+                      }
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/75 px-2.5 py-1 text-[11px] font-medium text-indigo-700 transition-colors hover:bg-indigo-100/75"
+                    >
+                      <BookMarked className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                      <span className="truncate">
+                        已关联本地真题（{ragCitations.length} 条）
+                      </span>
+                      <span className="shrink-0 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                        最高 {Math.round(ragCitations[0].score * 100)}%
+                      </span>
+                      {isRagExpanded ? (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                      )}
+                    </button>
+
+                    {isRagExpanded && (
+                      <div className="mt-1.5 space-y-2 rounded-xl border border-slate-200/80 bg-white p-2.5 text-xs shadow-sm">
+                        {ragCitations.map((citation) => (
+                          <div
+                            key={citation.chunkId}
+                            className="rounded-lg border border-slate-100 bg-slate-50/70 p-2"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="min-w-0 break-words font-semibold text-slate-800">
+                                {citation.chunkTitle}
+                              </span>
+                              <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                匹配度 {Math.round(citation.score * 100)}%
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                              来源：{citation.docTitle}
+                              {citation.year ? ` · ${citation.year}` : ''} · 词法{' '}
+                              {citation.breakdown.lexicalScore.toFixed(2)} / 算子{' '}
+                              {citation.breakdown.mathScore.toFixed(2)} / 标签{' '}
+                              {citation.breakdown.tagScore.toFixed(2)}
+                            </p>
+                            {(citation.matchedOperators.length > 0 ||
+                              citation.matchedTags.length > 0) && (
+                              <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+                                {citation.matchedOperators.slice(0, 4).map((op) => (
+                                  <span
+                                    key={op}
+                                    className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-emerald-800"
+                                  >
+                                    算子 {op}
+                                  </span>
+                                ))}
+                                {citation.matchedTags.slice(0, 4).map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800"
+                                  >
+                                    #{tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            {citation.hintSummary && (
+                              <div className="mt-1.5 border-t border-slate-200/70 pt-1.5 text-[11px] text-slate-600">
+                                <span className="font-semibold text-amber-800">
+                                  防剧透思路方向：
+                                </span>
+                                <MathMarkdown
+                                  content={citation.hintSummary}
+                                  className="mt-0.5 text-[12px] leading-6 text-slate-700"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              };
+
               const renderQuizCardBlock = () =>
                 activeQuizState ? (
                   <div ref={quizCardRef} className="min-w-0 w-full">
@@ -1560,99 +2163,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       msg.readyForQuiz || stripped.readyForQuiz
                     );
                     const ragCitations = msg.ragCitations ?? [];
-                    const isRagExpanded = Boolean(expandedRagMsgIds[msg.id]);
 
                     return (
                       <React.Fragment key={msg.id}>
                         <div className="flex min-w-0 flex-col items-start gap-1.5">
                           {/* AI 气泡上方紧凑可折叠本地真题溯源轻标签（严禁展开完整答案剧透） */}
-                          {ragCitations.length > 0 && (
-                            <div className="w-full max-w-[95%] sm:max-w-[88%]">
-                              <button
-                                type="button"
-                                aria-expanded={isRagExpanded}
-                                onClick={() =>
-                                  setExpandedRagMsgIds((prev) => ({
-                                    ...prev,
-                                    [msg.id]: !prev[msg.id]
-                                  }))
-                                }
-                                className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/75 px-2.5 py-1 text-[11px] font-medium text-indigo-700 transition-colors hover:bg-indigo-100/75"
-                              >
-                                <BookMarked className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                                <span className="truncate">
-                                  已关联本地真题（{ragCitations.length} 条）
-                                </span>
-                                <span className="shrink-0 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                                  最高 {Math.round(ragCitations[0].score * 100)}%
-                                </span>
-                                {isRagExpanded ? (
-                                  <ChevronUp className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                                ) : (
-                                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                                )}
-                              </button>
-
-                              {isRagExpanded && (
-                                <div className="mt-1.5 space-y-2 rounded-xl border border-slate-200/80 bg-white p-2.5 text-xs shadow-sm">
-                                  {ragCitations.map((citation) => (
-                                    <div
-                                      key={citation.chunkId}
-                                      className="rounded-lg border border-slate-100 bg-slate-50/70 p-2"
-                                    >
-                                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                        <span className="min-w-0 break-words font-semibold text-slate-800">
-                                          {citation.chunkTitle}
-                                        </span>
-                                        <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                                          匹配度 {Math.round(citation.score * 100)}%
-                                        </span>
-                                      </div>
-                                      <p className="mt-0.5 truncate text-[10px] text-slate-500">
-                                        来源：{citation.docTitle}
-                                        {citation.year ? ` · ${citation.year}` : ''} · 词法{' '}
-                                        {citation.breakdown.lexicalScore.toFixed(2)} / 算子{' '}
-                                        {citation.breakdown.mathScore.toFixed(2)} / 标签{' '}
-                                        {citation.breakdown.tagScore.toFixed(2)}
-                                      </p>
-                                      {(citation.matchedOperators.length > 0 ||
-                                        citation.matchedTags.length > 0) && (
-                                        <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
-                                          {citation.matchedOperators.slice(0, 4).map((op) => (
-                                            <span
-                                              key={op}
-                                              className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-emerald-800"
-                                            >
-                                              算子 {op}
-                                            </span>
-                                          ))}
-                                          {citation.matchedTags.slice(0, 4).map((tag) => (
-                                            <span
-                                              key={tag}
-                                              className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800"
-                                            >
-                                              #{tag}
-                                            </span>
-                                          ))}
-                                        </div>
-                                      )}
-                                      {citation.hintSummary && (
-                                        <div className="mt-1.5 border-t border-slate-200/70 pt-1.5 text-[11px] text-slate-600">
-                                          <span className="font-semibold text-amber-800">
-                                            防剧透思路方向：
-                                          </span>
-                                          <MathMarkdown
-                                            content={citation.hintSummary}
-                                            className="mt-0.5 text-[12px] leading-6 text-slate-700"
-                                          />
-                                        </div>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          )}
+                          {renderRagCitationsBar(msg.id, ragCitations)}
 
                           <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-slate-200/80 bg-white px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
                             <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -1666,6 +2182,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 {msg.isRemedial && (
                                   <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200/80">
                                     定向纠偏
+                                  </span>
+                                )}
+                                {msg.stopped && (
+                                  <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                                    已停止生成
                                   </span>
                                 )}
                               </div>
@@ -1715,8 +2236,31 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               </div>
                             )}
 
-                            {/* 普通 AI 气泡底部轻量手动收藏按钮 */}
-                            <div className="mt-2.5 flex justify-end border-t border-slate-100 pt-2">
+                            {/* 已完成 AI 气泡底部快捷操作栏：复制与收藏至错题本整齐并排 */}
+                            <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-slate-100 pt-2">
+                              <button
+                                type="button"
+                                aria-label="复制含 LaTeX 的 Markdown 原文"
+                                onClick={() => void handleCopyMessage(msg)}
+                                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                                  copiedMsgId === msg.id
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                                }`}
+                              >
+                                {copiedMsgId === msg.id ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                    <span>已复制</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3.5 w-3.5 shrink-0" />
+                                    <span>复制</span>
+                                  </>
+                                )}
+                              </button>
+
                               <button
                                 type="button"
                                 disabled={Boolean(msg.manualCollected)}
@@ -1749,23 +2293,69 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
                   {/* 兜底：若 anchorMessageId 未命中已有消息，则在末尾渲染变式题卡片 */}
                   {!anchorMatched && renderQuizCardBlock()}
+                  {/* 实时流式 AI 气泡（RAG 溯源条即时挂载于气泡上方，流式期间隐藏内部标记与操作栏） */}
+                  {activeStreamingDraft && (() => {
+                    const safeStreamText = sanitizeStreamingAssistantText(
+                      activeStreamingDraft.rawText
+                    );
+                    const streamCitations = activeStreamingDraft.ragCitations ?? [];
+                    return (
+                      <div className="flex min-w-0 flex-col items-start gap-1.5">
+                        {renderRagCitationsBar(
+                          activeStreamingDraft.id,
+                          streamCitations
+                        )}
+                        <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-slate-200/80 bg-white px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-indigo-600 text-[10px] font-bold text-white">
+                                SC
+                              </span>
+                              <span className="text-xs font-semibold text-slate-700">
+                                苏格拉底助教
+                              </span>
+                              {activeStreamingDraft.isRemedial && (
+                                <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200/80">
+                                  定向纠偏
+                                </span>
+                              )}
+                              <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                生成中
+                              </span>
+                            </div>
+                            {activeStreamingDraft.isDemo && (
+                              <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                                演示剧本
+                              </span>
+                            )}
+                          </div>
+
+                          {safeStreamText ? (
+                            <div>
+                              <MathMarkdown content={safeStreamText} />
+                              <span
+                                aria-hidden="true"
+                                className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-indigo-500/80 align-middle"
+                              />
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-2 py-1 text-xs text-slate-500">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                              <span>
+                                {activeStreamingDraft.isRemedial
+                                  ? '正在针对所选误区生成定向纠偏…'
+                                  : '正在构思下一步防剧透引导…'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </>
               );
             })()}
-
-            {/* AI 生成中加载气泡（变式出题由卡片自带加载态呈现，避免重复转圈） */}
-            {isActiveSessionSending && requestKind !== 'quiz' && (
-              <div className="flex min-w-0 justify-start">
-                <div className="inline-flex items-center gap-2 rounded-2xl rounded-tl-md border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs text-slate-600 shadow-sm">
-                  <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-                  <span>
-                    {requestKind === 'remedial'
-                      ? '正在针对所选误区生成定向纠偏…'
-                      : '正在构思下一步防剧透引导…'}
-                  </span>
-                </div>
-              </div>
-            )}
 
             {/* 错误重试提示卡（仅当前会话可见） */}
             {activeError && (
@@ -1812,7 +2402,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       {/* 底部固定输入栏 + 防卡死快捷操作栏（适配 375px 屏与安全区） */}
       <footer className="sticky bottom-0 z-10 w-full border-t border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="safe-bottom mx-auto w-full max-w-3xl space-y-2 px-3 pt-2 sm:px-4">
+        <div className="safe-bottom relative mx-auto w-full max-w-3xl space-y-2 px-3 pt-2 sm:px-4">
+          {/* 用户上滑浏览历史时，在输入栏右上方浮现轻巧「回到底部」悬浮按钮 */}
+          {showScrollToBottom && activeSession.messages.length > 0 && (
+            <div className="pointer-events-none absolute right-3 -top-11 z-20 sm:right-4">
+              <button
+                type="button"
+                aria-label="回到底部"
+                onClick={handleScrollToBottomClick}
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur transition-all hover:border-indigo-300 hover:text-indigo-700"
+              >
+                <ArrowDown className="h-3.5 w-3.5 text-indigo-600" />
+                <span>回到底部</span>
+                {isActiveSessionSending && (
+                  <span
+                    aria-hidden="true"
+                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600"
+                  />
+                )}
+              </button>
+            </div>
+          )}
           {/* 错题本收录轻提示 */}
           {toastNotice && (
             <div
@@ -2005,19 +2615,31 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               className="max-h-28 min-w-0 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none"
             />
 
-            <button
-              type="button"
-              aria-label="发送消息"
-              disabled={!canSend}
-              onClick={handleSendMessage}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
-            >
-              {isActiveSessionSending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
-            </button>
+            {showStopButton ? (
+              <button
+                type="button"
+                aria-label="停止生成"
+                onClick={() => abortActiveRequest('user_stop')}
+                className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-rose-700"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                <span className="whitespace-nowrap">停止生成</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                aria-label="发送消息"
+                disabled={!canSend}
+                onClick={handleSendMessage}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+              >
+                {isActiveSessionSending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </button>
+            )}
           </div>
         </div>
       </footer>
@@ -2028,10 +2650,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         activeSessionId={activeSession.id}
         sendingSessionId={sendingSessionId}
         onSelectSession={(id) => {
+          if (id !== activeSession.id && requestAbortRef.current) {
+            abortActiveRequest('session_switch');
+          }
           setActiveSessionId(id);
           setComposerNotice(null);
         }}
         onCreateSession={handleCreateSession}
+        onRenameSession={handleRenameSession}
         onDeleteSession={handleDeleteSession}
         onClose={() => setDrawerOpen(false)}
       />

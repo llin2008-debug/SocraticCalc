@@ -33,6 +33,10 @@ export interface LlmRequestOptions {
   timeoutMs?: number;
 }
 
+export interface LlmStreamRequestOptions extends LlmRequestOptions {
+  onDelta?: (delta: string, accumulated: string) => void;
+}
+
 export interface LlmUsage {
   promptTokens?: number;
   completionTokens?: number;
@@ -88,6 +92,9 @@ export interface ConnectionTestOptions {
 
 interface RawOpenAIChoice {
   message?: {
+    content?: unknown;
+  };
+  delta?: {
     content?: unknown;
   };
 }
@@ -190,6 +197,188 @@ function createTimeoutSignal(timeoutMs: number, externalSignal?: AbortSignal) {
       }
     }
   };
+}
+
+/**
+ * 流式请求专用空闲超时控制器：
+ * 仅在等待响应头或连续 idleTimeoutMs 未收到任何新数据块时中止，
+ * 避免持续输出中的慢速推理模型因总耗时超过 30s 被误杀。
+ */
+function createIdleTimeoutSignal(
+  idleTimeoutMs: number,
+  externalSignal?: AbortSignal
+) {
+  const controller = new AbortController();
+  let didTimeout = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const schedule = () => {
+    clearTimer();
+    if (disposed || controller.signal.aborted) return;
+    timer = setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, idleTimeoutMs);
+  };
+
+  const onExternalAbort = () => {
+    clearTimer();
+    controller.abort();
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  schedule();
+
+  return {
+    signal: controller.signal,
+    touch: () => {
+      if (!disposed && !controller.signal.aborted) {
+        schedule();
+      }
+    },
+    isTimedOut: () => didTimeout,
+    cleanup: () => {
+      disposed = true;
+      clearTimer();
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+  };
+}
+
+function validateModelConfigForRemote(config: ModelConfig): {
+  trimmedBaseUrl: string;
+  trimmedModel: string;
+} {
+  const trimmedBaseUrl = config.baseUrl.trim();
+  const trimmedModel = config.model.trim();
+  if (!trimmedBaseUrl || !trimmedModel) {
+    throw new LlmServiceError(
+      'INVALID_CONFIG',
+      '请先在设置中填写 Base URL 与 Model Name，或开启免 Key 演示模式。'
+    );
+  }
+
+  let parsedBaseUrl: URL;
+  try {
+    parsedBaseUrl = new URL(trimmedBaseUrl);
+  } catch {
+    throw new LlmServiceError(
+      'INVALID_CONFIG',
+      'Base URL 格式无效，请填写以 http:// 或 https:// 开头的完整地址。'
+    );
+  }
+
+  if (parsedBaseUrl.protocol !== 'http:' && parsedBaseUrl.protocol !== 'https:') {
+    throw new LlmServiceError(
+      'INVALID_CONFIG',
+      'Base URL 仅支持 http:// 或 https:// 协议。'
+    );
+  }
+
+  return { trimmedBaseUrl, trimmedModel };
+}
+
+function parseUsageFromRaw(
+  rawUsage: RawOpenAIResponse['usage']
+): LlmUsage | undefined {
+  if (!rawUsage) return undefined;
+  return {
+    promptTokens: rawUsage.prompt_tokens,
+    completionTokens: rawUsage.completion_tokens,
+    totalTokens: rawUsage.total_tokens
+  };
+}
+
+interface SseLineState {
+  accumulated: string;
+  resolvedModel: string;
+  hasChoices: boolean;
+  usage?: LlmUsage;
+  done: boolean;
+}
+
+function consumeSingleSseLine(
+  rawLine: string,
+  state: SseLineState,
+  apiKey: string | undefined,
+  httpStatus: number,
+  onDelta?: (delta: string, accumulated: string) => void
+): void {
+  const line = rawLine.replace(/\r$/, '').trimStart();
+  if (!line || line.startsWith(':')) {
+    return;
+  }
+  if (!line.startsWith('data:')) {
+    return;
+  }
+
+  const payload = line.slice(5).trim();
+  if (!payload) {
+    return;
+  }
+  if (payload === '[DONE]') {
+    state.done = true;
+    return;
+  }
+
+  let parsed: RawOpenAIResponse | unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    // 容忍部分网关偶发非 JSON 注释帧，继续消费后续合法数据块
+    return;
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    return;
+  }
+
+  const record = parsed as RawOpenAIResponse;
+  const hasChoicesInFrame =
+    Array.isArray(record.choices) && record.choices.length > 0;
+
+  if (record.error && !hasChoicesInFrame) {
+    const upstreamMsg = extractUpstreamErrorMessage(record, payload);
+    throw buildFriendlyHttpError(httpStatus >= 400 ? httpStatus : 502, upstreamMsg, apiKey);
+  }
+
+  if (typeof record.model === 'string' && record.model.trim()) {
+    state.resolvedModel = record.model.trim();
+  }
+  if (record.usage) {
+    state.usage = parseUsageFromRaw(record.usage);
+  }
+
+  if (hasChoicesInFrame) {
+    state.hasChoices = true;
+    const firstChoice = record.choices?.[0];
+    const rawDelta =
+      firstChoice?.delta !== undefined
+        ? firstChoice.delta.content
+        : firstChoice?.message?.content;
+    const deltaText = extractTextContent(rawDelta);
+    if (deltaText.length > 0) {
+      state.accumulated += deltaText;
+      onDelta?.(deltaText, state.accumulated);
+    }
+  }
 }
 
 function extractUpstreamErrorMessage(parsed: unknown, fallbackRaw: string): string {
@@ -303,31 +492,7 @@ export async function sendChatCompletion(
     };
   }
 
-  const trimmedBaseUrl = config.baseUrl.trim();
-  const trimmedModel = config.model.trim();
-  if (!trimmedBaseUrl || !trimmedModel) {
-    throw new LlmServiceError(
-      'INVALID_CONFIG',
-      '请先在设置中填写 Base URL 与 Model Name，或开启免 Key 演示模式。'
-    );
-  }
-
-  let parsedBaseUrl: URL;
-  try {
-    parsedBaseUrl = new URL(trimmedBaseUrl);
-  } catch {
-    throw new LlmServiceError(
-      'INVALID_CONFIG',
-      'Base URL 格式无效，请填写以 http:// 或 https:// 开头的完整地址。'
-    );
-  }
-
-  if (parsedBaseUrl.protocol !== 'http:' && parsedBaseUrl.protocol !== 'https:') {
-    throw new LlmServiceError(
-      'INVALID_CONFIG',
-      'Base URL 仅支持 http:// 或 https:// 协议。'
-    );
-  }
+  const { trimmedBaseUrl, trimmedModel } = validateModelConfigForRemote(config);
 
   if (isCapacitorNative()) {
     // TODO(Capacitor): 接入 @capacitor/core 的 CapacitorHttp.post 直连上游接口，绕开 WebView 跨域限制
@@ -409,14 +574,228 @@ export async function sendChatCompletion(
     content,
     model: openAiBody.model || trimmedModel,
     hasChoices,
-    usage: openAiBody.usage
-      ? {
-          promptTokens: openAiBody.usage.prompt_tokens,
-          completionTokens: openAiBody.usage.completion_tokens,
-          totalTokens: openAiBody.usage.total_tokens
-        }
-      : undefined
+    usage: parseUsageFromRaw(openAiBody.usage)
   };
+}
+
+/**
+ * 大模型 SSE 流式对话请求统一收口层：
+ * - 支持标准 OpenAI `stream: true` 逐块回调 onDelta(delta, accumulated) 与 AbortSignal 即时中止
+ * - 采用空闲超时机制（收到响应头或任意 chunk 即重置计时），避免慢速推理模型因总耗时超 30s 被误杀
+ * - 若第三方兼容接口忽略 stream: true 直接返回 application/json，自动平滑降级解析完整回复绝不报错
+ */
+export async function sendChatCompletionStream(
+  config: ModelConfig,
+  messages: ChatMessage[],
+  options: LlmStreamRequestOptions = {}
+): Promise<LlmResponse> {
+  if (config.demoMode) {
+    const demoText =
+      '【免 Key 演示模式】已启用统一流式服务层接口。';
+    options.onDelta?.(demoText, demoText);
+    return {
+      content: demoText,
+      model: config.model || 'demo-socratic-v1',
+      isDemo: true,
+      hasChoices: true
+    };
+  }
+
+  const { trimmedBaseUrl, trimmedModel } = validateModelConfigForRemote(config);
+
+  if (isCapacitorNative()) {
+    // TODO(Capacitor): 原生环境按需走 CapacitorHttp 或原生流式插件
+  }
+
+  const idleTimeoutMs = options.timeoutMs ?? DEFAULT_CHAT_TIMEOUT_MS;
+  const { signal, touch, isTimedOut, cleanup } = createIdleTimeoutSignal(
+    idleTimeoutMs,
+    options.signal
+  );
+
+  const state: SseLineState = {
+    accumulated: '',
+    resolvedModel: trimmedModel,
+    hasChoices: false,
+    done: false
+  };
+
+  try {
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream, application/json'
+      },
+      signal,
+      body: JSON.stringify({
+        baseUrl: trimmedBaseUrl,
+        apiKey: config.apiKey,
+        model: trimmedModel,
+        messages,
+        temperature: options.temperature,
+        max_tokens: options.maxTokens,
+        top_p: options.topP,
+        stream: true,
+        response_format: options.responseFormat
+      })
+    });
+
+    // 响应头已到达，重置空闲超时计时器
+    touch();
+
+    if (!response.ok) {
+      const rawErrText = await response.text();
+      let parsedErr: unknown;
+      try {
+        parsedErr = rawErrText ? JSON.parse(rawErrText) : {};
+      } catch {
+        throw buildFriendlyHttpError(response.status, rawErrText, config.apiKey);
+      }
+      const upstreamMsg = extractUpstreamErrorMessage(parsedErr, rawErrText);
+      throw buildFriendlyHttpError(response.status, upstreamMsg, config.apiKey);
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    const isSseStream = contentType.includes('text/event-stream') && Boolean(response.body);
+
+    if (!isSseStream) {
+      // 平滑降级：第三方接口忽略 stream: true 返回普通 JSON（或误标 text/plain 的整段 SSE）
+      const rawText = await response.text();
+      touch();
+
+      if (rawText.trimStart().startsWith('data:')) {
+        const lines = rawText.split('\n');
+        for (const line of lines) {
+          consumeSingleSseLine(
+            line,
+            state,
+            config.apiKey,
+            response.status,
+            options.onDelta
+          );
+          if (state.done) break;
+        }
+        return {
+          content: state.accumulated,
+          model: state.resolvedModel,
+          hasChoices: state.hasChoices,
+          usage: state.usage
+        };
+      }
+
+      let parsed: RawOpenAIResponse | unknown;
+      try {
+        parsed = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new LlmServiceError(
+          'INVALID_RESPONSE',
+          `接口返回了非 JSON / SSE 内容（HTTP ${response.status}），请确认 Base URL 指向 OpenAI 兼容接口。`,
+          response.status
+        );
+      }
+
+      const openAiBody =
+        parsed && typeof parsed === 'object' ? (parsed as RawOpenAIResponse) : {};
+      const hasChoices =
+        Array.isArray(openAiBody.choices) && openAiBody.choices.length > 0;
+      const content = hasChoices
+        ? extractTextContent(openAiBody.choices?.[0]?.message?.content)
+        : '';
+
+      if (content.length > 0) {
+        options.onDelta?.(content, content);
+      }
+
+      return {
+        content,
+        model: openAiBody.model || trimmedModel,
+        hasChoices,
+        usage: parseUsageFromRaw(openAiBody.usage)
+      };
+    }
+
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let lineBuffer = '';
+
+    try {
+      while (!state.done) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        if (value && value.byteLength > 0) {
+          // 只要持续收到上游数据块（含思维链空 delta 或保活帧），重置空闲超时
+          touch();
+          lineBuffer += decoder.decode(value, { stream: true });
+
+          let newlineIdx = lineBuffer.indexOf('\n');
+          while (newlineIdx !== -1) {
+            const completeLine = lineBuffer.slice(0, newlineIdx);
+            lineBuffer = lineBuffer.slice(newlineIdx + 1);
+            consumeSingleSseLine(
+              completeLine,
+              state,
+              config.apiKey,
+              response.status,
+              options.onDelta
+            );
+            if (state.done) break;
+            newlineIdx = lineBuffer.indexOf('\n');
+          }
+        }
+      }
+
+      // 冲刷 UTF-8 解码器与末尾最后一行（无尾随换行符场景）
+      if (!state.done) {
+        lineBuffer += decoder.decode();
+        if (lineBuffer.length > 0) {
+          for (const tailLine of lineBuffer.split('\n')) {
+            consumeSingleSseLine(
+              tailLine,
+              state,
+              config.apiKey,
+              response.status,
+              options.onDelta
+            );
+            if (state.done) break;
+          }
+        }
+      }
+    } finally {
+      if (state.done || signal.aborted) {
+        await reader.cancel().catch(() => undefined);
+      }
+      reader.releaseLock();
+    }
+
+    return {
+      content: state.accumulated,
+      model: state.resolvedModel,
+      hasChoices: state.hasChoices,
+      usage: state.usage
+    };
+  } catch (error) {
+    if (error instanceof LlmServiceError) {
+      throw error;
+    }
+    if (isTimedOut()) {
+      const seconds = Math.max(1, Math.round(idleTimeoutMs / 1000));
+      throw new LlmServiceError(
+        'TIMEOUT',
+        `流式连接超时（超过 ${seconds} 秒未收到新数据），请检查网络代理或 Base URL 是否可达。`
+      );
+    }
+    if (isAbortLikeError(error) || options.signal?.aborted) {
+      throw new LlmServiceError('ABORTED', '已取消当前请求。');
+    }
+    throw new LlmServiceError(
+      'NETWORK',
+      '网络请求失败，无法连接到本地或云端转发接口（/api/chat）。'
+    );
+  } finally {
+    cleanup();
+  }
 }
 
 /**

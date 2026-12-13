@@ -58,6 +58,10 @@ interface VercelResponseLike {
   send: (body: unknown) => void;
   write: (chunk: unknown) => boolean;
   end: (chunk?: unknown) => void;
+  headersSent?: boolean;
+  writableEnded?: boolean;
+  flushHeaders?: () => void;
+  flush?: () => void;
 }
 
 class PayloadTooLargeError extends Error {
@@ -225,41 +229,107 @@ export default async function handler(
   const headers: Record<string, string> = {
     'Content-Type': 'application/json'
   };
+  if (body.stream === true) {
+    headers.Accept = 'text/event-stream, application/json';
+  }
   if (typeof body.apiKey === 'string' && body.apiKey.trim().length > 0) {
     headers.Authorization = `Bearer ${body.apiKey.trim()}`;
   }
+
+  const upstreamAbort = new AbortController();
+  const onClientClose = () => {
+    if (!res.writableEnded) {
+      upstreamAbort.abort();
+    }
+  };
+  req.on('close', onClientClose);
 
   try {
     const upstreamResponse = await fetch(targetUrl, {
       method: 'POST',
       headers,
-      body: JSON.stringify(upstreamPayload)
+      body: JSON.stringify(upstreamPayload),
+      signal: upstreamAbort.signal
     });
 
-    const contentType =
-      upstreamResponse.headers.get('content-type') || 'application/json; charset=utf-8';
+    const rawContentType = upstreamResponse.headers.get('content-type') || '';
+    const isSseResponse =
+      upstreamResponse.ok &&
+      rawContentType.toLowerCase().includes('text/event-stream');
+
+    if (isSseResponse) {
+      res.status(upstreamResponse.status);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+
+      if (upstreamResponse.body) {
+        const reader = upstreamResponse.body.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              res.write(Buffer.from(value));
+              res.flush?.();
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        if (!res.writableEnded) {
+          res.end();
+        }
+        return;
+      }
+
+      const fallbackSse = await upstreamResponse.text();
+      if (!res.writableEnded) {
+        res.end(fallbackSse);
+      }
+      return;
+    }
+
+    // 非 2xx 错误状态码，或上游忽略 stream: true 返回普通 JSON：原样透传状态码、Content-Type 与正文
+    const contentType = rawContentType || 'application/json; charset=utf-8';
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'no-store');
 
     if (upstreamResponse.body) {
       res.status(upstreamResponse.status);
       const reader = upstreamResponse.body.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          res.write(Buffer.from(value));
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            res.write(Buffer.from(value));
+          }
         }
+      } finally {
+        reader.releaseLock();
       }
-      res.end();
+      if (!res.writableEnded) {
+        res.end();
+      }
       return;
     }
 
     const fallbackText = await upstreamResponse.text();
     res.status(upstreamResponse.status).send(fallbackText);
   } catch (error) {
+    if (upstreamAbort.signal.aborted || res.headersSent) {
+      if (!res.writableEnded) {
+        res.end();
+      }
+      return;
+    }
     const message =
       error instanceof Error ? error.message : 'Upstream network request failed.';
     res.status(502).json({ error: `上游模型接口转发失败：${message}` });
+  } finally {
+    req.off('close', onClientClose);
   }
 }

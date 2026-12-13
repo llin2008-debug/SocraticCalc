@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 
@@ -8,13 +8,29 @@ interface MathMarkdownProps {
   className?: string;
 }
 
-const BARE_ENV_REGEX =
-  /\\begin\{(pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|matrix|array|cases|aligned|align\*?)\}[\s\S]*?\\end\{\1\}/g;
+const LATEX_ENV_NAMES =
+  'pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|matrix|smallmatrix|array|cases|rcases|aligned|align\\*?|gathered|gather\\*?|split';
+
+const BARE_ENV_REGEX = new RegExp(
+  `\\\\begin\\{(${LATEX_ENV_NAMES})\\}[\\s\\S]*?\\\\end\\{\\1\\}`,
+  'g'
+);
+
+const ENV_START_AT_REGEX = new RegExp(
+  `^\\\\begin\\{(${LATEX_ENV_NAMES})\\}`
+);
+
+const MULTILINE_SINGLE_DOLLAR_ENV_REGEX = new RegExp(
+  `(?<!\\\\)\\$([^$]*\\\\begin\\{(?:${LATEX_ENV_NAMES})\\}[\\s\\S]*?\\\\end\\{(?:${LATEX_ENV_NAMES})\\}[^$]*)\\$`,
+  'g'
+);
 
 const KNOWN_LATEX_CMD_SOURCE =
   '\\\\(?:d?frac|t?frac|sqrt|i?i?nt|oint|lim|sum|prod|ln|log|exp|sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|arcsec|sinh|cosh|tanh|operatorname|mathrm|mathbf|mathbb|mathcal|text|left|right|cdot|times|div|pm|mp|leq?|geq?|neq|approx|equiv|sim|to|rightarrow|Rightarrow|Leftrightarrow|infty|partial|nabla|forall|exists|in|notin|subset|subseteq|cup|cap|emptyset|alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|phi|varphi|chi|psi|omega|Delta|Gamma|Lambda|Omega|Phi|Pi|Psi|Sigma|Theta|Xi|vec|hat|bar|tilde|overline|underline|binom)(?![a-zA-Z])';
 
 const HAS_KNOWN_LATEX_CMD_REGEX = new RegExp(KNOWN_LATEX_CMD_SOURCE);
+const INCOMPLETE_TRAILING_CMD_REGEX =
+  /\\(?:d?frac|t?frac|sqrt|text|mathrm|mathbf|mathbb|mathcal|operatorname|overline|underline|vec|hat|bar|tilde|binom)$/;
 const CJK_OR_ZH_PUNCT_REGEX = /[\u4e00-\u9fff，。；：！？（）【】「」《》、]/;
 
 function isLeftMathPrefixChar(ch: string): boolean {
@@ -25,9 +41,222 @@ function isRightMathBodyChar(ch: string): boolean {
   return /[0-9a-zA-Z+\-=/<>|~^_|.,!']/.test(ch);
 }
 
+function formatInlineStreamingPreview(body: string): string {
+  const clean = body.trim();
+  if (!clean) return '';
+  if (!clean.includes('`')) {
+    return `\`${clean}\``;
+  }
+  return `\`\` ${clean} \`\``;
+}
+
+function formatBlockStreamingPreview(body: string): string {
+  const clean = body.trim();
+  if (!clean) return '';
+  const fence = clean.includes('```') ? '~~~~' : '```';
+  return `\n\n${fence}text\n${clean}\n${fence}\n\n`;
+}
+
+/**
+ * 保护常见矩阵/分段函数/对齐环境内的双反斜杠 `\\` 换行，
+ * 同时修复模型偶发把行尾 `\\` 漏写成单 `\` 的情况，并清理引用块残留的 `>` 前缀。
+ */
+function protectMathEnvironmentBody(rawLatex: string): string {
+  let normalized = rawLatex;
+
+  // 若整个公式块来自 Markdown 引用块且每行都带 `>` 前缀，剥离每行首 `>` 以防 KaTeX 解析异常
+  const lines = normalized.split('\n');
+  if (
+    lines.length > 1 &&
+    lines.every((line) => !line.trim() || /^\s*>/.test(line))
+  ) {
+    normalized = lines.map((line) => line.replace(/^\s*>\s?/, '')).join('\n');
+  }
+
+  // 在 pmatrix / bmatrix / vmatrix / cases / aligned 等环境内部保护行尾换行反斜杠
+  const envRegex = new RegExp(BARE_ENV_REGEX.source, 'g');
+  return normalized.replace(envRegex, (envBlock) =>
+    envBlock.replace(/(?<!\\)\\([ \t]*\n)/g, '\\\\$1')
+  );
+}
+
+function findUnescapedIndex(
+  text: string,
+  needle: string,
+  fromIndex: number
+): number {
+  let idx = text.indexOf(needle, fromIndex);
+  while (idx !== -1) {
+    let slashCount = 0;
+    let cursor = idx - 1;
+    while (cursor >= 0 && text[cursor] === '\\') {
+      slashCount += 1;
+      cursor -= 1;
+    }
+    if (slashCount % 2 === 0) {
+      return idx;
+    }
+    idx = text.indexOf(needle, idx + needle.length);
+  }
+  return -1;
+}
+
+function findClosingSingleDollar(text: string, fromIndex: number): number {
+  let idx = fromIndex;
+  let insideEnv = false;
+
+  while (idx < text.length) {
+    if (text[idx] === '\\') {
+      if (text.startsWith('\\begin{', idx)) {
+        insideEnv = true;
+      } else if (text.startsWith('\\end{', idx)) {
+        insideEnv = false;
+      }
+      idx += 2;
+      continue;
+    }
+
+    if (!insideEnv && text[idx] === '\n' && text[idx + 1] === '\n') {
+      return -1;
+    }
+
+    if (text[idx] === '$') {
+      if (text[idx + 1] === '$') {
+        idx += 2;
+        continue;
+      }
+      return idx;
+    }
+
+    idx += 1;
+  }
+
+  return -1;
+}
+
+/**
+ * 流式半截公式防炸保护：
+ * 当流式输出中途出现尚未闭合的 `$$`、`$`、`\[`、`\\(` 或 `\\begin{...}` 时，
+ * 将已闭合的前半段交由 KaTeX 正常渲染，将末尾未闭合半截公式平稳降级为柔和代码预览，
+ * 待闭合定界符到达后自动无缝切换为 KaTeX 印刷体，绝不白屏或报刺眼红字。
+ */
+function shieldUnclosedStreamingMathInSegment(segment: string): string {
+  if (!segment) return '';
+
+  let result = '';
+  let i = 0;
+
+  while (i < segment.length) {
+    // 跳过行内代码片段
+    if (segment[i] === '`') {
+      const endTick = segment.indexOf('`', i + 1);
+      if (endTick !== -1 && !segment.slice(i + 1, endTick).includes('\n')) {
+        result += segment.slice(i, endTick + 1);
+        i = endTick + 1;
+        continue;
+      }
+    }
+
+    // 保留转义美元符 \$
+    if (segment[i] === '\\' && segment[i + 1] === '$') {
+      result += '\\$';
+      i += 2;
+      continue;
+    }
+
+    // 块级 $$...$$
+    if (segment.startsWith('$$', i)) {
+      const closeIdx = findUnescapedIndex(segment, '$$', i + 2);
+      if (closeIdx !== -1) {
+        result += segment.slice(i, closeIdx + 2);
+        i = closeIdx + 2;
+        continue;
+      }
+      result += formatBlockStreamingPreview(segment.slice(i + 2));
+      return result;
+    }
+
+    // 块级 \[...\]
+    if (segment.startsWith('\\[', i)) {
+      const closeIdx = findUnescapedIndex(segment, '\\]', i + 2);
+      if (closeIdx !== -1) {
+        result += segment.slice(i, closeIdx + 2);
+        i = closeIdx + 2;
+        continue;
+      }
+      result += formatBlockStreamingPreview(segment.slice(i + 2));
+      return result;
+    }
+
+    // 行内 \(...\)
+    if (segment.startsWith('\\(', i)) {
+      const closeIdx = findUnescapedIndex(segment, '\\)', i + 2);
+      if (closeIdx !== -1) {
+        result += segment.slice(i, closeIdx + 2);
+        i = closeIdx + 2;
+        continue;
+      }
+      const tail = segment.slice(i + 2);
+      result += tail.includes('\n')
+        ? formatBlockStreamingPreview(tail)
+        : formatInlineStreamingPreview(tail);
+      return result;
+    }
+
+    // 单美元 $...$
+    if (segment[i] === '$') {
+      const closeIdx = findClosingSingleDollar(segment, i + 1);
+      if (closeIdx !== -1) {
+        result += segment.slice(i, closeIdx + 1);
+        i = closeIdx + 1;
+        continue;
+      }
+
+      const rest = segment.slice(i + 1);
+      // 仅对最后一段中的未闭合单 `$` 做流式降级，避免误吞前文偶发货币符号
+      if (!rest.includes('\n\n')) {
+        result += rest.includes('\n')
+          ? formatBlockStreamingPreview(rest)
+          : formatInlineStreamingPreview(rest);
+        return result;
+      }
+    }
+
+    // 裸 \begin{env}...\end{env}
+    if (segment.startsWith('\\begin{', i)) {
+      const tail = segment.slice(i);
+      const envMatch = tail.match(ENV_START_AT_REGEX);
+      if (envMatch) {
+        const envName = envMatch[1];
+        const endToken = `\\end{${envName}}`;
+        const closeIdx = segment.indexOf(endToken, i + envMatch[0].length);
+        if (closeIdx !== -1) {
+          result += segment.slice(i, closeIdx + endToken.length);
+          i = closeIdx + endToken.length;
+          continue;
+        }
+        result += formatBlockStreamingPreview(tail);
+        return result;
+      }
+
+      // 刚流式输出到一半的环境头（如 `\begin{pmat`）
+      if (/^\\begin\{[a-zA-Z*]*$/.test(tail)) {
+        result += formatInlineStreamingPreview(tail);
+        return result;
+      }
+    }
+
+    result += segment[i];
+    i += 1;
+  }
+
+  return result;
+}
+
 /**
  * 为未包裹 `$...$` 的裸行内 LaTeX 片段（如 `\frac{1}{2}\arccos\frac{2}{|x|}+C`）自动补全 `$...$` 定界符，
- * 避免真实大模型在 JSON 选项或解析中漏写 `$` 时界面直接显示 LaTeX 源码。
+ * 避免真实大模型在 JSON 选项或解析中漏写 `$` 时界面直接显示 LaTeX 源码；
+ * 若花括号未闭合（流式半截输入），暂不包裹以防触发 KaTeX 报错。
  */
 function wrapBareInlineLatexLine(line: string): string {
   if (!line || !HAS_KNOWN_LATEX_CMD_REGEX.test(line)) {
@@ -44,13 +273,17 @@ function wrapBareInlineLatexLine(line: string): string {
     return line;
   }
 
-  // 快速路径：整行主体为纯数学公式（不含中文字符与 Markdown 粗体/链接）时整体包成单行公式
+  // 快速路径：整行主体为纯数学公式（不含中文字符、Markdown 语法且花括号平衡）时整体包成单行公式
   const bodyWithoutTextCmd = body.replace(/\\text\{[^}]*\}/g, '');
+  const openBraces = (body.match(/\{/g) ?? []).length;
+  const closeBraces = (body.match(/\}/g) ?? []).length;
   const isPureMathLine =
     !CJK_OR_ZH_PUNCT_REGEX.test(bodyWithoutTextCmd) &&
     !body.includes('**') &&
     !body.includes('](') &&
-    !body.includes('$');
+    !body.includes('$') &&
+    openBraces === closeBraces &&
+    !INCOMPLETE_TRAILING_CMD_REGEX.test(body.trim());
 
   if (isPureMathLine) {
     const leadWs = body.match(/^\s*/)?.[0] ?? '';
@@ -88,7 +321,10 @@ function wrapBareInlineLatexLine(line: string): string {
       }
       if (prev === ' ' || prev === '\t') {
         let probe = spanStart - 1;
-        while (probe > cursor && (body[probe - 1] === ' ' || body[probe - 1] === '\t')) {
+        while (
+          probe > cursor &&
+          (body[probe - 1] === ' ' || body[probe - 1] === '\t')
+        ) {
           probe -= 1;
         }
         if (probe > cursor && /[0-9a-zA-Z+\-=/<>|~^_|)]/.test(body[probe - 1])) {
@@ -194,7 +430,10 @@ function wrapBareInlineLatexLine(line: string): string {
       }
       if (ch === ' ' || ch === '\t') {
         let nextIdx = spanEnd + 1;
-        while (nextIdx < body.length && (body[nextIdx] === ' ' || body[nextIdx] === '\t')) {
+        while (
+          nextIdx < body.length &&
+          (body[nextIdx] === ' ' || body[nextIdx] === '\t')
+        ) {
           nextIdx += 1;
         }
         if (nextIdx < body.length) {
@@ -218,8 +457,17 @@ function wrapBareInlineLatexLine(line: string): string {
       spanEnd -= 1;
     }
 
+    const candidate = body.slice(spanStart, spanEnd).trim();
     result += body.slice(cursor, spanStart);
-    result += `$${body.slice(spanStart, spanEnd).trim()}$`;
+    if (
+      braceDepth > 0 ||
+      !candidate ||
+      INCOMPLETE_TRAILING_CMD_REGEX.test(candidate)
+    ) {
+      result += body.slice(spanStart, spanEnd);
+    } else {
+      result += `$${candidate}$`;
+    }
     cursor = spanEnd;
   }
 
@@ -230,26 +478,23 @@ function wrapBareInlineLatex(segment: string): string {
   if (!segment || !HAS_KNOWN_LATEX_CMD_REGEX.test(segment)) {
     return segment;
   }
-  return segment
-    .split('\n')
-    .map(wrapBareInlineLatexLine)
-    .join('\n');
+  return segment.split('\n').map(wrapBareInlineLatexLine).join('\n');
 }
 
 function processPlainSegment(segment: string): string {
   if (!segment) return '';
 
-  // 先隔离裸露的 \begin{pmatrix}...\end{pmatrix} 环境并包成块级 $$...$$，再对剩余纯文本补全裸行内 LaTeX
+  // 先隔离裸露的矩阵/方程组/对齐环境并包成块级 $$...$$，再对剩余纯文本补全裸行内 LaTeX
   const envRegex = new RegExp(BARE_ENV_REGEX.source, 'g');
   let output = '';
   let lastIndex = 0;
 
   for (const match of segment.matchAll(envRegex)) {
     const start = match.index ?? 0;
-    const envBlock = match[0];
+    const envBlock = protectMathEnvironmentBody(match[0]);
     output += wrapBareInlineLatex(segment.slice(lastIndex, start));
     output += `\n\n$$\n${envBlock.trim()}\n$$\n\n`;
-    lastIndex = start + envBlock.length;
+    lastIndex = start + match[0].length;
   }
 
   output += wrapBareInlineLatex(segment.slice(lastIndex));
@@ -257,17 +502,24 @@ function processPlainSegment(segment: string): string {
 }
 
 /**
- * 预处理 Markdown 中的数学定界符，避免 Markdown 解析器吞掉矩阵双反斜杠 `\\` 或漏渲染裸 LaTeX：
- * 1. 跳过代码块（```...``` 和 `...`）
- * 2. 兼容 \[...\] 与 \(...\) 定界符
- * 3. 将所有 $$...$$ 规范为独立块级数学块（\n$$\n...\n$$\n），确保 remark-math 原样保留 `\\`
- * 4. 去除单美元 `$ ... $` 内侧多余空格（兼容 remark-math v6 解析规则）
- * 5. 自动包裹裸露的 \begin{pmatrix}...\end{pmatrix} 矩阵环境及裸行内 LaTeX 表达式
+ * 预处理 Markdown 中的数学定界符，避免 Markdown 解析器吞掉矩阵双反斜杠 `\\`、漏渲染裸 LaTeX 或流式半截公式报错：
+ * 1. 保护代码块（含流式尚未闭合的 ``` 代码块）
+ * 2. 流式未闭合 `$`、`$$`、`\[`、`\\(`、`\\begin{...}` 平稳降级为柔和预览，闭合后即时恢复 KaTeX
+ * 3. 兼容 `\[...\]`、`\\(...\\)` 及跨行单美元矩阵/分段函数环境，全面保护 `pmatrix/bmatrix/vmatrix/cases/aligned` 内 `\\`
+ * 4. 将所有 `$$...$$` 规范为独立块级数学块（`\n$$\n...\n$$\n`），确保 remark-math 原样保留 `\\`
+ * 5. 自动包裹裸露环境及花括号已闭合的裸行内 LaTeX 表达式
  */
 export function preprocessMathMarkdown(raw: string): string {
   if (!raw) return '';
 
-  const normalizedNewlines = raw.replace(/\r\n/g, '\n');
+  let normalizedNewlines = raw.replace(/\r\n/g, '\n');
+
+  // 若流式输出处于未闭合围栏代码块中，先补齐闭合围栏避免内部公式字符错乱
+  const fenceMatches = normalizedNewlines.match(/(^|\n)```/g);
+  if (fenceMatches && fenceMatches.length % 2 === 1) {
+    normalizedNewlines = `${normalizedNewlines}\n\`\`\``;
+  }
+
   const codeSegments = normalizedNewlines.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
 
   return codeSegments
@@ -277,90 +529,206 @@ export function preprocessMathMarkdown(raw: string): string {
         return segment;
       }
 
-      // 将常见 LaTeX 定界符统一为 remark-math 识别的 $$ / $
-      const withStandardDelimiters = segment
-        .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner: string) => `\n\n$$\n${inner.trim()}\n$$\n\n`)
-        .replace(/\\\(([\s\S]*?)\\\)/g, (_, inner: string) => `$${inner.trim()}$`);
+      const shielded = shieldUnclosedStreamingMathInSegment(segment);
 
-      // 分离已有 $$...$$ 与 $...$，避免二次包裹，并强制块级 $$...$$ 独占换行
-      const mathSegments = withStandardDelimiters.split(/(\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)/g);
+      // 将常见 LaTeX 定界符统一为 remark-math 识别的 $$ / $，并升级跨行单美元矩阵/方程组环境
+      const withStandardDelimiters = shielded
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_, inner: string) => {
+          const safe = protectMathEnvironmentBody(inner).trim();
+          return safe ? `\n\n$$\n${safe}\n$$\n\n` : '';
+        })
+        .replace(/\\\(([\s\S]*?)\\\)/g, (_, inner: string) => {
+          const safe = protectMathEnvironmentBody(inner).trim();
+          if (!safe) return '';
+          if (safe.includes('\n')) {
+            return `\n\n$$\n${safe}\n$$\n\n`;
+          }
+          return `$${safe}$`;
+        })
+        .replace(MULTILINE_SINGLE_DOLLAR_ENV_REGEX, (fullMatch, inner: string) => {
+          const safe = protectMathEnvironmentBody(inner).trim();
+          if (inner.includes('\n')) {
+            return `\n\n$$\n${safe}\n$$\n\n`;
+          }
+          return safe ? `$${safe}$` : fullMatch;
+        });
 
-      const processed = mathSegments
-        .map((part, mathIdx) => {
-          if (mathIdx % 2 === 1) {
-            if (part.startsWith('$$') && part.endsWith('$$')) {
-              const inner = part.slice(2, -2).trim();
-              return `\n\n$$\n${inner}\n$$\n\n`;
-            }
-            const trimmedInner = part.slice(1, -1).trim();
-            return trimmedInner ? `$${trimmedInner}$` : part;
+      // 二次隔离流式降级生成的新代码块，避免进入 mathSegments 拆分
+      const subSegments = withStandardDelimiters.split(
+        /(```[\s\S]*?```|~~~~[\s\S]*?~~~~|`[^`\n]+`)/g
+      );
+
+      return subSegments
+        .map((sub, subIdx) => {
+          if (subIdx % 2 === 1) {
+            return sub;
           }
 
-          return processPlainSegment(part);
+          // 分离已有 $$...$$ 与 $...$，避免二次包裹，并强制块级 $$...$$ 独占换行
+          const mathSegments = sub.split(/(\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)/g);
+
+          const processed = mathSegments
+            .map((part, mathIdx) => {
+              if (mathIdx % 2 === 1) {
+                if (part.startsWith('$$') && part.endsWith('$$')) {
+                  const inner = protectMathEnvironmentBody(
+                    part.slice(2, -2)
+                  ).trim();
+                  return inner ? `\n\n$$\n${inner}\n$$\n\n` : '';
+                }
+                const trimmedInner = protectMathEnvironmentBody(
+                  part.slice(1, -1)
+                ).trim();
+                return trimmedInner ? `$${trimmedInner}$` : part;
+              }
+
+              return processPlainSegment(part);
+            })
+            .join('');
+
+          return processed.replace(/\n{3,}/g, '\n\n');
         })
         .join('');
-
-      return processed.replace(/\n{3,}/g, '\n\n');
     })
     .join('')
     .trim();
 }
 
 /**
- * 统一数理 Markdown 渲染组件（react-markdown + remark-math + rehype-katex）
+ * 块级公式/矩阵容器：仅在实际发生横向溢出时，在右侧叠加柔和白色渐变遮罩与极简「左右滑动」提示；
+ * 未溢出时不占任何额外空间。
  */
-export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className = '' }) => {
-  const prepared = useMemo(() => preprocessMathMarkdown(content), [content]);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [hasOverflowMath, setHasOverflowMath] = useState(false);
+const DisplayMathBlock: React.FC<React.HTMLAttributes<HTMLSpanElement>> = ({
+  className,
+  children,
+  ...props
+}) => {
+  const scrollRef = useRef<HTMLSpanElement | null>(null);
+  const [overflowState, setOverflowState] = useState({
+    isOverflowing: false,
+    canScrollRight: false
+  });
 
   useEffect(() => {
-    const root = containerRef.current;
-    if (!root) return;
+    const el = scrollRef.current;
+    if (!el) return;
 
-    const checkOverflow = () => {
-      const displayNodes = root.querySelectorAll<HTMLElement>('.katex-display');
-      let overflow = false;
-      displayNodes.forEach((node) => {
-        if (node.scrollWidth > node.clientWidth + 4) {
-          overflow = true;
-        }
-      });
-      setHasOverflowMath(overflow);
+    const measure = () => {
+      const isOverflowing = el.scrollWidth > el.clientWidth + 4;
+      const canScrollRight =
+        isOverflowing && el.scrollLeft + el.clientWidth < el.scrollWidth - 6;
+      setOverflowState((prev) =>
+        prev.isOverflowing === isOverflowing &&
+        prev.canScrollRight === canScrollRight
+          ? prev
+          : { isOverflowing, canScrollRight }
+      );
     };
 
-    checkOverflow();
-    const rafId = window.requestAnimationFrame(checkOverflow);
+    measure();
+    const rafId = window.requestAnimationFrame(measure);
 
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(checkOverflow);
-      observer.observe(root);
+      observer = new ResizeObserver(measure);
+      observer.observe(el);
     }
 
     return () => {
       window.cancelAnimationFrame(rafId);
       observer?.disconnect();
     };
-  }, [prepared]);
+  }, [children]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const isOverflowing = el.scrollWidth > el.clientWidth + 4;
+    const canScrollRight =
+      isOverflowing && el.scrollLeft + el.clientWidth < el.scrollWidth - 6;
+    setOverflowState((prev) =>
+      prev.isOverflowing === isOverflowing &&
+      prev.canScrollRight === canScrollRight
+        ? prev
+        : { isOverflowing, canScrollRight }
+    );
+  };
 
   return (
-    <div ref={containerRef} className="min-w-0 max-w-full">
+    <span className="relative block min-w-0 max-w-full">
+      <span
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className={className}
+        {...props}
+      >
+        {children}
+      </span>
+      {overflowState.isOverflowing && overflowState.canScrollRight && (
+        <>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-white via-white/85 to-transparent"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute right-1 bottom-1 rounded-md border border-slate-200/80 bg-white/95 px-1.5 py-0.5 text-[10px] font-medium leading-none text-slate-500 shadow-sm select-none"
+          >
+            ↔ 左右滑动
+          </span>
+        </>
+      )}
+    </span>
+  );
+};
+
+const MARKDOWN_COMPONENTS: Components = {
+  span: ({ node: _node, className, children, ...props }) => {
+    const isDisplayMath =
+      typeof className === 'string' &&
+      className.split(/\s+/).includes('katex-display');
+    if (isDisplayMath) {
+      return (
+        <DisplayMathBlock className={className} {...props}>
+          {children}
+        </DisplayMathBlock>
+      );
+    }
+    return (
+      <span className={className} {...props}>
+        {children}
+      </span>
+    );
+  }
+};
+
+/**
+ * 统一数理 Markdown 渲染组件（react-markdown + remark-math + rehype-katex）
+ */
+export const MathMarkdown: React.FC<MathMarkdownProps> = ({
+  content,
+  className = ''
+}) => {
+  const prepared = useMemo(() => preprocessMathMarkdown(content), [content]);
+
+  return (
+    <div className="min-w-0 max-w-full">
       <div
-        className={`min-w-0 max-w-full break-words text-[15px] leading-7 text-slate-800 [&_p+p]:mt-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[13px] ${className}`}
+        className={`min-w-0 max-w-full break-words text-[15px] leading-7 text-slate-800 [&_p+p]:mt-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[13px] [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:border [&_pre]:border-slate-200/80 [&_pre]:bg-slate-50 [&_pre]:px-3 [&_pre]:py-2 [&_pre]:text-xs [&_pre]:leading-6 [&_pre]:text-slate-600 [&_pre_code]:bg-transparent [&_pre_code]:p-0 ${className}`}
       >
         <ReactMarkdown
           remarkPlugins={[remarkMath]}
-          rehypePlugins={[[rehypeKatex, { strict: false, throwOnError: false }]]}
+          rehypePlugins={[
+            [
+              rehypeKatex,
+              { strict: false, throwOnError: false, errorColor: '#64748b' }
+            ]
+          ]}
+          components={MARKDOWN_COMPONENTS}
         >
           {prepared}
         </ReactMarkdown>
       </div>
-      {hasOverflowMath && (
-        <p className="mt-1 text-right text-[11px] text-slate-400 select-none">
-          ↔ 宽公式/矩阵可左右滑动查看
-        </p>
-      )}
     </div>
   );
 };

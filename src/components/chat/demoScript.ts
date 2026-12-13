@@ -133,6 +133,61 @@ function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/**
+ * 将演示剧本文本切分为自然的伪流式词块（保护代理对、保留换行与 LaTeX 命令连贯性）
+ */
+function tokenizeForDemoStream(fullText: string): string[] {
+  const tokenRegex =
+    /(\\[a-zA-Z]+|\$\$|\n+|\[READY_FOR_QUIZ\]|[A-Za-z0-9_]{1,4}|[\u4e00-\u9fff]{1,3}|.)/gu;
+  const rawTokens = fullText.match(tokenRegex);
+  if (!rawTokens || rawTokens.length === 0) {
+    return fullText ? [fullText] : [];
+  }
+
+  const chunks: string[] = [];
+  for (const token of rawTokens) {
+    // 将 [READY_FOR_QUIZ] 拆为多段，同时检验流式防标记闪烁逻辑
+    if (token === READY_FOR_QUIZ_TAG) {
+      chunks.push('[READY', '_FOR_', 'QUIZ]');
+      continue;
+    }
+    chunks.push(token);
+  }
+  return chunks;
+}
+
+/**
+ * 免 Key 演示模式伪流式输出驱动：与真实 SSE 保持一致的逐词打字手感，随时响应 AbortSignal 中止
+ */
+async function streamDemoReplyText(
+  fullText: string,
+  signal?: AbortSignal,
+  onDelta?: (delta: string, accumulated: string) => void
+): Promise<string> {
+  if (!onDelta) {
+    await waitWithAbort(450, signal);
+    return fullText;
+  }
+
+  await waitWithAbort(200, signal);
+  const chunks = tokenizeForDemoStream(fullText);
+  let accumulated = '';
+
+  for (let i = 0; i < chunks.length; i += 1) {
+    const chunk = chunks[i];
+    if (i > 0) {
+      const delayMs = chunk.includes('\n') ? 32 : 24;
+      await waitWithAbort(delayMs, signal);
+    } else if (signal?.aborted) {
+      throw new LlmServiceError('ABORTED', '已取消当前请求。');
+    }
+    accumulated += chunk;
+    onDelta(chunk, accumulated);
+  }
+
+  return accumulated;
+}
+
 function buildCalculusReply(params: {
   voice: ToneVoice;
   stage: number;
@@ -425,11 +480,12 @@ export interface DemoSocraticReplyParams {
   messages: StoredChatMessage[];
   ragCitations?: StoredRagCitation[];
   signal?: AbortSignal;
+  onDelta?: (delta: string, accumulated: string) => void;
 }
 
 /**
  * 免 Key 演示模式双学科互动剧本：
- * - 不发任何外网请求，模拟约 500ms 思考延迟（支持 AbortSignal 取消）
+ * - 不发任何外网请求，支持平滑逐词伪流式输出与 AbortSignal 即时中止
  * - 响应学科（高数 / 线代计算与证明）、对话轮次、逃生按钮、本地真题 RAG 命中与 4 种语气预设实时变化
  * - 第 3 轮或识别出完整结果时自动输出 [READY_FOR_QUIZ] 触发完成态
  */
@@ -438,10 +494,9 @@ export async function generateDemoSocraticReply({
   toneConfig,
   messages,
   ragCitations,
-  signal
+  signal,
+  onDelta
 }: DemoSocraticReplyParams): Promise<string> {
-  await waitWithAbort(500, signal);
-
   const voice = TONE_VOICES[toneConfig.preset] ?? TONE_VOICES.encouraging;
   const latestUserMsg = [...messages].reverse().find((m) => m.role === 'user');
   const latestText = latestUserMsg?.text ?? '';
@@ -457,7 +512,8 @@ export async function generateDemoSocraticReply({
   );
 
   if (alreadyFinished && !actionType) {
-    return `${voice.openFinish}这道题的核心切入点与验算你已经掌握了！如果想继续练下一道题，可以点击左上角会话条「新建会话」，或切换学科体验另一套引导流程。`;
+    const finishedNote = `${voice.openFinish}这道题的核心切入点与验算你已经掌握了！如果想继续练下一道题，可以点击左上角会话条「新建会话」，或切换学科体验另一套引导流程。`;
+    return streamDemoReplyText(finishedNote, signal, onDelta);
   }
 
   const regularTurns = Math.max(1, countRegularUserTurns(messages));
@@ -531,11 +587,11 @@ export async function generateDemoSocraticReply({
       ? body.replace(READY_FOR_QUIZ_TAG, `${ragCue.trim()}\n\n${READY_FOR_QUIZ_TAG}`)
       : `${body}${ragCue}`;
 
-  if (antiSpoilerNeeded) {
-    return `> ${voice.antiSpoilerNote}\n\n${bodyWithRag}`;
-  }
+  const finalReply = antiSpoilerNeeded
+    ? `> ${voice.antiSpoilerNote}\n\n${bodyWithRag}`
+    : bodyWithRag;
 
-  return bodyWithRag;
+  return streamDemoReplyText(finalReply, signal, onDelta);
 }
 
 const DEMO_CALCULUS_QUIZ: VariantQuiz = {
@@ -642,6 +698,7 @@ export interface DemoRemedialReplyParams {
   quiz: VariantQuiz;
   selectedOption: QuizOptionKey;
   signal?: AbortSignal;
+  onDelta?: (delta: string, accumulated: string) => void;
 }
 
 const REMEDIAL_OPENERS: Record<TutorTonePreset, string> = {
@@ -652,17 +709,16 @@ const REMEDIAL_OPENERS: Record<TutorTonePreset, string> = {
 };
 
 /**
- * 免 Key 演示模式定向纠偏回复（温和简短 3 句话，精准针对所选错项）
+ * 免 Key 演示模式定向纠偏回复（温和简短 3 句话，精准针对所选错项，支持伪流式输出）
  */
 export async function generateDemoRemedialReply({
   subject,
   toneConfig,
   quiz,
   selectedOption,
-  signal
+  signal,
+  onDelta
 }: DemoRemedialReplyParams): Promise<string> {
-  await waitWithAbort(450, signal);
-
   const opener =
     REMEDIAL_OPENERS[toneConfig.preset] ?? REMEDIAL_OPENERS.encouraging;
   const wrongReason = quiz.explanations[selectedOption];
@@ -671,5 +727,6 @@ export async function generateDemoRemedialReply({
       ? '考场收尾记住三检口诀「常数因子、正负符号、绝对值与 $+C$」，下次一眼就能锁定正确项！'
       : '考场解完特征值先顺手做「迹与行列式双验算」，再代回方程查正负号，这类题就能稳稳拿满分！';
 
-  return `${opener}你误选 **${selectedOption}** 项主要是因为：${wrongReason}\n\n通向正确答案 **${quiz.correctOption}**（${quiz.options[quiz.correctOption]}）的关键思路是：${quiz.correctIdea}\n\n${checkRule}`;
+  const finalReply = `${opener}你误选 **${selectedOption}** 项主要是因为：${wrongReason}\n\n通向正确答案 **${quiz.correctOption}**（${quiz.options[quiz.correctOption]}）的关键思路是：${quiz.correctIdea}\n\n${checkRule}`;
+  return streamDemoReplyText(finalReply, signal, onDelta);
 }
