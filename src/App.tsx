@@ -7,24 +7,18 @@ import {
   MessageSquare,
   Send,
   Settings,
-  Sparkles,
-  X
+  Sparkles
 } from 'lucide-react';
 import { KatexSelfCheckCard } from './components/common/KatexSelfCheckCard';
+import { SettingsModal } from './components/settings/SettingsModal';
+import {
+  loadAppSettings,
+  saveAppSettings,
+  TUTOR_TONE_PRESETS
+} from './components/settings/settingsStorage';
+import type { AppSettings } from './types/settings';
 
 type ActiveTab = 'chat' | 'notebook' | 'rag';
-
-const DEMO_MODE_STORAGE_KEY = 'socraticcalc_demo_mode';
-
-function readInitialDemoMode(): boolean {
-  try {
-    const saved = window.localStorage.getItem(DEMO_MODE_STORAGE_KEY);
-    if (saved === null) return true;
-    return saved === 'true';
-  } catch {
-    return true;
-  }
-}
 
 const TABS: Array<{
   id: ActiveTab;
@@ -38,24 +32,36 @@ const TABS: Array<{
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('chat');
-  const [demoMode, setDemoMode] = useState<boolean>(readInitialDemoMode);
+  const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  const demoMode = settings.modelConfig.demoMode;
+
   useEffect(() => {
-    try {
-      window.localStorage.setItem(DEMO_MODE_STORAGE_KEY, String(demoMode));
-    } catch {
-      // 忽略无痕模式或隐私模式下的存储异常
-    }
-  }, [demoMode]);
+    saveAppSettings(settings);
+  }, [settings]);
+
+  const toggleDemoMode = () => {
+    setSettings((prev) => ({
+      ...prev,
+      modelConfig: {
+        ...prev.modelConfig,
+        demoMode: !prev.modelConfig.demoMode
+      }
+    }));
+  };
+
+  const activeToneLabel =
+    TUTOR_TONE_PRESETS.find((t) => t.id === settings.toneConfig.preset)?.label ??
+    '温和鼓励';
 
   return (
     <div className="flex min-h-[100dvh] w-full max-w-full flex-col bg-slate-50 text-slate-900">
-      {/* 顶部固定导航栏 + 3-Tab 切换（375px 竖屏优先） */}
+      {/* 顶部固定导航栏 + 3-Tab 切换（375px 移动端保持紧凑，隐藏次要副标题） */}
       <header className="sticky top-0 z-20 w-full border-b border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
+        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2 px-3 py-2 sm:px-4 sm:py-2.5">
           <div className="flex min-w-0 items-center gap-2">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm">
               <Calculator className="h-4 w-4" />
             </div>
             <div className="min-w-0">
@@ -63,23 +69,23 @@ export default function App() {
                 <h1 className="truncate text-base font-bold tracking-tight text-slate-900">
                   SocraticCalc
                 </h1>
-                <span className="hidden rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 sm:inline-block">
+                <span className="hidden rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 sm:inline-block">
                   高数 · 线代
                 </span>
               </div>
-              <p className="truncate text-[11px] text-slate-500">
+              <p className="hidden truncate text-[11px] text-slate-500 sm:block">
                 防剧透解题与真题复盘助手
               </p>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {/* 免 Key 演示模式一键开关 */}
+            {/* 免 Key 演示模式一键开关（与设置弹窗双向同步） */}
             <button
               type="button"
               role="switch"
               aria-checked={demoMode}
-              onClick={() => setDemoMode((prev) => !prev)}
+              onClick={toggleDemoMode}
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 demoMode
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -94,7 +100,9 @@ export default function App() {
               <span
                 aria-hidden="true"
                 className={`inline-flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${
-                  demoMode ? 'bg-emerald-500 justify-end' : 'bg-slate-300 justify-start'
+                  demoMode
+                    ? 'justify-end bg-emerald-500'
+                    : 'justify-start bg-slate-300'
                 }`}
               >
                 <span className="h-2.5 w-2.5 rounded-full bg-white shadow-sm" />
@@ -116,7 +124,7 @@ export default function App() {
         {/* 顶部三 Tab 切换 */}
         <nav
           aria-label="主功能导航"
-          className="mx-auto grid w-full max-w-3xl grid-cols-3 gap-1.5 px-3 pb-2.5 sm:px-4"
+          className="mx-auto grid w-full max-w-3xl grid-cols-3 gap-1.5 px-3 pb-2 sm:px-4 sm:pb-2.5"
         >
           {TABS.map((tab) => {
             const Icon = tab.icon;
@@ -128,7 +136,7 @@ export default function App() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold transition-all sm:text-sm ${
                   isActive
-                    ? 'bg-blue-600 text-white shadow-sm'
+                    ? 'bg-indigo-600 text-white shadow-sm'
                     : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
                 }`}
               >
@@ -146,20 +154,30 @@ export default function App() {
           <>
             <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm">
               <div className="flex items-start gap-2.5">
-                <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+                <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                   <FlaskConical className="h-4 w-4" />
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-slate-900">
-                    第 1 步骨架就绪 · 当前运行模式：
-                    <span className={demoMode ? 'text-emerald-600' : 'text-blue-600'}>
-                      {demoMode ? '免 Key 演示模式' : '自定义 OpenAI 兼容接口'}
+                    当前运行模式：
+                    <span className={demoMode ? 'text-emerald-600' : 'text-indigo-600'}>
+                      {demoMode
+                        ? '免 Key 演示模式'
+                        : settings.modelConfig.model.trim()
+                          ? `真实模型（${settings.modelConfig.model.trim()}）`
+                          : '真实模型（待设置模型名）'}
                     </span>
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                    已完成 375px 移动优先外壳、PWA 清单、冻结共享类型、
-                    <code className="rounded bg-slate-100 px-1">/api/chat</code>{' '}
-                    本地与云端转发层及双端隔离壳。请查验下方 KaTeX 渲染自检卡片。
+                    当前语气：<span className="font-medium text-slate-700">{activeToneLabel}</span>
+                    {settings.toneConfig.customNote.trim()
+                      ? `（${settings.toneConfig.customNote.trim()}）`
+                      : ''}
+                    {' · '}真题关联：
+                    <span className="font-medium text-slate-700">
+                      {settings.enableRag ? '已开启' : '已关闭'}
+                    </span>
+                    。点击右上角齿轮可配置接口、测试连通性与调整语气。
                   </p>
                 </div>
               </div>
@@ -180,7 +198,9 @@ export default function App() {
                   错题本与 HTML 学案导出（模块占位）
                 </h2>
                 <p className="text-xs text-slate-500">
-                  成员 B 负责区域 · 契约类型 <code className="rounded bg-slate-100 px-1">src/types/mistake.ts</code> 已冻结
+                  成员 B 负责区域 · 契约类型{' '}
+                  <code className="rounded bg-slate-100 px-1">src/types/mistake.ts</code>{' '}
+                  已冻结
                 </p>
               </div>
             </div>
@@ -223,7 +243,7 @@ export default function App() {
                 type="text"
                 disabled
                 aria-label="题目输入栏骨架"
-                placeholder="第 2 步将接入防剧透对话与题目截图粘贴…"
+                placeholder="下一步将接入防剧透对话与题目截图粘贴…"
                 className="min-w-0 flex-1 bg-transparent text-sm text-slate-500 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed"
               />
               <button
@@ -239,66 +259,12 @@ export default function App() {
         </footer>
       )}
 
-      {/* 右上角设置轻量占位弹窗 */}
-      {settingsOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="应用设置"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-0 sm:items-center sm:p-4"
-          onClick={() => setSettingsOpen(false)}
-        >
-          <div
-            className="safe-bottom w-full max-w-md rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-base font-semibold text-slate-900">
-                模型与引导设置（第 1 步占位）
-              </h2>
-              <button
-                type="button"
-                aria-label="关闭设置"
-                onClick={() => setSettingsOpen(false)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-3 text-xs leading-relaxed text-slate-600">
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-                <div>
-                  <p className="font-semibold text-slate-800">免 Key 演示模式</p>
-                  <p className="text-[11px] text-slate-500">
-                    开启后无需填 API Key 即可体验完整脚本化引导流程
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDemoMode((prev) => !prev)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
-                    demoMode
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-200 text-slate-700'
-                  }`}
-                >
-                  {demoMode ? '已开启' : '已关闭'}
-                </button>
-              </div>
-
-              <div className="rounded-xl border border-dashed border-slate-200 p-3.5 text-slate-500">
-                后续步骤将在此弹窗内补齐：
-                <ul className="mt-1.5 list-disc space-y-1 pl-4">
-                  <li>OpenAI 兼容配置（Base URL、API Key、Model Name 与连通性测试）</li>
-                  <li>4 种苏格拉底引导语气预设 + 限 30 字自定义口吻补充</li>
-                  <li>全部密钥仅保存在本地浏览器，不写入源码或上传服务器</li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        onChange={setSettings}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 }

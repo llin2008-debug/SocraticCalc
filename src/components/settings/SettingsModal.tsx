@@ -1,0 +1,593 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  BookMarked,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  MessageSquareHeart,
+  PlugZap,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  X
+} from 'lucide-react';
+import { testModelConnection, type ConnectionTestResult } from '../../services/llm';
+import type { AppSettings, ModelConfig, TutorTonePreset } from '../../types/settings';
+import {
+  clampCustomNote,
+  countChars,
+  detectProviderPresetId,
+  MAX_CUSTOM_TONE_LENGTH,
+  MODEL_PROVIDER_PRESETS,
+  TUTOR_TONE_PRESETS,
+  type ProviderPresetId
+} from './settingsStorage';
+
+export interface SettingsModalProps {
+  open: boolean;
+  settings: AppSettings;
+  onChange: (next: AppSettings) => void;
+  onClose: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  settings,
+  onChange,
+  onClose
+}) => {
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [selectedPreset, setSelectedPreset] = useState<ProviderPresetId>(() =>
+    detectProviderPresetId(settings.modelConfig.baseUrl)
+  );
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
+  const [customNoteDraft, setCustomNoteDraft] = useState(settings.toneConfig.customNote);
+
+  const isComposingRef = useRef(false);
+  const probeAbortRef = useRef<AbortController | null>(null);
+
+  // 弹窗打开或关闭时的生命周期重置与资源回收
+  useEffect(() => {
+    if (open) {
+      setSelectedPreset(detectProviderPresetId(settings.modelConfig.baseUrl));
+      setCustomNoteDraft(settings.toneConfig.customNote);
+      return;
+    }
+
+    probeAbortRef.current?.abort();
+    probeAbortRef.current = null;
+    setTesting(false);
+    setShowApiKey(false);
+    setTestResult(null);
+  }, [open]);
+
+  // 当非输入法组合态时，保持草稿与外部设置同步
+  useEffect(() => {
+    if (!isComposingRef.current) {
+      setCustomNoteDraft(settings.toneConfig.customNote);
+    }
+  }, [settings.toneConfig.customNote]);
+
+  // 支持 ESC 快捷关闭
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
+  if (!open) {
+    return null;
+  }
+
+  const updateModelConfig = (patch: Partial<ModelConfig>, clearProbe = true) => {
+    if (clearProbe) {
+      setTestResult(null);
+    }
+    onChange({
+      ...settings,
+      modelConfig: {
+        ...settings.modelConfig,
+        ...patch
+      }
+    });
+  };
+
+  const handleSelectProviderPreset = (presetId: ProviderPresetId) => {
+    setSelectedPreset(presetId);
+    setTestResult(null);
+
+    if (presetId === 'custom') {
+      return;
+    }
+
+    const preset = MODEL_PROVIDER_PRESETS.find((item) => item.id === presetId);
+    if (!preset) return;
+
+    updateModelConfig(
+      {
+        baseUrl: preset.baseUrl,
+        model: preset.defaultModel
+      },
+      true
+    );
+  };
+
+  const handleTestConnection = async () => {
+    probeAbortRef.current?.abort();
+    const controller = new AbortController();
+    probeAbortRef.current = controller;
+
+    setTesting(true);
+    setTestResult(null);
+
+    try {
+      const result = await testModelConnection(settings.modelConfig, {
+        signal: controller.signal
+      });
+      if (!controller.signal.aborted) {
+        setTestResult(result);
+      }
+    } finally {
+      if (probeAbortRef.current === controller) {
+        probeAbortRef.current = null;
+        setTesting(false);
+      }
+    }
+  };
+
+  const handleSelectTone = (preset: TutorTonePreset) => {
+    onChange({
+      ...settings,
+      toneConfig: {
+        ...settings.toneConfig,
+        preset
+      }
+    });
+  };
+
+  const commitCustomNote = (raw: string) => {
+    const clamped = clampCustomNote(raw, MAX_CUSTOM_TONE_LENGTH);
+    setCustomNoteDraft(clamped);
+    if (clamped !== settings.toneConfig.customNote) {
+      onChange({
+        ...settings,
+        toneConfig: {
+          ...settings.toneConfig,
+          customNote: clamped
+        }
+      });
+    }
+  };
+
+  const handleCustomNoteChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const nextValue = event.target.value;
+    if (isComposingRef.current) {
+      // 中文输入法组合拼写过程中不截断，避免打断拼音候选
+      setCustomNoteDraft(nextValue);
+      return;
+    }
+    commitCustomNote(nextValue);
+  };
+
+  const handleCompositionStart = () => {
+    isComposingRef.current = true;
+  };
+
+  const handleCompositionEnd = (event: React.CompositionEvent<HTMLInputElement>) => {
+    isComposingRef.current = false;
+    commitCustomNote(event.currentTarget.value);
+  };
+
+  const handleCustomNoteBlur = () => {
+    isComposingRef.current = false;
+    commitCustomNote(customNoteDraft);
+  };
+
+  const customNoteLength = countChars(customNoteDraft);
+  const activePresetMeta = MODEL_PROVIDER_PRESETS.find(
+    (item) => item.id === selectedPreset
+  );
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-modal-title"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 backdrop-blur-[1px] sm:items-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-slate-200/80 bg-slate-50 shadow-xl sm:rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* 弹窗顶栏 */}
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white px-4 py-3">
+          <div className="min-w-0">
+            <h2
+              id="settings-modal-title"
+              className="truncate text-base font-semibold text-slate-900"
+            >
+              模型与引导设置
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              所有配置仅保存在本机浏览器 localStorage
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="关闭设置"
+            onClick={onClose}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* 可滚动主体三区块 */}
+        <div className="flex-1 space-y-3.5 overflow-y-auto px-3.5 py-3.5 sm:px-4 sm:py-4">
+          {/* 区块 1：模型接口配置（通用 OpenAI 兼容） */}
+          <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                  <PlugZap className="h-4 w-4" />
+                </span>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  模型接口配置（OpenAI 兼容）
+                </h3>
+              </div>
+            </div>
+
+            {/* 快捷预设填入 */}
+            <div className="mt-3">
+              <p className="mb-1.5 text-xs font-medium text-slate-600">
+                一键填入常用接口预设
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {MODEL_PROVIDER_PRESETS.map((preset) => {
+                  const isActive = selectedPreset === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleSelectProviderPreset(preset.id)}
+                      className={`rounded-xl border px-2 py-2 text-center text-xs font-medium transition-colors ${
+                        isActive
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                      }`}
+                      title={preset.label}
+                    >
+                      <span className="block truncate">{preset.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {activePresetMeta && (
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  {activePresetMeta.hint}
+                </p>
+              )}
+            </div>
+
+            {/* 表单输入字段 */}
+            <div className="mt-3.5 space-y-3">
+              <div>
+                <label
+                  htmlFor="settings-base-url"
+                  className="mb-1 block text-xs font-medium text-slate-700"
+                >
+                  Base URL
+                </label>
+                <input
+                  id="settings-base-url"
+                  type="url"
+                  value={settings.modelConfig.baseUrl}
+                  onChange={(e) => {
+                    const nextUrl = e.target.value;
+                    setSelectedPreset(detectProviderPresetId(nextUrl));
+                    updateModelConfig({ baseUrl: nextUrl });
+                  }}
+                  placeholder="https://generativelanguage.googleapis.com/v1beta/openai/"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-api-key"
+                  className="mb-1 block text-xs font-medium text-slate-700"
+                >
+                  API Key
+                </label>
+                <div className="relative">
+                  <input
+                    id="settings-api-key"
+                    type={showApiKey ? 'text' : 'password'}
+                    value={settings.modelConfig.apiKey}
+                    onChange={(e) => updateModelConfig({ apiKey: e.target.value })}
+                    placeholder="填写你的 API Key（仅存本机）"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2 pl-3 pr-10 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
+                    onClick={() => setShowApiKey((prev) => !prev)}
+                    className="absolute inset-y-0 right-1.5 my-auto inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+                  >
+                    {showApiKey ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+                <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span>密钥仅存当前浏览器本地，通过 /api/chat 透传不落盘。</span>
+                </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-model-name"
+                  className="mb-1 block text-xs font-medium text-slate-700"
+                >
+                  Model Name
+                </label>
+                <input
+                  id="settings-model-name"
+                  type="text"
+                  value={settings.modelConfig.model}
+                  onChange={(e) => updateModelConfig({ model: e.target.value })}
+                  placeholder="例如 gemini-2.5-flash 或 deepseek-chat"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+                />
+              </div>
+            </div>
+
+            {/* 测试连接操作与结果展示 */}
+            <div className="mt-3.5 space-y-2.5">
+              <button
+                type="button"
+                onClick={handleTestConnection}
+                disabled={testing}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-65 sm:text-sm"
+              >
+                {testing ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>正在经 /api/chat 探测模型连通性…</span>
+                  </>
+                ) : (
+                  <span>测试连接</span>
+                )}
+              </button>
+
+              {testResult && (
+                <div
+                  role="status"
+                  className={`rounded-xl border px-3 py-2.5 text-xs leading-relaxed ${
+                    testResult.ok
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-rose-200 bg-rose-50 text-rose-800'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    {testResult.ok ? (
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                    ) : (
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium break-words">{testResult.message}</p>
+
+                      {testResult.ok && settings.modelConfig.demoMode && (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200/70 pt-2">
+                          <span className="text-[11px] text-emerald-700">
+                            当前仍处于免 Key 演示模式，可直接切换：
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => updateModelConfig({ demoMode: false }, false)}
+                            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700"
+                          >
+                            切换为真实模型
+                          </button>
+                        </div>
+                      )}
+
+                      {testResult.ok && !settings.modelConfig.demoMode && (
+                        <p className="mt-1 text-[11px] text-emerald-700">
+                          已启用真实模型接口，可直接开始苏格拉底对话。
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* 区块 2：回答语气与防剧透边界 */}
+          <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                <MessageSquareHeart className="h-4 w-4" />
+              </span>
+              <h3 className="text-sm font-semibold text-slate-900">
+                回答语气与防剧透边界
+              </h3>
+            </div>
+
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {TUTOR_TONE_PRESETS.map((tone) => {
+                const isActive = settings.toneConfig.preset === tone.id;
+                return (
+                  <button
+                    key={tone.id}
+                    type="button"
+                    onClick={() => handleSelectTone(tone.id)}
+                    className={`rounded-xl border p-2.5 text-left transition-all ${
+                      isActive
+                        ? 'border-indigo-600 bg-indigo-50/70 text-indigo-900 ring-1 ring-indigo-600/20'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <p
+                      className={`text-xs font-semibold ${
+                        isActive ? 'text-indigo-700' : 'text-slate-900'
+                      }`}
+                    >
+                      {tone.label}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                      {tone.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 自定义补充（IME 友好 30 字限制） */}
+            <div className="mt-3.5">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="settings-custom-tone"
+                  className="text-xs font-medium text-slate-700"
+                >
+                  自定义语气补充（可选）
+                </label>
+                <span
+                  className={`text-[11px] font-medium tabular-nums ${
+                    customNoteLength >= MAX_CUSTOM_TONE_LENGTH
+                      ? 'text-amber-600'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {customNoteLength}/{MAX_CUSTOM_TONE_LENGTH}
+                </span>
+              </div>
+              <input
+                id="settings-custom-tone"
+                type="text"
+                value={customNoteDraft}
+                onChange={handleCustomNoteChange}
+                onCompositionStart={handleCompositionStart}
+                onCompositionEnd={handleCompositionEnd}
+                onBlur={handleCustomNoteBlur}
+                placeholder="例如：多用生活类比，公式先说清楚变量含义"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+              />
+            </div>
+
+            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-200/80 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <span>
+                <strong>防剧透铁律优先级高于语气设定</strong>
+                ：此处仅调整表达口吻；即使填写“直接给答案”，系统仍只分步引导而不越界剧透。
+              </span>
+            </div>
+          </section>
+
+          {/* 区块 3：运行与检索偏好 */}
+          <section className="divide-y divide-slate-100 rounded-2xl border border-slate-200/80 bg-white px-4 py-1 shadow-sm">
+            <div className="flex items-center justify-between gap-3 py-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <p className="text-xs font-semibold text-slate-900">
+                    免 Key 演示模式
+                  </p>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  与顶栏开关实时同步，开启后无需填 Key 即可演练全部流程
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.modelConfig.demoMode}
+                aria-label="切换免 Key 演示模式"
+                onClick={() =>
+                  updateModelConfig(
+                    { demoMode: !settings.modelConfig.demoMode },
+                    false
+                  )
+                }
+                className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                  settings.modelConfig.demoMode
+                    ? 'justify-end bg-emerald-500'
+                    : 'justify-start bg-slate-300'
+                }`}
+              >
+                <span className="h-5 w-5 rounded-full bg-white shadow-sm" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 py-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <BookMarked className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                  <p className="text-xs font-semibold text-slate-900">
+                    对话时关联本地真题库（RAG）
+                  </p>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  自动检索高数/线代高频真题思路作为溯源提示（不剧透解答）
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.enableRag}
+                aria-label="切换对话时关联本地真题库"
+                onClick={() =>
+                  onChange({
+                    ...settings,
+                    enableRag: !settings.enableRag
+                  })
+                }
+                className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                  settings.enableRag
+                    ? 'justify-end bg-indigo-600'
+                    : 'justify-start bg-slate-300'
+                }`}
+              >
+                <span className="h-5 w-5 rounded-full bg-white shadow-sm" />
+              </button>
+            </div>
+          </section>
+        </div>
+
+        {/* 弹窗底栏 */}
+        <div className="safe-bottom flex shrink-0 items-center justify-between gap-3 border-t border-slate-200/80 bg-white px-4 pt-3">
+          <span className="text-[11px] text-slate-500">
+            修改已自动保存至本机浏览器
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 sm:text-sm"
+          >
+            完成
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
