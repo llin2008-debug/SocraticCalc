@@ -16,6 +16,26 @@ export const CHAT_ACTIVE_SESSION_KEY = 'socraticcalc_active_session_id_v1';
 
 export type SocraticActionType = 'STRONG_HINT' | 'SHOW_STEP';
 
+/** 持久化在对话气泡与会话上下文中的防剧透真题溯源快照 */
+export interface StoredRagCitation {
+  chunkId: string;
+  docId: string;
+  docTitle: string;
+  sourceFile: string;
+  chunkTitle: string;
+  year?: string;
+  score: number;
+  breakdown: {
+    lexicalScore: number;
+    mathScore: number;
+    tagScore: number;
+  };
+  hintSummary: string;
+  matchedOperators: string[];
+  matchedTags: string[];
+  matchedTerms: string[];
+}
+
 export interface StoredChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -27,6 +47,7 @@ export interface StoredChatMessage {
   isDemo?: boolean;
   isRemedial?: boolean;
   manualCollected?: boolean;
+  ragCitations?: StoredRagCitation[];
   createdAt: string;
 }
 
@@ -48,6 +69,8 @@ export interface ChatSession {
   subject: SubjectType;
   messages: StoredChatMessage[];
   quizState?: StoredVariantQuizState;
+  ragContext?: StoredRagCitation[];
+  relatedExamTitle?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -104,8 +127,89 @@ export function createChatSession(params?: {
   };
 }
 
+export function formatRelatedExamTitle(
+  citation: Pick<StoredRagCitation, 'docTitle' | 'chunkTitle'>
+): string {
+  const docTitle = citation.docTitle.trim();
+  const chunkTitle = citation.chunkTitle.trim();
+  if (!docTitle) return chunkTitle;
+  if (!chunkTitle) return docTitle;
+  if (chunkTitle.includes(docTitle)) return chunkTitle;
+  return `${docTitle} · ${chunkTitle}`;
+}
+
 function isValidSubject(value: unknown): value is SubjectType {
   return value === 'calculus' || value === 'linalg';
+}
+
+function normalizeStringArray(raw: unknown, maxLen: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  const list: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed && !list.includes(trimmed)) {
+      list.push(trimmed);
+    }
+    if (list.length >= maxLen) break;
+  }
+  return list;
+}
+
+function normalizeScoreNumber(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(1, value));
+}
+
+function normalizeRagCitations(raw: unknown): StoredRagCitation[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const list: StoredRagCitation[] = [];
+
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const chunkId = typeof obj.chunkId === 'string' ? obj.chunkId.trim() : '';
+    const docId = typeof obj.docId === 'string' ? obj.docId.trim() : '';
+    const chunkTitle =
+      typeof obj.chunkTitle === 'string' ? obj.chunkTitle.trim() : '';
+    if (!chunkId || !docId || !chunkTitle) continue;
+
+    const rawBreakdown =
+      obj.breakdown && typeof obj.breakdown === 'object'
+        ? (obj.breakdown as Record<string, unknown>)
+        : {};
+
+    list.push({
+      chunkId,
+      docId,
+      docTitle:
+        typeof obj.docTitle === 'string' && obj.docTitle.trim()
+          ? obj.docTitle.trim()
+          : '本地真题库',
+      sourceFile:
+        typeof obj.sourceFile === 'string' && obj.sourceFile.trim()
+          ? obj.sourceFile.trim()
+          : 'exam.md',
+      chunkTitle,
+      year:
+        typeof obj.year === 'string' && obj.year.trim()
+          ? obj.year.trim()
+          : undefined,
+      score: normalizeScoreNumber(obj.score),
+      breakdown: {
+        lexicalScore: normalizeScoreNumber(rawBreakdown.lexicalScore),
+        mathScore: normalizeScoreNumber(rawBreakdown.mathScore),
+        tagScore: normalizeScoreNumber(rawBreakdown.tagScore)
+      },
+      hintSummary:
+        typeof obj.hintSummary === 'string' ? obj.hintSummary.trim() : '',
+      matchedOperators: normalizeStringArray(obj.matchedOperators, 8),
+      matchedTags: normalizeStringArray(obj.matchedTags, 6),
+      matchedTerms: normalizeStringArray(obj.matchedTerms, 6)
+    });
+  }
+
+  return list.length > 0 ? list : undefined;
 }
 
 function normalizeMessage(raw: unknown): StoredChatMessage | null {
@@ -142,6 +246,7 @@ function normalizeMessage(raw: unknown): StoredChatMessage | null {
     isDemo: item.isDemo === true ? true : undefined,
     isRemedial: item.isRemedial === true ? true : undefined,
     manualCollected: item.manualCollected === true ? true : undefined,
+    ragCitations: normalizeRagCitations(item.ragCitations),
     createdAt:
       typeof item.createdAt === 'string' && item.createdAt
         ? item.createdAt
@@ -272,6 +377,13 @@ function normalizeSession(raw: unknown): ChatSession | null {
   const updatedAt =
     typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : createdAt;
   const quizState = normalizeQuizState(obj.quizState);
+  const ragContext = normalizeRagCitations(obj.ragContext);
+  const relatedExamTitle =
+    typeof obj.relatedExamTitle === 'string' && obj.relatedExamTitle.trim()
+      ? obj.relatedExamTitle.trim()
+      : ragContext?.[0]
+        ? formatRelatedExamTitle(ragContext[0])
+        : undefined;
 
   return {
     id: typeof obj.id === 'string' && obj.id ? obj.id : generateChatId('sess'),
@@ -282,6 +394,8 @@ function normalizeSession(raw: unknown): ChatSession | null {
     subject,
     messages,
     quizState,
+    ragContext,
+    relatedExamTitle,
     createdAt,
     updatedAt
   };

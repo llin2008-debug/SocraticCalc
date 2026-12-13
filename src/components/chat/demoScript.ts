@@ -3,7 +3,7 @@ import { READY_FOR_QUIZ_TAG } from '../../lib/prompts/socratic';
 import { LlmServiceError } from '../../services/llm';
 import type { SubjectType } from '../../types/rag';
 import type { TutorToneConfig, TutorTonePreset } from '../../types/settings';
-import type { StoredChatMessage } from './chatStorage';
+import type { StoredChatMessage, StoredRagCitation } from './chatStorage';
 
 export interface WelcomeSampleProblem {
   id: string;
@@ -240,23 +240,204 @@ function buildLinalgCalcReply(params: {
   return `${imageLead}${voice.openStep1}仔细观察矩阵 $A$ 的特殊结构：它既是**实对称矩阵**（不同特征值的特征向量必正交），又是**分块对角阵**（右下角独立为一个 $3$，左上角是 $2\\times 2$ 对称块）。\n\n${voice.closingQuestionPrefix}利用分块结构，你能直接从右下角读出哪一个特征值？左上角 $\\begin{pmatrix} 2 & -1 \\\\ -1 & 2 \\end{pmatrix}$ 的特征多项式该怎么列？`;
 }
 
+function buildCalculusByPartsReply(params: {
+  voice: ToneVoice;
+  stage: number;
+  actionType?: 'STRONG_HINT' | 'SHOW_STEP';
+}): string {
+  const { voice, stage, actionType } = params;
+
+  if (actionType === 'STRONG_HINT') {
+    if (stage <= 1) {
+      return `${voice.openStrongHint}遇到「多项式 $\\times$ 反三角函数」，按「反对幂指三」取 $u = \\arctan x$，并把 $x\\,dx$ 巧加常数凑微分为 $dv = \\frac{1}{2}d(x^2 + 1)$。\n\n${voice.closingQuestionPrefix}套用分部积分公式 $\\int u\\,dv = uv - \\int v\\,du$ 后，后面的 $\\int v\\,du$ 会化简成什么惊喜形式？`;
+    }
+    return `${voice.openStrongHint}由于 $d(\\arctan x) = \\frac{1}{1+x^2}\\,dx$，刚好与 $v = \\frac{1}{2}(x^2 + 1)$ 分子分母直接约分，只剩下常数的积分！\n\n${voice.closingQuestionPrefix}请把两项拼起来，并做不定积分末尾的常数检查写出最终表达式吧。`;
+  }
+
+  if (actionType === 'SHOW_STEP') {
+    return `${voice.openShowStep}\n\n令 $u = \\arctan x,\\; dv = x\\,dx = \\frac{1}{2}d(x^2 + 1)$，代入分部积分公式：\n\n$$\n\\int x\\arctan x\\,dx = \\frac{1}{2}(x^2 + 1)\\arctan x - \\frac{1}{2}\\int (x^2 + 1)\\cdot\\frac{1}{1+x^2}\\,dx\n$$\n\n我先停笔！${voice.closingQuestionPrefix}右端约分后剩下的积分结果是什么？别忘了不定积分最后的 $+C$ 哦！`;
+  }
+
+  if (stage >= 3) {
+    return `${voice.openFinish}最终结果为 $\\frac{1}{2}(x^2+1)\\arctan x - \\frac{1}{2}x + C$，求导回验也能精准还原 $x\\arctan x$。\n\n**一句话核心切入点**：反三角乘多项式用分部积分时，给 $v$ 巧补常数 $+1$ 可一步消去分母 $1+x^2$。\n\n${READY_FOR_QUIZ_TAG}`;
+  }
+
+  if (stage === 2) {
+    return `${voice.openStep2}如果凑微分时直接把 $x\\,dx$ 写成 $\\frac{1}{2}d(x^2 + 1)$，分部积分后 $\\int \\frac{x^2+1}{1+x^2}\\,dx$ 就会瞬间约分！\n\n${voice.closingQuestionPrefix}试着把约分后的结果算出来，再做一次高数收尾检查（是否漏掉常数 $+C$）？`;
+  }
+
+  return `${voice.openStep1}观察被积函数是「多项式 $x$」与「反三角函数 $\\arctan x$」相乘，非常典型的**分部积分法**信号。\n\n${voice.closingQuestionPrefix}按「反对幂指三」优先级，你准备把哪一项选作 $u$，把哪一项凑进微分 $dv$ 里呢？`;
+}
+
+function buildCalculusWallisReply(params: {
+  voice: ToneVoice;
+  stage: number;
+  actionType?: 'STRONG_HINT' | 'SHOW_STEP';
+}): string {
+  const { voice, stage, actionType } = params;
+
+  if (actionType === 'STRONG_HINT') {
+    return `${voice.openStrongHint}积分区间 $[-\\frac{\\pi}{2}, \\frac{\\pi}{2}]$ 关于原点对称：先判别各项奇偶性（奇函数积分为 $0$，偶函数折半倍增为 $2\\int_0^{\\pi/2}$），再对 $\\int_0^{\\pi/2}\\sin^n x\\,dx$ 使用**华里士（Wallis）点火公式**。\n\n${voice.closingQuestionPrefix}偶次幂 $n=4$ 时，点火公式的分子、分母连乘项以及末尾因子分别是什么？`;
+  }
+
+  if (actionType === 'SHOW_STEP') {
+    return `${voice.openShowStep}\n\n利用对称区间 $[-\\frac{\\pi}{2}, \\frac{\\pi}{2}]$ 的奇偶性拆分：\n\n$$\n\\int_{-\\frac{\\pi}{2}}^{\\frac{\\pi}{2}} (x^3\\cos x + \\sin^4 x)\\,dx = 0 + 2\\int_{0}^{\\frac{\\pi}{2}} \\sin^4 x\\,dx\n$$\n\n现在停笔交给你：${voice.closingQuestionPrefix}对 $\\int_0^{\\pi/2}\\sin^4 x\\,dx$ 套用点火公式（特别注意偶次幂末尾要不要乘 $\\frac{\\pi}{2}$），再乘回前面的 $2$ 等于多少？`;
+  }
+
+  if (stage >= 3) {
+    return `${voice.openFinish}拆奇消零后 $2 \\times \\frac{3}{4}\\times\\frac{1}{2}\\times\\frac{\\pi}{2} = \\frac{3\\pi}{8}$，奇偶性与偶次幂 $\\frac{\\pi}{2}$ 因子全部无误！\n\n**一句话核心切入点**：见到对称区间定积分先验奇偶性化简，再结合 $[0, \\frac{\\pi}{2}]$ 三角高次幂套点火公式。\n\n${READY_FOR_QUIZ_TAG}`;
+  }
+
+  if (stage === 2) {
+    return `${voice.openStep2}奇函数项消掉后，问题浓缩成 $2\\int_0^{\\pi/2}\\sin^4 x\\,dx$。\n\n${voice.closingQuestionPrefix}回忆一下点火公式 $\\int_0^{\\pi/2}\\sin^n x\\,dx$：当幂次 $n=4$ 为**偶数**时，连乘分数后面还必须补乘哪一个常数？`;
+  }
+
+  return `${voice.openStep1}别急着直接找原函数！先盯住上下限 $[-\\frac{\\pi}{2}, \\frac{\\pi}{2}]$ 这个**对称区间**特征。\n\n${voice.closingQuestionPrefix}把被积函数拆开来看，哪一项是奇函数可以直接归零？剩下那一项又能怎么折半化简？`;
+}
+
+function buildCalculusLimitReply(params: {
+  voice: ToneVoice;
+  stage: number;
+  actionType?: 'STRONG_HINT' | 'SHOW_STEP';
+}): string {
+  const { voice, stage, actionType } = params;
+
+  if (actionType === 'STRONG_HINT') {
+    return `${voice.openStrongHint}分母是乘积因子，可直接用等价无穷小 $\\ln(1+x) \\sim x$ 化为 $x^3$；分子 $x - \\sin x$ 是加减相消，严禁把 $\\sin x$ 粗暴换成 $x$，应把 $\\sin x$ **泰勒展开到 $x^3$ 阶**。\n\n${voice.closingQuestionPrefix}写出 $\\sin x$ 展开到 $x^3$ 项的麦克劳林公式，代入 $x - \\sin x$ 后最高主部是多少？`;
+  }
+
+  if (actionType === 'SHOW_STEP') {
+    return `${voice.openShowStep}\n\n分母利用乘积等价无穷小 $\\ln(1+x) \\sim x\\ (x\\to 0)$ 化简，分子展开 $\\sin x = x - \\frac{x^3}{6} + o(x^3)$：\n\n$$\n\\lim_{x\\to 0}\\frac{x - \\left(x - \\frac{x^3}{6} + o(x^3)\\right)}{x^3}\n$$\n\n我先停在这里！${voice.closingQuestionPrefix}把分子括弧去掉化简后，这个 $\\frac{0}{0}$ 型极限的最终数值是多少？`;
+  }
+
+  if (stage >= 3) {
+    return `${voice.openFinish}分子主部为 $\\frac{1}{6}x^3$，与分母 $x^3$ 比阶得最终极限 $\\frac{1}{6}$，避开了加减项滥用等价无穷小的经典陷阱！\n\n**一句话核心切入点**：乘除可用等价无穷小，加减消项必用泰勒展开至与分母同阶。\n\n${READY_FOR_QUIZ_TAG}`;
+  }
+
+  if (stage === 2) {
+    return `${voice.openStep2}没错，分母简化成 $x^3$ 后，我们必须把分子 $x - \\sin x$ 展开到同阶 $x^3$。\n\n${voice.closingQuestionPrefix}$\\sin x$ 在 $x=0$ 处的泰勒展开前两项是什么？代入相减后能留下什么主部？`;
+  }
+
+  return `${voice.openStep1}先看 $x\\to 0$ 时分子分母都趋于 $0$，属于 $\\frac{0}{0}$ 型未定式。\n\n${voice.closingQuestionPrefix}分母里的 $\\ln(1+x)$ 在乘积中可以等价替换为什么？那分子里的 $x - \\sin x$ 能不能也直接把 $\\sin x$ 换成 $x$ 呢？`;
+}
+
+function buildLinalgAdjointReply(params: {
+  voice: ToneVoice;
+  stage: number;
+  actionType?: 'STRONG_HINT' | 'SHOW_STEP';
+}): string {
+  const { voice, stage, actionType } = params;
+
+  if (actionType === 'STRONG_HINT') {
+    return `${voice.openStrongHint}先算 $|A| = \\lambda_1\\lambda_2\\lambda_3 \\neq 0$ 确认 $A$ 可逆，然后立刻搬出伴随矩阵核心桥梁公式 $A^* = |A|A^{-1}$，把 $B$ 改写成仅含 $A^{-1}$ 和 $E$ 的多项式。\n\n${voice.closingQuestionPrefix}代入 $|A|$ 后，$B = A^* + 2A^{-1} + E$ 可以合并写成关于 $A^{-1}$ 的什么简洁式子？`;
+  }
+
+  if (actionType === 'SHOW_STEP') {
+    return `${voice.openShowStep}\n\n由特征值性质得 $|A| = 1\\times 2\\times (-3) = -6 \\neq 0$，$\\text{tr}(A) = 1+2-3=0$，因此 $A$ 可逆且 $A^* = -6A^{-1}$，于是：\n\n$$\nB = -6A^{-1} + 2A^{-1} + E = -4A^{-1} + E\n$$\n\n停笔交给你：${voice.closingQuestionPrefix}若 $A$ 的特征值为 $\\lambda$，那么 $-4A^{-1}+E$ 对应的特征值公式是什么？把 $1, 2, -3$ 分别代进去算算看！`;
+  }
+
+  if (stage >= 3) {
+    return `${voice.openFinish}依次代入 $g(\\lambda) = -\\frac{4}{\\lambda} + 1$，得到 $B$ 的全部特征值 $-3,\\; -1,\\; \\frac{7}{3}$，正负号与可逆前提都核对无误！\n\n**一句话核心切入点**：见到伴随矩阵 $A^*$ 求特征值，先用 $|A|=\\prod\\lambda_i\\neq 0$ 判可逆并改写为 $A^*=|A|A^{-1}$。\n\n${READY_FOR_QUIZ_TAG}`;
+  }
+
+  if (stage === 2) {
+    return `${voice.openStep2}把 $A^*$ 换成 $|A|A^{-1}$ 后，整个矩阵 $B$ 就变成了单一关于 $A$ 的有理函数 $g(A)$。\n\n${voice.closingQuestionPrefix}请将三个特征值 $\\lambda = 1, 2, -3$ 逐一代入 $g(\\lambda)$，并留意 $\\lambda=-3$ 时的负负得正符号！`;
+  }
+
+  return `${voice.openStep1}题目直接给了 $A$ 的全部特征值 $1, 2, -3$，不需要也不可能去求具体矩阵元素。\n\n${voice.closingQuestionPrefix}第一步先用特征值速算行列式 $|A|$ 和迹 $\\text{tr}(A)$；算出 $|A|\\neq 0$ 后，伴随矩阵 $A^*$ 可以用 $|A|$ 和 $A^{-1}$ 怎么表示？`;
+}
+
+function buildLinalgSystemReply(params: {
+  voice: ToneVoice;
+  stage: number;
+  actionType?: 'STRONG_HINT' | 'SHOW_STEP';
+}): string {
+  const { voice, stage, actionType } = params;
+
+  if (actionType === 'STRONG_HINT') {
+    return `${voice.openStrongHint}对增广矩阵 $\\overline{A} = (A \\mid b)$ **只能做初等行变换**（严禁做列变换），先用第一行分别消去第二、三行第一列的 $1$，观察对角元出现因子 $(a-1)$。\n\n${voice.closingQuestionPrefix}消元化为行阶梯形后，令主元为零的临界参数 $a$ 是多少？此时 $r(A)$ 与 $r(\\overline{A})$ 分别等于几？`;
+  }
+
+  if (actionType === 'SHOW_STEP') {
+    return `${voice.openShowStep}\n\n用第 1 行分别减去第 2、3 行（仅作初等行变换）：\n\n$$\n\\overline{A} \\xrightarrow{r_2-r_1,\\;r_3-r_1} \\begin{pmatrix} 1 & 1 & 1 & 1 \\\\ 0 & a-1 & 0 & a-1 \\\\ 0 & 0 & a-1 & a^2-1 \\end{pmatrix}\n$$\n\n现在停笔交给你：${voice.closingQuestionPrefix}观察第二、三行的主元 $(a-1)$，分 $a\\neq 1$ 与 $a=1$ 两种情况比较 $r(A)$ 和 $r(\\overline{A})$，各对应什么解的情形？`;
+  }
+
+  if (stage >= 3) {
+    return `${voice.openFinish}分类清晰完备：$a\\neq 1$ 时 $r(A)=r(\\overline{A})=3$ 有唯一解；$a=1$ 时 $r(A)=r(\\overline{A})=1<3$ 有无穷多解（特解加 $2$ 个自由未知量对应的齐次基础解系），且不存在无解情形。\n\n**一句话核心切入点**：含参方程组只做行变换找主元零点，按 $r(A)$、$r(\\overline{A})$ 与未知数个数三者关系定解结构。\n\n${READY_FOR_QUIZ_TAG}`;
+  }
+
+  if (stage === 2) {
+    return `${voice.openStep2}行阶梯形已经把临界参数暴露出来了，接下来按秩的判别定理逐类收口。\n\n${voice.closingQuestionPrefix}当出现无穷多解时，自由未知量有几个？非齐次通解应该由哪两部分相加组成？`;
+  }
+
+  return `${voice.openStep1}面对含参非齐次线性方程组 $Ax = b$，第一步要靠**增广矩阵 $\\overline{A}$ 的行阶梯化**来锁定参数临界值。\n\n${voice.closingQuestionPrefix}请先思考：化简 $\\overline{A}$ 时为什么只能做初等行变换而不能做列变换？用第一行消去下面两行首元后会得到哪两行？`;
+}
+
+function buildGenericRagGuidedReply(params: {
+  voice: ToneVoice;
+  stage: number;
+  subject: SubjectType;
+  actionType?: 'STRONG_HINT' | 'SHOW_STEP';
+  topRag: StoredRagCitation;
+}): string {
+  const { voice, stage, subject, actionType, topRag } = params;
+  const checkCue =
+    subject === 'calculus'
+      ? '请检查换元回代、定义域边界与积分常数 $+C$ 等收尾细节'
+      : '请用迹、行列式、正交性或代回原等式做结构验算';
+
+  if (actionType === 'STRONG_HINT') {
+    return `${voice.openStrongHint}结合本地真题库关联思路（不剧透答案）：${topRag.hintSummary}\n\n${voice.closingQuestionPrefix}沿着这个切入方向，请先写出你的第一步变形或定义等式！`;
+  }
+
+  if (actionType === 'SHOW_STEP') {
+    return `${voice.openShowStep}当前最关键的一步切入点在于：${topRag.hintSummary}\n\n我先帮你明确方向停在这里，${voice.closingQuestionPrefix}请按此思路推演出紧接着的下一步结果给我看看？`;
+  }
+
+  if (stage >= 3) {
+    return `${voice.openFinish}你已经完整打通了这道「${topRag.matchedTags.slice(0, 2).join(' / ') || topRag.chunkTitle}」真题的核心推导与验算！\n\n**一句话核心切入点**：${topRag.hintSummary}\n\n${READY_FOR_QUIZ_TAG}`;
+  }
+
+  if (stage === 2) {
+    return `${voice.openStep2}起手变形已经上道了！下一步顺着主线化简后别忘了收尾核对：${checkCue}。\n\n${voice.closingQuestionPrefix}写出你整理后的核心结果与验算依据吧！`;
+  }
+
+  return `${voice.openStep1}这道题的核心考点集中在「${topRag.matchedTags.slice(0, 3).join('、') || topRag.chunkTitle}」。\n\n${voice.closingQuestionPrefix}在不看答案的前提下，观察题干最核心的数学结构特征，你觉得第一步最稳妥的起手变形是什么？`;
+}
+
+function buildDemoRagCue(
+  ragCitations: StoredRagCitation[] | undefined,
+  stage: number,
+  actionType?: 'STRONG_HINT' | 'SHOW_STEP'
+): string {
+  if (!ragCitations || ragCitations.length === 0) return '';
+  if (stage > 1 && actionType !== 'STRONG_HINT') return '';
+  const top = ragCitations[0];
+  const scorePct = Math.round(top.score * 100);
+  const tagText =
+    top.matchedTags.length > 0 ? `（命中考点：${top.matchedTags.slice(0, 3).join('、')}）` : '';
+  return `\n\n> **本地真题库联动**：已匹配《${top.docTitle}》中的「${top.chunkTitle}」（${scorePct}% 相关）${tagText}，已注入防剧透核心思路辅助本轮引导。`;
+}
+
 export interface DemoSocraticReplyParams {
   subject: SubjectType;
   toneConfig: TutorToneConfig;
   messages: StoredChatMessage[];
+  ragCitations?: StoredRagCitation[];
   signal?: AbortSignal;
 }
 
 /**
  * 免 Key 演示模式双学科互动剧本：
  * - 不发任何外网请求，模拟约 500ms 思考延迟（支持 AbortSignal 取消）
- * - 响应学科（高数 / 线代计算与证明）、对话轮次、逃生按钮与 4 种语气预设实时变化
+ * - 响应学科（高数 / 线代计算与证明）、对话轮次、逃生按钮、本地真题 RAG 命中与 4 种语气预设实时变化
  * - 第 3 轮或识别出完整结果时自动输出 [READY_FOR_QUIZ] 触发完成态
  */
 export async function generateDemoSocraticReply({
   subject,
   toneConfig,
   messages,
+  ragCitations,
   signal
 }: DemoSocraticReplyParams): Promise<string> {
   await waitWithAbort(500, signal);
@@ -264,6 +445,10 @@ export async function generateDemoSocraticReply({
   const voice = TONE_VOICES[toneConfig.preset] ?? TONE_VOICES.encouraging;
   const latestUserMsg = [...messages].reverse().find((m) => m.role === 'user');
   const latestText = latestUserMsg?.text ?? '';
+  const allUserText = messages
+    .filter((m) => m.role === 'user')
+    .map((m) => m.text)
+    .join('\n');
   const hasImage = Boolean(latestUserMsg?.imageDataUrl);
   const actionType = latestUserMsg?.actionType;
 
@@ -283,20 +468,46 @@ export async function generateDemoSocraticReply({
 
   let body: string;
   if (subject === 'calculus') {
-    body = buildCalculusReply({
-      voice,
-      stage: regularTurns,
-      actionType,
-      hasImage,
-      latestText
-    });
+    if (/arctan|分部积分/i.test(allUserText)) {
+      body = buildCalculusByPartsReply({ voice, stage: regularTurns, actionType });
+    } else if (/点火公式|华里士|wallis|sin\^4|对称区间/i.test(allUserText)) {
+      body = buildCalculusWallisReply({ voice, stage: regularTurns, actionType });
+    } else if (/\\lim|极限|泰勒|等价无穷小/i.test(allUserText)) {
+      body = buildCalculusLimitReply({ voice, stage: regularTurns, actionType });
+    } else if (
+      /\\sqrt|根式|根号|x\^2\s*-|倒代换|三角换元|三角代换/i.test(allUserText) ||
+      !ragCitations?.length
+    ) {
+      body = buildCalculusReply({
+        voice,
+        stage: regularTurns,
+        actionType,
+        hasImage,
+        latestText
+      });
+    } else {
+      body = buildGenericRagGuidedReply({
+        voice,
+        stage: regularTurns,
+        subject,
+        actionType,
+        topRag: ragCitations[0]
+      });
+    }
   } else if (isLinalgProofTopic(messages)) {
     body = buildLinalgProofReply({
       voice,
       stage: regularTurns,
       actionType
     });
-  } else {
+  } else if (/伴随|A\^\*/i.test(allUserText)) {
+    body = buildLinalgAdjointReply({ voice, stage: regularTurns, actionType });
+  } else if (/增广矩阵|含参|无穷多解|唯一解|线性方程组/i.test(allUserText)) {
+    body = buildLinalgSystemReply({ voice, stage: regularTurns, actionType });
+  } else if (
+    /实对称|正交|对角化|pmatrix/i.test(allUserText) ||
+    !ragCitations?.length
+  ) {
     body = buildLinalgCalcReply({
       voice,
       stage: regularTurns,
@@ -304,13 +515,27 @@ export async function generateDemoSocraticReply({
       hasImage,
       latestText
     });
+  } else {
+    body = buildGenericRagGuidedReply({
+      voice,
+      stage: regularTurns,
+      subject,
+      actionType,
+      topRag: ragCitations[0]
+    });
   }
+
+  const ragCue = buildDemoRagCue(ragCitations, regularTurns, actionType);
+  const bodyWithRag =
+    ragCue && body.includes(READY_FOR_QUIZ_TAG)
+      ? body.replace(READY_FOR_QUIZ_TAG, `${ragCue.trim()}\n\n${READY_FOR_QUIZ_TAG}`)
+      : `${body}${ragCue}`;
 
   if (antiSpoilerNeeded) {
-    return `> ${voice.antiSpoilerNote}\n\n${body}`;
+    return `> ${voice.antiSpoilerNote}\n\n${bodyWithRag}`;
   }
 
-  return body;
+  return bodyWithRag;
 }
 
 const DEMO_CALCULUS_QUIZ: VariantQuiz = {

@@ -1,0 +1,336 @@
+import type { ExamChunk, ExamDocument, SubjectType } from '../../types/rag';
+import {
+  chunkExamMarkdown,
+  extractExamTitle,
+  inferSubjectFromContent
+} from './chunker';
+import { buildPresetExamDocuments } from './presetExams';
+
+export const EXAM_DOCS_STORAGE_KEY = 'socraticcalc_rag_docs_v1';
+
+const MAX_UPLOAD_BYTES = 512 * 1024; // 512 KB 单文件上限，保护浏览器 localStorage 配额
+
+interface CachedDocChunks {
+  rawContent: string;
+  subject: SubjectType;
+  fileName: string;
+  chunks: ExamChunk[];
+}
+
+const chunkCache = new Map<string, CachedDocChunks>();
+
+function generateDocId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `exam_${crypto.randomUUID()}`;
+  }
+  return `exam_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function isValidSubject(value: unknown): value is SubjectType {
+  return value === 'calculus' || value === 'linalg';
+}
+
+/**
+ * 带内存缓存的单卷切片读取，避免重复解析未改动的 Markdown
+ */
+export function getChunksForDocument(doc: ExamDocument): ExamChunk[] {
+  const cached = chunkCache.get(doc.id);
+  if (
+    cached &&
+    cached.rawContent === doc.rawContent &&
+    cached.subject === doc.subject &&
+    cached.fileName === doc.fileName
+  ) {
+    return cached.chunks;
+  }
+
+  const chunks = chunkExamMarkdown({
+    docId: doc.id,
+    fileName: doc.fileName,
+    subject: doc.subject,
+    rawContent: doc.rawContent
+  });
+
+  chunkCache.set(doc.id, {
+    rawContent: doc.rawContent,
+    subject: doc.subject,
+    fileName: doc.fileName,
+    chunks
+  });
+
+  return chunks;
+}
+
+/**
+ * 聚合全部（或仅已启用 / 指定学科）真题切片
+ */
+export function getAllExamChunks(
+  docs: ExamDocument[],
+  options?: { onlyEnabled?: boolean; subject?: SubjectType }
+): ExamChunk[] {
+  const onlyEnabled = options?.onlyEnabled ?? true;
+  const subject = options?.subject;
+  const all: ExamChunk[] = [];
+
+  for (const doc of docs) {
+    if (onlyEnabled && !doc.enabled) continue;
+    if (subject && doc.subject !== subject) continue;
+    all.push(...getChunksForDocument(doc));
+  }
+
+  return all;
+}
+
+function normalizeExamDocument(raw: unknown): ExamDocument | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+
+  const rawContent = typeof obj.rawContent === 'string' ? obj.rawContent : '';
+  if (!rawContent.trim()) return null;
+
+  const fileName =
+    typeof obj.fileName === 'string' && obj.fileName.trim()
+      ? obj.fileName.trim()
+      : 'exam.md';
+  const subject: SubjectType = isValidSubject(obj.subject)
+    ? obj.subject
+    : inferSubjectFromContent(rawContent, fileName);
+  const id =
+    typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : generateDocId();
+  const title =
+    typeof obj.title === 'string' && obj.title.trim()
+      ? obj.title.trim()
+      : extractExamTitle(rawContent, fileName);
+
+  const doc: ExamDocument = {
+    id,
+    fileName,
+    title,
+    subject,
+    enabled: typeof obj.enabled === 'boolean' ? obj.enabled : true,
+    rawContent,
+    chunkCount: 0,
+    isPreset: obj.isPreset === true ? true : undefined,
+    uploadedAt:
+      typeof obj.uploadedAt === 'string' && obj.uploadedAt.trim()
+        ? obj.uploadedAt.trim()
+        : new Date().toISOString()
+  };
+
+  doc.chunkCount = getChunksForDocument(doc).length;
+  return doc;
+}
+
+export interface SaveExamDocsResult {
+  ok: boolean;
+  errorMessage?: string;
+}
+
+/**
+ * 将真题文档数组持久化至 socraticcalc_rag_docs_v1
+ */
+export function saveExamDocuments(docs: ExamDocument[]): SaveExamDocsResult {
+  if (typeof window === 'undefined') {
+    return { ok: true };
+  }
+
+  try {
+    window.localStorage.setItem(EXAM_DOCS_STORAGE_KEY, JSON.stringify(docs));
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      errorMessage:
+        '浏览器本地存储空间不足或当前环境禁用了写入，请删除部分旧试卷后再试。'
+    };
+  }
+}
+
+/**
+ * 读取本地真题库；首次加载（或无缓存）自动初始化 2 份内置高数/线代样卷并持久化
+ */
+export function loadExamDocuments(): ExamDocument[] {
+  if (typeof window === 'undefined') {
+    return buildPresetExamDocuments();
+  }
+
+  try {
+    const raw = window.localStorage.getItem(EXAM_DOCS_STORAGE_KEY);
+    if (!raw) {
+      const presets = buildPresetExamDocuments();
+      saveExamDocuments(presets);
+      return presets;
+    }
+
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) {
+      throw new Error('Invalid exam documents payload');
+    }
+
+    const normalized = parsed
+      .map(normalizeExamDocument)
+      .filter((doc): doc is ExamDocument => doc !== null);
+
+    if (normalized.length === 0) {
+      const presets = buildPresetExamDocuments();
+      saveExamDocuments(presets);
+      return presets;
+    }
+
+    return normalized;
+  } catch {
+    const presets = buildPresetExamDocuments();
+    saveExamDocuments(presets);
+    return presets;
+  }
+}
+
+export type ImportMarkdownExamResult =
+  | {
+      ok: true;
+      nextDocs: ExamDocument[];
+      addedDoc: ExamDocument;
+      chunks: ExamChunk[];
+      inferredSubject: boolean;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+/**
+ * 导入本地 Markdown 真题卷：支持手动指定学科或自动按内容推断高数/线代，自动切片并持久化
+ */
+export function importMarkdownExam(
+  docs: ExamDocument[],
+  params: {
+    fileName: string;
+    rawContent: string;
+    subjectMode: 'auto' | SubjectType;
+  }
+): ImportMarkdownExamResult {
+  const trimmed = params.rawContent.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      error: `文件「${params.fileName}」内容为空，请上传包含题目的 Markdown 文件。`
+    };
+  }
+
+  const byteLength = new TextEncoder().encode(params.rawContent).length;
+  if (byteLength > MAX_UPLOAD_BYTES) {
+    return {
+      ok: false,
+      error: `文件「${params.fileName}」超过 512 KB 限制，请拆分为精简真题卷后上传。`
+    };
+  }
+
+  const subject: SubjectType =
+    params.subjectMode === 'auto'
+      ? inferSubjectFromContent(params.rawContent, params.fileName)
+      : params.subjectMode;
+
+  const id = generateDocId();
+  const title = extractExamTitle(params.rawContent, params.fileName);
+
+  const chunks = chunkExamMarkdown({
+    docId: id,
+    fileName: params.fileName,
+    subject,
+    rawContent: params.rawContent
+  });
+
+  if (chunks.length === 0) {
+    return {
+      ok: false,
+      error: `未能从「${params.fileName}」解析出有效题目，请确认使用 ## / ### 标题或题号分隔题目。`
+    };
+  }
+
+  const addedDoc: ExamDocument = {
+    id,
+    fileName: params.fileName,
+    title,
+    subject,
+    enabled: true,
+    rawContent: params.rawContent,
+    chunkCount: chunks.length,
+    isPreset: false,
+    uploadedAt: new Date().toISOString()
+  };
+
+  chunkCache.set(addedDoc.id, {
+    rawContent: addedDoc.rawContent,
+    subject: addedDoc.subject,
+    fileName: addedDoc.fileName,
+    chunks
+  });
+
+  const nextDocs = [addedDoc, ...docs];
+  const saved = saveExamDocuments(nextDocs);
+  if (!saved.ok) {
+    chunkCache.delete(addedDoc.id);
+    return {
+      ok: false,
+      error: saved.errorMessage ?? '保存试卷失败，请稍后重试。'
+    };
+  }
+
+  return {
+    ok: true,
+    nextDocs,
+    addedDoc,
+    chunks,
+    inferredSubject: params.subjectMode === 'auto'
+  };
+}
+
+/**
+ * 切换单份试卷的启用/停用状态并持久化
+ */
+export function toggleExamDocumentEnabled(
+  docs: ExamDocument[],
+  docId: string
+): ExamDocument[] {
+  const nextDocs = docs.map((doc) =>
+    doc.id === docId ? { ...doc, enabled: !doc.enabled } : doc
+  );
+  saveExamDocuments(nextDocs);
+  return nextDocs;
+}
+
+/**
+ * 删除用户自传试卷（内置样卷受保护，允许停用或恢复默认）
+ */
+export function deleteExamDocument(
+  docs: ExamDocument[],
+  docId: string
+): ExamDocument[] {
+  const target = docs.find((doc) => doc.id === docId);
+  if (!target || target.isPreset) {
+    return docs;
+  }
+
+  chunkCache.delete(docId);
+  const nextDocs = docs.filter((doc) => doc.id !== docId);
+  saveExamDocuments(nextDocs);
+  return nextDocs;
+}
+
+/**
+ * 恢复默认样卷：重置 2 份内置样卷为默认内容与启用状态，同时保留用户自传的 .md 真题卷
+ */
+export function restorePresetExamDocuments(docs: ExamDocument[]): ExamDocument[] {
+  const presets = buildPresetExamDocuments();
+  const presetIdSet = new Set(presets.map((p) => p.id));
+  const customDocs = docs.filter((doc) => !doc.isPreset && !presetIdSet.has(doc.id));
+
+  for (const preset of presets) {
+    chunkCache.delete(preset.id);
+    getChunksForDocument(preset);
+  }
+
+  const nextDocs = [...customDocs, ...presets];
+  saveExamDocuments(nextDocs);
+  return nextDocs;
+}

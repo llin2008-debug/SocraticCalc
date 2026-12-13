@@ -8,6 +8,10 @@ import {
   Sparkles
 } from 'lucide-react';
 import { ChatWorkspace } from './components/chat/ChatWorkspace';
+import {
+  ExamBankView,
+  type PendingExamProblem
+} from './components/rag/ExamBankView';
 import { SettingsModal } from './components/settings/SettingsModal';
 import {
   loadAppSettings,
@@ -31,6 +35,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('chat');
   const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingExamProblem, setPendingExamProblem] =
+    useState<PendingExamProblem | null>(null);
 
   const demoMode = settings.modelConfig.demoMode;
 
@@ -46,6 +52,18 @@ export default function App() {
         demoMode: !prev.modelConfig.demoMode
       }
     }));
+  };
+
+  const handleToggleEnableRag = (next: boolean) => {
+    setSettings((prev) => ({
+      ...prev,
+      enableRag: next
+    }));
+  };
+
+  const handleStartProblemInChat = (problem: PendingExamProblem) => {
+    setPendingExamProblem(problem);
+    setActiveTab('chat');
   };
 
   return (
@@ -146,6 +164,8 @@ export default function App() {
         <ChatWorkspace
           settings={settings}
           onOpenSettings={() => setSettingsOpen(true)}
+          pendingExamProblem={pendingExamProblem}
+          onConsumePendingProblem={() => setPendingExamProblem(null)}
         />
       ) : (
         <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-4 sm:py-4">
@@ -173,26 +193,11 @@ export default function App() {
           )}
 
           {activeTab === 'rag' && (
-            <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-              <div className="flex items-center gap-2.5">
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                  <Library className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    期末真题库与伪向量检索（模块占位）
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    契约类型 <code className="rounded bg-slate-100 px-1">src/types/rag.ts</code> 已冻结
-                  </p>
-                </div>
-              </div>
-              <p className="mt-3 text-xs leading-relaxed text-slate-600">
-                后续步骤将在此支持高数 / 线代标准 Markdown 真题一键加载与导入、公式防截断切分，以及基于{' '}
-                <code className="rounded bg-slate-100 px-1">Intl.Segmenter(&apos;zh-CN&apos;)</code>{' '}
-                + 数学算子特征的实时检索调试台。
-              </p>
-            </section>
+            <ExamBankView
+              enableRag={settings.enableRag}
+              onToggleEnableRag={handleToggleEnableRag}
+              onStartProblemInChat={handleStartProblemInChat}
+            />
           )}
         </main>
       )}

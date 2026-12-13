@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookMarked,
   BookOpen,
   BookmarkCheck,
   BookmarkPlus,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   ImagePlus,
   Lightbulb,
@@ -31,17 +33,27 @@ import {
   buildSocraticSystemPrompt,
   stripReadyForQuizTag
 } from '../../lib/prompts/socratic';
+import {
+  getAllExamChunks,
+  loadExamDocuments
+} from '../../lib/rag/examStorage';
+import {
+  DEFAULT_MIN_SCORE,
+  retrieveExamChunks
+} from '../../lib/rag/retriever';
 import { LlmServiceError, sendChatCompletion } from '../../services/llm';
 import {
   addMistake,
   formatVariantQuizQuestionForMistake
 } from '../../services/mistakeStorage';
-import type { SubjectType } from '../../types/rag';
+import type { RetrievalResult, SubjectType } from '../../types/rag';
 import type { AppSettings } from '../../types/settings';
 import { MathMarkdown } from '../common/MathMarkdown';
+import type { PendingExamProblem } from '../rag/ExamBankView';
 import { TUTOR_TONE_PRESETS } from '../settings/settingsStorage';
 import {
   createChatSession,
+  formatRelatedExamTitle,
   generateChatId,
   loadChatSessions,
   saveChatSessions,
@@ -51,6 +63,7 @@ import {
   type ChatSession,
   type SocraticActionType,
   type StoredChatMessage,
+  type StoredRagCitation,
   type StoredVariantQuizState
 } from './chatStorage';
 import {
@@ -73,6 +86,8 @@ import { VariantQuizCard } from './VariantQuizCard';
 export interface ChatWorkspaceProps {
   settings: AppSettings;
   onOpenSettings: () => void;
+  pendingExamProblem?: PendingExamProblem | null;
+  onConsumePendingProblem?: () => void;
 }
 
 interface ScopedErrorState {
@@ -104,9 +119,123 @@ function buildAutoSessionTitle(text: string, fallback: string): string {
   return chars.length > 18 ? `${chars.slice(0, 18).join('')}…` : plain;
 }
 
+function toStoredRagCitation(
+  result: RetrievalResult,
+  docTitleMap: Map<string, string>
+): StoredRagCitation {
+  return {
+    chunkId: result.chunk.id,
+    docId: result.chunk.docId,
+    docTitle: docTitleMap.get(result.chunk.docId) ?? result.chunk.sourceFile,
+    sourceFile: result.chunk.sourceFile,
+    chunkTitle: result.chunk.title,
+    year: result.chunk.year,
+    score: result.score,
+    breakdown: {
+      lexicalScore: result.breakdown.lexicalScore,
+      mathScore: result.breakdown.mathScore,
+      tagScore: result.breakdown.tagScore
+    },
+    hintSummary: result.chunk.hintSummary,
+    matchedOperators: result.matchedOperators,
+    matchedTags: result.matchedTags,
+    matchedTerms: result.matchedTerms
+  };
+}
+
+/**
+ * 为当前对话轮次解析本地真题库 RAG 命中结果：
+ * - 首轮题干优先检索，确保多轮短追问或点击逃生按钮时延续同一题干的真题上下文，不丢失溯源与 relatedExamTitle
+ * - 若首轮为无关短句未达 minScore，则尝试检索当前最新用户文本（仍受防误命中阈值保护）
+ */
+function resolveRagCitationsForTurn(params: {
+  enableRag: boolean;
+  subject: SubjectType;
+  historySnapshot: StoredChatMessage[];
+  existingRagContext?: StoredRagCitation[];
+}): { citations: StoredRagCitation[]; relatedExamTitle?: string } {
+  const { enableRag, subject, historySnapshot, existingRagContext } = params;
+  if (!enableRag) {
+    return { citations: [] };
+  }
+
+  const docs = loadExamDocuments();
+  const enabledDocIds = new Set(docs.filter((d) => d.enabled).map((d) => d.id));
+  if (enabledDocIds.size === 0) {
+    return { citations: [] };
+  }
+
+  const docTitleMap = new Map<string, string>(docs.map((d) => [d.id, d.title]));
+  const enabledChunks = getAllExamChunks(docs, { onlyEnabled: true, subject });
+  if (enabledChunks.length === 0) {
+    return { citations: [] };
+  }
+
+  const userTextMessages = historySnapshot
+    .filter((msg) => msg.role === 'user' && msg.text.trim().length > 0)
+    .map((msg) => msg.text.trim());
+
+  const firstUserText = userTextMessages[0] ?? '';
+  const latestUserText = userTextMessages[userTextMessages.length - 1] ?? '';
+
+  let rawHits: RetrievalResult[] = [];
+  if (firstUserText) {
+    rawHits = retrieveExamChunks(firstUserText, enabledChunks, {
+      subject,
+      topK: 2,
+      minScore: DEFAULT_MIN_SCORE
+    });
+  }
+
+  if (rawHits.length === 0 && latestUserText && latestUserText !== firstUserText) {
+    rawHits = retrieveExamChunks(latestUserText, enabledChunks, {
+      subject,
+      topK: 2,
+      minScore: DEFAULT_MIN_SCORE
+    });
+  }
+
+  let citations = rawHits.map((hit) => toStoredRagCitation(hit, docTitleMap));
+
+  if (citations.length === 0 && existingRagContext && existingRagContext.length > 0) {
+    citations = existingRagContext.filter((item) => enabledDocIds.has(item.docId));
+  }
+
+  return {
+    citations,
+    relatedExamTitle: citations[0]
+      ? formatRelatedExamTitle(citations[0])
+      : undefined
+  };
+}
+
+function getSessionRelatedExamTitle(
+  session: ChatSession,
+  preferredMsg?: StoredChatMessage
+): string | undefined {
+  if (preferredMsg?.ragCitations?.[0]) {
+    return formatRelatedExamTitle(preferredMsg.ragCitations[0]);
+  }
+  if (session.relatedExamTitle?.trim()) {
+    return session.relatedExamTitle.trim();
+  }
+  if (session.ragContext?.[0]) {
+    return formatRelatedExamTitle(session.ragContext[0]);
+  }
+  for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+    const candidate = session.messages[i].ragCitations?.[0];
+    if (candidate) {
+      return formatRelatedExamTitle(candidate);
+    }
+  }
+  return undefined;
+}
+
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   settings,
-  onOpenSettings
+  onOpenSettings,
+  pendingExamProblem,
+  onConsumePendingProblem
 }) => {
   const initialData = useMemo(() => loadChatSessions(), []);
   const [sessions, setSessions] = useState<ChatSession[]>(initialData.sessions);
@@ -131,9 +260,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [failedRemedial, setFailedRemedial] =
     useState<FailedRemedialContext | null>(null);
   const [toastNotice, setToastNotice] = useState<ToastNoticeState | null>(null);
+  const [expandedRagMsgIds, setExpandedRagMsgIds] = useState<
+    Record<string, boolean>
+  >({});
 
   const requestAbortRef = useRef<AbortController | null>(null);
   const lockedQuizSessionsRef = useRef<Set<string>>(new Set());
+  const consumedProblemIdRef = useRef<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const quizCardRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
@@ -237,7 +370,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     async (
       targetSessionId: string,
       subject: SubjectType,
-      historySnapshot: StoredChatMessage[]
+      historySnapshot: StoredChatMessage[],
+      existingRagContext?: StoredRagCitation[]
     ) => {
       if (requestAbortRef.current) {
         return;
@@ -253,6 +387,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       );
 
       try {
+        const ragOutcome = resolveRagCitationsForTurn({
+          enableRag: settings.enableRag,
+          subject,
+          historySnapshot,
+          existingRagContext
+        });
+        const activeCitations = ragOutcome.citations;
+        const ragHints = activeCitations.map((item) => {
+          const tagLabel =
+            item.matchedTags.length > 0
+              ? `考点：${item.matchedTags.join('、')}；`
+              : '';
+          return `【${item.docTitle} · ${item.chunkTitle}】${tagLabel}核心思路：${item.hintSummary}`;
+        });
+
         let rawContent = '';
         let isDemoReply = false;
 
@@ -261,13 +410,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             subject,
             toneConfig: settings.toneConfig,
             messages: historySnapshot,
+            ragCitations: activeCitations,
             signal: controller.signal
           });
           isDemoReply = true;
         } else {
           const systemPrompt = buildSocraticSystemPrompt({
             subject,
-            toneConfig: settings.toneConfig
+            toneConfig: settings.toneConfig,
+            ragHints
           });
           const apiMessages = toApiChatMessages(systemPrompt, historySnapshot);
           const response = await sendChatCompletion(
@@ -301,6 +452,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           text: stripped.cleanContent,
           readyForQuiz: stripped.readyForQuiz ? true : undefined,
           isDemo: isDemoReply ? true : undefined,
+          ragCitations:
+            activeCitations.length > 0 ? activeCitations : undefined,
           createdAt: new Date().toISOString()
         };
 
@@ -311,6 +464,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               ? {
                   ...session,
                   messages: [...session.messages, assistantMsg],
+                  ragContext:
+                    activeCitations.length > 0
+                      ? activeCitations
+                      : session.ragContext,
+                  relatedExamTitle:
+                    ragOutcome.relatedExamTitle ?? session.relatedExamTitle,
                   updatedAt: assistantMsg.createdAt
                 }
               : session
@@ -354,8 +513,66 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }
       }
     },
-    [settings.modelConfig, settings.toneConfig]
+    [settings.enableRag, settings.modelConfig, settings.toneConfig]
   );
+
+  // 响应真题库「去解题」一键跳转：新建对应学科与标题的会话，且仅带入纯净 questionText（严禁剧透解析/答案）
+  useEffect(() => {
+    if (!pendingExamProblem) return;
+    if (consumedProblemIdRef.current === pendingExamProblem.id) {
+      return;
+    }
+
+    consumedProblemIdRef.current = pendingExamProblem.id;
+    onConsumePendingProblem?.();
+
+    const cleanQuestion = pendingExamProblem.questionText.trim();
+    const created = createChatSession({
+      subject: pendingExamProblem.subject,
+      title: pendingExamProblem.title
+    });
+
+    if (!cleanQuestion) {
+      setSessions((prev) => [created, ...prev]);
+      setActiveSessionId(created.id);
+      return;
+    }
+
+    if (requestAbortRef.current) {
+      // 若另一会话正在请求，则先切到新建会话并把纯净题干填入输入框，不丢题
+      setSessions((prev) => [created, ...prev]);
+      setActiveSessionId(created.id);
+      setInputText(cleanQuestion);
+      setPendingImage(null);
+      setComposerNotice(null);
+      return;
+    }
+
+    const userMsg: StoredChatMessage = {
+      id: generateChatId('msg'),
+      role: 'user',
+      text: cleanQuestion,
+      createdAt: new Date().toISOString()
+    };
+
+    const hydratedSession: ChatSession = {
+      ...created,
+      messages: [userMsg],
+      updatedAt: userMsg.createdAt
+    };
+
+    setSessions((prev) => [hydratedSession, ...prev]);
+    setActiveSessionId(hydratedSession.id);
+    setInputText('');
+    setPendingImage(null);
+    setComposerNotice(null);
+
+    void executeAssistantRequest(
+      hydratedSession.id,
+      hydratedSession.subject,
+      [userMsg]
+    );
+  }, [executeAssistantRequest, onConsumePendingProblem, pendingExamProblem]);
 
   /**
    * 选错变式单选题后自动发起一次简短定向纠偏回复，并追加到对话流中
@@ -678,6 +895,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       const now = new Date().toISOString();
 
       if (isWrong) {
+        const relatedExamTitle = getSessionRelatedExamTitle(targetSession);
         const saveResult = addMistake({
           subject: targetSession.subject,
           topic: quiz.topic,
@@ -686,7 +904,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           wrongAttempt: `误选 ${option}：${quiz.options[option]}（${quiz.explanations[option]}）`,
           correctIdea: `正确答案 ${quiz.correctOption}：${quiz.options[quiz.correctOption]}。\n${quiz.correctIdea}`,
           source: 'variant-wrong',
-          sessionTitle: targetSession.title
+          sessionTitle: targetSession.title,
+          relatedExamTitle
         });
 
         if (saveResult.added) {
@@ -741,6 +960,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     if (!quizState?.quiz || quizState.manualCollected) return;
 
     const quiz = quizState.quiz;
+    const relatedExamTitle = getSessionRelatedExamTitle(targetSession);
     const saveResult = addMistake({
       subject: targetSession.subject,
       topic: quiz.topic,
@@ -748,7 +968,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       question: formatVariantQuizQuestionForMistake(quiz),
       correctIdea: `正确答案 ${quiz.correctOption}：${quiz.options[quiz.correctOption]}。\n${quiz.correctIdea}`,
       source: 'manual',
-      sessionTitle: targetSession.title
+      sessionTitle: targetSession.title,
+      relatedExamTitle
     });
 
     const now = new Date().toISOString();
@@ -797,6 +1018,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       const cleanIdea = stripReadyForQuizTag(msg.text).cleanContent;
       if (!cleanIdea) return;
 
+      const relatedExamTitle = getSessionRelatedExamTitle(targetSession, msg);
       const saveResult = addMistake({
         subject: targetSession.subject,
         topic: targetSession.title,
@@ -804,7 +1026,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         question,
         correctIdea: cleanIdea,
         source: 'manual',
-        sessionTitle: targetSession.title
+        sessionTitle: targetSession.title,
+        relatedExamTitle
       });
 
       setSessions((prev) =>
@@ -911,7 +1134,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     void executeAssistantRequest(
       targetSession.id,
       targetSession.subject,
-      nextMessages
+      nextMessages,
+      targetSession.ragContext
     );
   };
 
@@ -950,7 +1174,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     void executeAssistantRequest(
       targetSession.id,
       targetSession.subject,
-      nextMessages
+      nextMessages,
+      targetSession.ragContext
     );
   };
 
@@ -1000,7 +1225,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     void executeAssistantRequest(
       activeSession.id,
       activeSession.subject,
-      activeSession.messages
+      activeSession.messages,
+      activeSession.ragContext
     );
   };
 
@@ -1333,10 +1559,101 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     const isCompleted = Boolean(
                       msg.readyForQuiz || stripped.readyForQuiz
                     );
+                    const ragCitations = msg.ragCitations ?? [];
+                    const isRagExpanded = Boolean(expandedRagMsgIds[msg.id]);
 
                     return (
                       <React.Fragment key={msg.id}>
-                        <div className="flex min-w-0 flex-col items-start">
+                        <div className="flex min-w-0 flex-col items-start gap-1.5">
+                          {/* AI 气泡上方紧凑可折叠本地真题溯源轻标签（严禁展开完整答案剧透） */}
+                          {ragCitations.length > 0 && (
+                            <div className="w-full max-w-[95%] sm:max-w-[88%]">
+                              <button
+                                type="button"
+                                aria-expanded={isRagExpanded}
+                                onClick={() =>
+                                  setExpandedRagMsgIds((prev) => ({
+                                    ...prev,
+                                    [msg.id]: !prev[msg.id]
+                                  }))
+                                }
+                                className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/75 px-2.5 py-1 text-[11px] font-medium text-indigo-700 transition-colors hover:bg-indigo-100/75"
+                              >
+                                <BookMarked className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                                <span className="truncate">
+                                  已关联本地真题（{ragCitations.length} 条）
+                                </span>
+                                <span className="shrink-0 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                  最高 {Math.round(ragCitations[0].score * 100)}%
+                                </span>
+                                {isRagExpanded ? (
+                                  <ChevronUp className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                                )}
+                              </button>
+
+                              {isRagExpanded && (
+                                <div className="mt-1.5 space-y-2 rounded-xl border border-slate-200/80 bg-white p-2.5 text-xs shadow-sm">
+                                  {ragCitations.map((citation) => (
+                                    <div
+                                      key={citation.chunkId}
+                                      className="rounded-lg border border-slate-100 bg-slate-50/70 p-2"
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                        <span className="min-w-0 break-words font-semibold text-slate-800">
+                                          {citation.chunkTitle}
+                                        </span>
+                                        <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                          匹配度 {Math.round(citation.score * 100)}%
+                                        </span>
+                                      </div>
+                                      <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                                        来源：{citation.docTitle}
+                                        {citation.year ? ` · ${citation.year}` : ''} · 词法{' '}
+                                        {citation.breakdown.lexicalScore.toFixed(2)} / 算子{' '}
+                                        {citation.breakdown.mathScore.toFixed(2)} / 标签{' '}
+                                        {citation.breakdown.tagScore.toFixed(2)}
+                                      </p>
+                                      {(citation.matchedOperators.length > 0 ||
+                                        citation.matchedTags.length > 0) && (
+                                        <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+                                          {citation.matchedOperators.slice(0, 4).map((op) => (
+                                            <span
+                                              key={op}
+                                              className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-emerald-800"
+                                            >
+                                              算子 {op}
+                                            </span>
+                                          ))}
+                                          {citation.matchedTags.slice(0, 4).map((tag) => (
+                                            <span
+                                              key={tag}
+                                              className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800"
+                                            >
+                                              #{tag}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                      {citation.hintSummary && (
+                                        <div className="mt-1.5 border-t border-slate-200/70 pt-1.5 text-[11px] text-slate-600">
+                                          <span className="font-semibold text-amber-800">
+                                            防剧透思路方向：
+                                          </span>
+                                          <MathMarkdown
+                                            content={citation.hintSummary}
+                                            className="mt-0.5 text-[12px] leading-6 text-slate-700"
+                                          />
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
                           <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-slate-200/80 bg-white px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
                             <div className="mb-1.5 flex items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-1.5">

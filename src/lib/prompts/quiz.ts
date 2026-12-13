@@ -108,25 +108,25 @@ ${subjectDesignFocus}
 {
   "topic": "核心考点短标题（如：根式分式换元不定积分）",
   "tags": ["考点标签1", "考点标签2"],
-  "question": "完整题干（支持 Markdown 与 LaTeX，行内用 $...$，独立公式/矩阵用 $$...$$）",
+  "question": "完整题干（支持 Markdown 与 LaTeX，所有行内公式必须用 $...$ 包裹，独立公式/矩阵用 $$...$$）",
   "options": {
-    "A": "纯选项内容（不要自带 A. 或 (A) 前缀）",
-    "B": "纯选项内容",
-    "C": "纯选项内容",
-    "D": "纯选项内容"
+    "A": "纯选项内容（不要自带 A. 或 (A) 前缀；凡含数学公式、分数、根号、反三角函数或 +C 必须用 $...$ 包裹，如 \"$\\\\frac{1}{2}\\\\arccos\\\\frac{2}{|x|} + C$\"）",
+    "B": "纯选项内容（所有数学公式必须用 $...$ 包裹）",
+    "C": "纯选项内容（所有数学公式必须用 $...$ 包裹）",
+    "D": "纯选项内容（所有数学公式必须用 $...$ 包裹）"
   },
   "correctOption": "A",
   "explanations": {
-    "A": "A 项为何正确或错在何处（简明 1~2 句）",
-    "B": "B 项为何正确或错在何处（简明 1~2 句）",
-    "C": "C 项为何正确或错在何处（简明 1~2 句）",
-    "D": "D 项为何正确或错在何处（简明 1~2 句）"
+    "A": "A 项为何正确或错在何处（简明 1~2 句，含公式必须用 $...$ 包裹）",
+    "B": "B 项为何正确或错在何处（简明 1~2 句，含公式必须用 $...$ 包裹）",
+    "C": "C 项为何正确或错在何处（简明 1~2 句，含公式必须用 $...$ 包裹）",
+    "D": "D 项为何正确或错在何处（简明 1~2 句，含公式必须用 $...$ 包裹）"
   },
-  "correctIdea": "核心正确思路总结与考场易错提醒（2~3 句）"
+  "correctIdea": "核心正确思路总结与考场易错提醒（2~3 句，含公式必须用 $...$ 包裹）"
 }
-3. 【JSON 内 LaTeX 转义铁律】所有 LaTeX 命令的反斜杠在 JSON 字符串中必须双写转义！
-   - 正确写法示例："\\\\frac{1}{2}"、"\\\\sqrt{x^2-4}"、"\\\\sin x"、"\\\\lambda"、"\\\\text{tr}(A)"、"\\\\begin{pmatrix} 1 & 0 \\\\\\\\ 0 & 2 \\\\end{pmatrix}"
-   - 严禁在 JSON 中直接写单反斜杠 \\frac、\\begin、\\sqrt、\\text 等，否则会破坏 JSON 解析。
+3. 【JSON 内 LaTeX 定界与转义铁律】所有字段（尤其是 options、explanations、correctIdea）中的数学公式都必须用 $...$ 或 $$...$$ 包裹，且所有 LaTeX 命令的反斜杠在 JSON 字符串中必须双写转义！
+   - 正确写法示例："$\\\\frac{1}{2}\\\\arccos\\\\frac{2}{|x|} + C$"、"$\\\\sqrt{x^2-4}$"、"$\\\\sin x$"、"$\\\\lambda_1 = 1$"、"$\\\\text{tr}(A)$"、"$$\\\\begin{pmatrix} 1 & 0 \\\\\\\\ 0 & 2 \\\\end{pmatrix}$$"
+   - 严禁在 options 中输出不带 $...$ 的裸 LaTeX（如 "\\\\frac{1}{2}"），严禁在 JSON 中直接写单反斜杠 \\frac、\\begin、\\sqrt、\\text 等，否则会破坏渲染或 JSON 解析。
 4. tags 必须是包含 2~3 个简短中文考点词的数组；correctOption 必须是 "A"、"B"、"C"、"D" 之一。`;
 
   const userPrompt = `学科：${subjectName}\n\n以下是本次解题对话摘要，请据此生成 1 道同类型变式单选题并仅输出纯 JSON：\n\n${conversationSummary}`;
@@ -505,6 +505,37 @@ function normalizeQuizTags(raw: unknown, fallbackTopic: string): string[] {
   return result.slice(0, 4);
 }
 
+/**
+ * 兜底修复选项中的纯公式裸 LaTeX（无 `$` 且无中文正文，含 LaTeX 命令或上下标/等号时补全 `$...$`），
+ * 确保解析后无论是实时渲染还是写入错题本/HTML 学案均带有完整定界符。
+ */
+function ensureOptionMathDelimiters(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return trimmed;
+  if (
+    trimmed.includes('$') ||
+    trimmed.includes('\\(') ||
+    trimmed.includes('\\[') ||
+    /\\begin\{/.test(trimmed) ||
+    trimmed.includes('\n')
+  ) {
+    return trimmed;
+  }
+
+  const withoutTextCmd = trimmed.replace(/\\text\{[^}]*\}/g, '');
+  const hasCjk = /[\u4e00-\u9fff，。；：！？（）【】「」]/.test(withoutTextCmd);
+  if (hasCjk) {
+    return trimmed;
+  }
+
+  const looksLikeMathExpr =
+    /\\[a-zA-Z]+/.test(trimmed) ||
+    /[a-zA-Z0-9)\]}]\s*[\^_]\s*\{?[a-zA-Z0-9+\-T*]/.test(trimmed) ||
+    /[=<>]/.test(trimmed);
+
+  return looksLikeMathExpr ? `$${trimmed}$` : trimmed;
+}
+
 function readOptionRecord(
   raw: unknown,
   stripPrefix: boolean
@@ -520,7 +551,7 @@ function readOptionRecord(
     if (typeof val !== 'string') return null;
     const restored = restoreMatrixRowBreaks(val.trim());
     const cleaned = stripPrefix
-      ? stripOptionLabelPrefix(restored, key)
+      ? ensureOptionMathDelimiters(stripOptionLabelPrefix(restored, key))
       : restored;
     if (!cleaned) return null;
     output[key] = cleaned;

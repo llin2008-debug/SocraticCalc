@@ -11,12 +11,258 @@ interface MathMarkdownProps {
 const BARE_ENV_REGEX =
   /\\begin\{(pmatrix|bmatrix|vmatrix|Bmatrix|Vmatrix|matrix|array|cases|aligned|align\*?)\}[\s\S]*?\\end\{\1\}/g;
 
+const KNOWN_LATEX_CMD_SOURCE =
+  '\\\\(?:d?frac|t?frac|sqrt|i?i?nt|oint|lim|sum|prod|ln|log|exp|sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|arcsec|sinh|cosh|tanh|operatorname|mathrm|mathbf|mathbb|mathcal|text|left|right|cdot|times|div|pm|mp|leq?|geq?|neq|approx|equiv|sim|to|rightarrow|Rightarrow|Leftrightarrow|infty|partial|nabla|forall|exists|in|notin|subset|subseteq|cup|cap|emptyset|alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|phi|varphi|chi|psi|omega|Delta|Gamma|Lambda|Omega|Phi|Pi|Psi|Sigma|Theta|Xi|vec|hat|bar|tilde|overline|underline|binom)(?![a-zA-Z])';
+
+const HAS_KNOWN_LATEX_CMD_REGEX = new RegExp(KNOWN_LATEX_CMD_SOURCE);
+const CJK_OR_ZH_PUNCT_REGEX = /[\u4e00-\u9fff，。；：！？（）【】「」《》、]/;
+
+function isLeftMathPrefixChar(ch: string): boolean {
+  return /[0-9a-zA-Z+\-=/<>|~^_|]/.test(ch);
+}
+
+function isRightMathBodyChar(ch: string): boolean {
+  return /[0-9a-zA-Z+\-=/<>|~^_|.,!']/.test(ch);
+}
+
 /**
- * 预处理 Markdown 中的数学定界符，避免 Markdown 解析器吞掉矩阵双反斜杠 `\\`：
+ * 为未包裹 `$...$` 的裸行内 LaTeX 片段（如 `\frac{1}{2}\arccos\frac{2}{|x|}+C`）自动补全 `$...$` 定界符，
+ * 避免真实大模型在 JSON 选项或解析中漏写 `$` 时界面直接显示 LaTeX 源码。
+ */
+function wrapBareInlineLatexLine(line: string): string {
+  if (!line || !HAS_KNOWN_LATEX_CMD_REGEX.test(line)) {
+    return line;
+  }
+
+  // 保留行首 Markdown 列表项 / 标题 / 引用 / 加粗题号前缀（如 "- **A.** "）
+  const prefixMatch = line.match(
+    /^(\s*(?:(?:[-*+]|\d+[.)])\s+|#+\s+|>+\s+)?(?:\*\*[^*\n]+\*\*\s*)?)/
+  );
+  const prefix = prefixMatch ? prefixMatch[1] : '';
+  const body = line.slice(prefix.length);
+  if (!body || !HAS_KNOWN_LATEX_CMD_REGEX.test(body)) {
+    return line;
+  }
+
+  // 快速路径：整行主体为纯数学公式（不含中文字符与 Markdown 粗体/链接）时整体包成单行公式
+  const bodyWithoutTextCmd = body.replace(/\\text\{[^}]*\}/g, '');
+  const isPureMathLine =
+    !CJK_OR_ZH_PUNCT_REGEX.test(bodyWithoutTextCmd) &&
+    !body.includes('**') &&
+    !body.includes('](') &&
+    !body.includes('$');
+
+  if (isPureMathLine) {
+    const leadWs = body.match(/^\s*/)?.[0] ?? '';
+    const trailWs = body.match(/\s*$/)?.[0] ?? '';
+    const core = body.trim();
+    return core ? `${prefix}${leadWs}$${core}$${trailWs}` : line;
+  }
+
+  // 混合中文与裸 LaTeX：按括号深度与中英边界精准定位裸公式片段并包裹 `$...$`
+  const cmdRegex = new RegExp(KNOWN_LATEX_CMD_SOURCE, 'g');
+  let result = '';
+  let cursor = 0;
+
+  while (cursor < body.length) {
+    cmdRegex.lastIndex = cursor;
+    const match = cmdRegex.exec(body);
+    if (!match) {
+      result += body.slice(cursor);
+      break;
+    }
+
+    const cmdStart = match.index;
+    const cmdEnd = cmdStart + match[0].length;
+
+    // 向左吸收紧邻的符号/系数前缀（如 `-\frac`、`A = \lambda`、`2\sqrt`）
+    let spanStart = cmdStart;
+    while (spanStart > cursor) {
+      const prev = body[spanStart - 1];
+      if (CJK_OR_ZH_PUNCT_REGEX.test(prev) || prev === '$' || prev === '*') {
+        break;
+      }
+      if (isLeftMathPrefixChar(prev)) {
+        spanStart -= 1;
+        continue;
+      }
+      if (prev === ' ' || prev === '\t') {
+        let probe = spanStart - 1;
+        while (probe > cursor && (body[probe - 1] === ' ' || body[probe - 1] === '\t')) {
+          probe -= 1;
+        }
+        if (probe > cursor && /[0-9a-zA-Z+\-=/<>|~^_|)]/.test(body[probe - 1])) {
+          spanStart = probe - 1;
+          continue;
+        }
+      }
+      break;
+    }
+    while (spanStart < cmdStart && (body[spanStart] === ' ' || body[spanStart] === '\t')) {
+      spanStart += 1;
+    }
+
+    // 向右吸收嵌套 `{...}`、平衡 `(...)` / `[...]` 以及后续连续数学运算项（如 `+ C`、`^T`）
+    let spanEnd = cmdEnd;
+    let braceDepth = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+
+    while (spanEnd < body.length) {
+      const ch = body[spanEnd];
+
+      if (ch === '\\' && spanEnd + 1 < body.length) {
+        const next = body[spanEnd + 1];
+        if (/[a-zA-Z]/.test(next)) {
+          let j = spanEnd + 2;
+          while (j < body.length && /[a-zA-Z]/.test(body[j])) {
+            j += 1;
+          }
+          spanEnd = j;
+          continue;
+        }
+        if (/[,;:!|{}\\]/.test(next)) {
+          spanEnd += 2;
+          continue;
+        }
+        break;
+      }
+
+      if (ch === '{') {
+        braceDepth += 1;
+        spanEnd += 1;
+        continue;
+      }
+      if (ch === '}') {
+        if (braceDepth > 0) {
+          braceDepth -= 1;
+          spanEnd += 1;
+          continue;
+        }
+        break;
+      }
+
+      if (braceDepth > 0) {
+        if (ch === '$' || ch === '\n') break;
+        spanEnd += 1;
+        continue;
+      }
+
+      if (CJK_OR_ZH_PUNCT_REGEX.test(ch) || ch === '$') {
+        break;
+      }
+      if (ch === '*') {
+        if (
+          spanEnd > spanStart &&
+          body[spanEnd - 1] === '^' &&
+          body[spanEnd + 1] !== '*'
+        ) {
+          spanEnd += 1;
+          continue;
+        }
+        break;
+      }
+      if (ch === '(') {
+        parenDepth += 1;
+        spanEnd += 1;
+        continue;
+      }
+      if (ch === ')') {
+        if (parenDepth > 0) {
+          parenDepth -= 1;
+          spanEnd += 1;
+          continue;
+        }
+        break;
+      }
+      if (ch === '[') {
+        bracketDepth += 1;
+        spanEnd += 1;
+        continue;
+      }
+      if (ch === ']') {
+        if (bracketDepth > 0) {
+          bracketDepth -= 1;
+          spanEnd += 1;
+          continue;
+        }
+        break;
+      }
+      if (isRightMathBodyChar(ch)) {
+        spanEnd += 1;
+        continue;
+      }
+      if (ch === ' ' || ch === '\t') {
+        let nextIdx = spanEnd + 1;
+        while (nextIdx < body.length && (body[nextIdx] === ' ' || body[nextIdx] === '\t')) {
+          nextIdx += 1;
+        }
+        if (nextIdx < body.length) {
+          const nextCh = body[nextIdx];
+          if (
+            nextCh === '\\' ||
+            nextCh === '(' ||
+            nextCh === '[' ||
+            /[0-9a-zA-Z+\-=/<>|~^_|]/.test(nextCh)
+          ) {
+            spanEnd = nextIdx;
+            continue;
+          }
+        }
+      }
+      break;
+    }
+
+    // 剥离尾部游离空白及句末非公式标点
+    while (spanEnd > cmdEnd && /[ \t,.;:]/.test(body[spanEnd - 1])) {
+      spanEnd -= 1;
+    }
+
+    result += body.slice(cursor, spanStart);
+    result += `$${body.slice(spanStart, spanEnd).trim()}$`;
+    cursor = spanEnd;
+  }
+
+  return `${prefix}${result}`;
+}
+
+function wrapBareInlineLatex(segment: string): string {
+  if (!segment || !HAS_KNOWN_LATEX_CMD_REGEX.test(segment)) {
+    return segment;
+  }
+  return segment
+    .split('\n')
+    .map(wrapBareInlineLatexLine)
+    .join('\n');
+}
+
+function processPlainSegment(segment: string): string {
+  if (!segment) return '';
+
+  // 先隔离裸露的 \begin{pmatrix}...\end{pmatrix} 环境并包成块级 $$...$$，再对剩余纯文本补全裸行内 LaTeX
+  const envRegex = new RegExp(BARE_ENV_REGEX.source, 'g');
+  let output = '';
+  let lastIndex = 0;
+
+  for (const match of segment.matchAll(envRegex)) {
+    const start = match.index ?? 0;
+    const envBlock = match[0];
+    output += wrapBareInlineLatex(segment.slice(lastIndex, start));
+    output += `\n\n$$\n${envBlock.trim()}\n$$\n\n`;
+    lastIndex = start + envBlock.length;
+  }
+
+  output += wrapBareInlineLatex(segment.slice(lastIndex));
+  return output;
+}
+
+/**
+ * 预处理 Markdown 中的数学定界符，避免 Markdown 解析器吞掉矩阵双反斜杠 `\\` 或漏渲染裸 LaTeX：
  * 1. 跳过代码块（```...``` 和 `...`）
  * 2. 兼容 \[...\] 与 \(...\) 定界符
  * 3. 将所有 $$...$$ 规范为独立块级数学块（\n$$\n...\n$$\n），确保 remark-math 原样保留 `\\`
- * 4. 将裸露的 \begin{pmatrix}...\end{pmatrix} 等环境自动包裹进 $$...$$
+ * 4. 去除单美元 `$ ... $` 内侧多余空格（兼容 remark-math v6 解析规则）
+ * 5. 自动包裹裸露的 \begin{pmatrix}...\end{pmatrix} 矩阵环境及裸行内 LaTeX 表达式
  */
 export function preprocessMathMarkdown(raw: string): string {
   if (!raw) return '';
@@ -46,10 +292,11 @@ export function preprocessMathMarkdown(raw: string): string {
               const inner = part.slice(2, -2).trim();
               return `\n\n$$\n${inner}\n$$\n\n`;
             }
-            return part;
+            const trimmedInner = part.slice(1, -1).trim();
+            return trimmedInner ? `$${trimmedInner}$` : part;
           }
 
-          return part.replace(BARE_ENV_REGEX, (envBlock) => `\n\n$$\n${envBlock.trim()}\n$$\n\n`);
+          return processPlainSegment(part);
         })
         .join('');
 
