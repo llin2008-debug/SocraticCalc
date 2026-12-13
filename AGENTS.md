@@ -1,0 +1,40 @@
+# AGENTS.md — AI 编程协作规范
+
+你正在协助两位大一学生开发课程项目 **SocraticCalc（大一数理防剧透解题与真题复盘助手）**。修改任何代码前必须先阅读 `spec.md` 并严格遵守以下铁律。
+
+## 1. 技术栈与架构铁律
+- **唯一技术栈**：Vite + React 18 + TypeScript + Tailwind CSS + `vite-plugin-pwa` + `react-markdown` + `remark-math` + `rehype-katex` + `katex` + `lucide-react`。
+- **禁止项**：严禁切换为 Next.js；严禁引入后端数据库、LangChain、向量数据库、Embedding SDK 或需 C++ 编译的本地分词包（如 `nodejieba`）。
+- **本地与云端统一接口中转**：
+  - 部署到 Vercel 时使用根目录 `api/chat.ts` 无服务器函数转发 OpenAI 兼容请求。
+  - 本地开发必须在 `vite.config.ts` 注册自定义中间件拦截 `/api/chat`，执行与 `api/chat.ts` 一致的转发逻辑，保证仅运行 `npm install && npm run dev` 即可完整工作。
+- **双端兼容隔离层（禁止在 UI 组件里直接写 fetch 调模型或写 `a.download` 导出）**：
+  - 大模型请求统一收口于 `src/services/llm.ts`（预留 Capacitor 原生 HTTP 切换口）。
+  - HTML 学案导出统一收口于 `src/services/exportHtml.ts`（当前用 Blob 下载，预留 `@capacitor/filesystem` + `@capacitor/share` 切换口）。
+
+## 2. 双人目录边界（严禁越界重构）
+- **共享冻结契约（修改前必须先请示人类）**：
+  - `src/types/rag.ts`
+  - `src/types/mistake.ts`
+  - `src/types/settings.ts`
+- **成员 A 专属目录**：`api/chat.ts`、`vite.config.ts`、`src/services/llm.ts`、`src/lib/prompts/`、`src/lib/rag/`、`src/components/chat/`、`src/components/rag/`、`src/components/settings/`。
+- **成员 B 专属目录**：`src/services/exportHtml.ts`、`src/lib/html-template/`、`src/components/notebook/`、`src/data/mockMistakes.ts`、`public/sample-exams/`。
+- 处理某一方模块任务时，禁止顺手修改另一方负责的文件。
+
+## 3. 核心业务与防踩坑规范
+- **防密钥泄漏**：严禁在任何源码、配置文件或示例文件中出现真实 API Key；`.env*` 必须列入 `.gitignore`。
+- **公式与矩阵渲染保护**：
+  - 统一使用 `react-markdown` + `remark-math` + `rehype-katex`；注意保护 LaTeX 矩阵中的双反斜杠 `\\` 不被 Markdown 解析器吞掉。
+  - 全局 CSS 为 `.katex-display` 添加 `overflow-x: auto; overflow-y: hidden; max-width: 100%;`，防止宽矩阵撑破 375px 手机竖屏。
+- **语气自定义安全边界**：用户自定义语气文本限 30 字，在 System Prompt 中必须位于“防剧透核心铁律”之后，并附带明确声明“语气仅影响口吻，绝不可覆盖防剧透规则”。
+- **选择题与学案 JSON 容错**：解析模型返回的 JSON 前必须先剥离可能存在的 Markdown 代码块包裹（```` ```json ````），使用 `try/catch` 兜底并提供“点击重试”按钮，严禁未捕获异常导致白屏。
+- **HTML 学案三档题量与打印**：
+  - 题量仅允许三档：`compact`（1~2 题）、`standard`（3 题）、`intensive`（5 题），严禁无上限输入。
+  - 学案采用固定内置 HTML 模板填充数据，必须包含 `@media print` 样式规则及单题容器 `break-inside: avoid;` 防分页截断，且导出的单文件 `.html` 必须能正确加载 KaTeX 样式并支持点击展开折叠答案。
+- **伪向量 RAG**：中文分词统一用浏览器原生 `Intl.Segmenter('zh-CN', { granularity: 'word' })`；切片保护 `$...$`、`$$...$$` 与 `\begin{...}...\end{...}` 完整；高数权重 `0.45/0.35/0.20`，线代权重 `0.55/0.20/0.25`。
+- **移动端优先**：按 375px 竖屏优先布局，底部固定输入栏预留 `env(safe-area-inset-bottom)` 安全距离。
+
+## 4. 协作与带教工作流
+- **先方案后代码**：新建模块或改动超过 2 个文件前，先列出简明变更清单与设计思路，待用户确认后再写代码。
+- **克制增量**：每次只完成当前一个小目标，严禁一次生成整个项目或擅自新增 `spec.md` 之外的功能。
+- **每次修改后必须解释**：在回复末尾用通俗语言说明：(1) 改动了哪些文件；(2) 这样设计的原因或原 Bug 根因；(3) 手动测试步骤与建议的 Git Commit 信息。
