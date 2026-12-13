@@ -1,4 +1,9 @@
 import {
+  QUIZ_OPTION_KEYS,
+  type QuizOptionKey,
+  type VariantQuiz
+} from '../../lib/prompts/quiz';
+import {
   DEFAULT_IMAGE_ONLY_PROMPT,
   SOCRATIC_ACTION_TAGS,
   stripReadyForQuizTag
@@ -20,7 +25,21 @@ export interface StoredChatMessage {
   actionType?: SocraticActionType;
   readyForQuiz?: boolean;
   isDemo?: boolean;
+  isRemedial?: boolean;
+  manualCollected?: boolean;
   createdAt: string;
+}
+
+export interface StoredVariantQuizState {
+  status: 'loading' | 'ready' | 'error';
+  anchorMessageId?: string;
+  quiz?: VariantQuiz;
+  selectedOption?: QuizOptionKey;
+  errorMessage?: string;
+  autoMistakeSaved?: boolean;
+  manualCollected?: boolean;
+  isDemo?: boolean;
+  updatedAt: string;
 }
 
 export interface ChatSession {
@@ -28,6 +47,7 @@ export interface ChatSession {
   title: string;
   subject: SubjectType;
   messages: StoredChatMessage[];
+  quizState?: StoredVariantQuizState;
   createdAt: string;
   updatedAt: string;
 }
@@ -120,11 +140,121 @@ function normalizeMessage(raw: unknown): StoredChatMessage | null {
     actionType,
     readyForQuiz: readyForQuiz ? true : undefined,
     isDemo: item.isDemo === true ? true : undefined,
+    isRemedial: item.isRemedial === true ? true : undefined,
+    manualCollected: item.manualCollected === true ? true : undefined,
     createdAt:
       typeof item.createdAt === 'string' && item.createdAt
         ? item.createdAt
         : new Date().toISOString()
   };
+}
+
+function isQuizOptionKey(value: unknown): value is QuizOptionKey {
+  return value === 'A' || value === 'B' || value === 'C' || value === 'D';
+}
+
+function normalizeQuizOptionMap(
+  raw: unknown
+): Record<QuizOptionKey, string> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const result = {} as Record<QuizOptionKey, string>;
+  for (const key of QUIZ_OPTION_KEYS) {
+    if (typeof obj[key] !== 'string' || !obj[key].trim()) return null;
+    result[key] = obj[key];
+  }
+  return result;
+}
+
+function normalizeStoredQuiz(raw: unknown): VariantQuiz | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const topic = typeof obj.topic === 'string' ? obj.topic.trim() : '';
+  const question = typeof obj.question === 'string' ? obj.question.trim() : '';
+  const correctIdea =
+    typeof obj.correctIdea === 'string' ? obj.correctIdea.trim() : '';
+  const options = normalizeQuizOptionMap(obj.options);
+  const explanations = normalizeQuizOptionMap(obj.explanations);
+  if (
+    !topic ||
+    !question ||
+    !correctIdea ||
+    !options ||
+    !explanations ||
+    !isQuizOptionKey(obj.correctOption)
+  ) {
+    return null;
+  }
+
+  const tags = Array.isArray(obj.tags)
+    ? obj.tags
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .map((t) => t.trim())
+    : [topic];
+
+  return {
+    topic,
+    tags: tags.length > 0 ? tags : [topic],
+    question,
+    options,
+    correctOption: obj.correctOption,
+    explanations,
+    correctIdea
+  };
+}
+
+function normalizeQuizState(raw: unknown): StoredVariantQuizState | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const updatedAt =
+    typeof obj.updatedAt === 'string' && obj.updatedAt
+      ? obj.updatedAt
+      : new Date().toISOString();
+  const anchorMessageId =
+    typeof obj.anchorMessageId === 'string' && obj.anchorMessageId
+      ? obj.anchorMessageId
+      : undefined;
+
+  // 若上次刷新时变式题尚在请求中，则恢复为可点击重试的错误态，防止永久转圈
+  if (obj.status === 'loading') {
+    return {
+      status: 'error',
+      anchorMessageId,
+      errorMessage: '上次变式题生成中断，请点击重试。',
+      updatedAt
+    };
+  }
+
+  if (obj.status === 'error') {
+    return {
+      status: 'error',
+      anchorMessageId,
+      errorMessage:
+        typeof obj.errorMessage === 'string' && obj.errorMessage.trim()
+          ? obj.errorMessage.trim()
+          : '变式题格式异常，请点击重试。',
+      updatedAt
+    };
+  }
+
+  if (obj.status === 'ready') {
+    const quiz = normalizeStoredQuiz(obj.quiz);
+    if (!quiz) return undefined;
+    return {
+      status: 'ready',
+      anchorMessageId,
+      quiz,
+      selectedOption: isQuizOptionKey(obj.selectedOption)
+        ? obj.selectedOption
+        : undefined,
+      autoMistakeSaved: obj.autoMistakeSaved === true ? true : undefined,
+      manualCollected: obj.manualCollected === true ? true : undefined,
+      isDemo: obj.isDemo === true ? true : undefined,
+      updatedAt
+    };
+  }
+
+  return undefined;
 }
 
 function normalizeSession(raw: unknown): ChatSession | null {
@@ -141,6 +271,7 @@ function normalizeSession(raw: unknown): ChatSession | null {
     typeof obj.createdAt === 'string' && obj.createdAt ? obj.createdAt : now;
   const updatedAt =
     typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : createdAt;
+  const quizState = normalizeQuizState(obj.quizState);
 
   return {
     id: typeof obj.id === 'string' && obj.id ? obj.id : generateChatId('sess'),
@@ -150,6 +281,7 @@ function normalizeSession(raw: unknown): ChatSession | null {
         : SUBJECT_LABELS[subject].defaultTitle,
     subject,
     messages,
+    quizState,
     createdAt,
     updatedAt
   };

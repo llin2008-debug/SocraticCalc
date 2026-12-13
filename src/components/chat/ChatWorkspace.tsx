@@ -2,8 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   BookOpen,
+  BookmarkCheck,
+  BookmarkPlus,
   CheckCircle2,
   ChevronDown,
+  ClipboardCheck,
   ImagePlus,
   Lightbulb,
   Loader2,
@@ -17,10 +20,22 @@ import {
   ZoomIn
 } from 'lucide-react';
 import {
+  buildRemedialPrompt,
+  buildVariantQuizPrompt,
+  parseVariantQuizJson,
+  summarizeConversationForQuiz,
+  type QuizOptionKey,
+  type VariantQuiz
+} from '../../lib/prompts/quiz';
+import {
   buildSocraticSystemPrompt,
   stripReadyForQuizTag
 } from '../../lib/prompts/socratic';
 import { LlmServiceError, sendChatCompletion } from '../../services/llm';
+import {
+  addMistake,
+  formatVariantQuizQuestionForMistake
+} from '../../services/mistakeStorage';
 import type { SubjectType } from '../../types/rag';
 import type { AppSettings } from '../../types/settings';
 import { MathMarkdown } from '../common/MathMarkdown';
@@ -35,10 +50,13 @@ import {
   toApiChatMessages,
   type ChatSession,
   type SocraticActionType,
-  type StoredChatMessage
+  type StoredChatMessage,
+  type StoredVariantQuizState
 } from './chatStorage';
 import {
+  generateDemoRemedialReply,
   generateDemoSocraticReply,
+  generateDemoVariantQuiz,
   WELCOME_SAMPLE_PROBLEMS,
   type WelcomeSampleProblem
 } from './demoScript';
@@ -50,6 +68,7 @@ import {
   type CompressedImageResult
 } from './imageUtils';
 import { SessionDrawer } from './SessionDrawer';
+import { VariantQuizCard } from './VariantQuizCard';
 
 export interface ChatWorkspaceProps {
   settings: AppSettings;
@@ -60,6 +79,18 @@ interface ScopedErrorState {
   sessionId: string;
   message: string;
   isVisionHint?: boolean;
+}
+
+interface FailedRemedialContext {
+  sessionId: string;
+  subject: SubjectType;
+  quiz: VariantQuiz;
+  selectedOption: QuizOptionKey;
+}
+
+interface ToastNoticeState {
+  text: string;
+  tone: 'emerald' | 'amber';
 }
 
 function buildAutoSessionTitle(text: string, fallback: string): string {
@@ -93,13 +124,36 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   const [sendingSessionId, setSendingSessionId] = useState<string | null>(null);
+  const [requestKind, setRequestKind] = useState<
+    'chat' | 'quiz' | 'remedial' | null
+  >(null);
   const [errorState, setErrorState] = useState<ScopedErrorState | null>(null);
+  const [failedRemedial, setFailedRemedial] =
+    useState<FailedRemedialContext | null>(null);
+  const [toastNotice, setToastNotice] = useState<ToastNoticeState | null>(null);
 
   const requestAbortRef = useRef<AbortController | null>(null);
+  const lockedQuizSessionsRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<number | null>(null);
+  const quizCardRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const showToast = useCallback(
+    (text: string, tone: 'emerald' | 'amber' = 'emerald') => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToastNotice({ text, tone });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToastNotice(null);
+        toastTimerRef.current = null;
+      }, 3800);
+    },
+    []
+  );
 
   const activeSession = useMemo(() => {
     return sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
@@ -118,20 +172,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   }, [sessions, activeSession.id]);
 
-  // 组件卸载时中止进行中的异步请求，防止内存泄漏与状态串台
+  // 组件卸载时中止进行中的异步请求与提示定时器，防止内存泄漏与状态串台
   useEffect(() => {
     return () => {
       requestAbortRef.current?.abort();
       requestAbortRef.current = null;
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
     };
   }, []);
 
-  // 自动滚动至最新消息
+  // 自动滚动至最新消息或变式卡片
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [
     activeSession.id,
     activeSession.messages.length,
+    activeSession.quizState?.status,
+    activeSession.quizState?.selectedOption,
     sendingSessionId === activeSession.id
   ]);
 
@@ -151,12 +211,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const isActiveSessionSending = sendingSessionId === activeSession.id;
   const activeError =
     errorState && errorState.sessionId === activeSession.id ? errorState : null;
+  const hasAssistantReply = activeSession.messages.some(
+    (msg) => msg.role === 'assistant'
+  );
+  const activeQuizState = activeSession.quizState;
+  const isQuizGeneratingForActive =
+    isActiveSessionSending && requestKind === 'quiz';
   const escapeButtonsDisabled =
     activeSession.messages.length === 0 || isSendingAny || isCompressingImage;
   const canSend =
     (inputText.trim().length > 0 || Boolean(pendingImage)) &&
     !isSendingAny &&
     !isCompressingImage;
+
+  const scrollToQuizCard = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      quizCardRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center'
+      });
+    });
+  }, []);
 
   const executeAssistantRequest = useCallback(
     async (
@@ -171,7 +246,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       const controller = new AbortController();
       requestAbortRef.current = controller;
       setSendingSessionId(targetSessionId);
+      setRequestKind('chat');
       setErrorState((prev) => (prev?.sessionId === targetSessionId ? null : prev));
+      setFailedRemedial((prev) =>
+        prev?.sessionId === targetSessionId ? null : prev
+      );
 
       try {
         let rawContent = '';
@@ -271,10 +350,489 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         if (requestAbortRef.current === controller) {
           requestAbortRef.current = null;
           setSendingSessionId(null);
+          setRequestKind(null);
         }
       }
     },
     [settings.modelConfig, settings.toneConfig]
+  );
+
+  /**
+   * 选错变式单选题后自动发起一次简短定向纠偏回复，并追加到对话流中
+   */
+  const executeRemedialRequest = useCallback(
+    async (
+      targetSessionId: string,
+      subject: SubjectType,
+      quiz: VariantQuiz,
+      selectedOption: QuizOptionKey
+    ) => {
+      if (requestAbortRef.current) {
+        return;
+      }
+
+      const controller = new AbortController();
+      requestAbortRef.current = controller;
+      setSendingSessionId(targetSessionId);
+      setRequestKind('remedial');
+      setErrorState((prev) => (prev?.sessionId === targetSessionId ? null : prev));
+      setFailedRemedial((prev) =>
+        prev?.sessionId === targetSessionId ? null : prev
+      );
+
+      try {
+        let remedialText = '';
+        let isDemoReply = false;
+
+        if (settings.modelConfig.demoMode) {
+          remedialText = await generateDemoRemedialReply({
+            subject,
+            toneConfig: settings.toneConfig,
+            quiz,
+            selectedOption,
+            signal: controller.signal
+          });
+          isDemoReply = true;
+        } else {
+          const remedialMessages = buildRemedialPrompt(
+            quiz,
+            selectedOption,
+            settings.toneConfig
+          );
+          const response = await sendChatCompletion(
+            settings.modelConfig,
+            remedialMessages,
+            {
+              temperature: 0.4,
+              signal: controller.signal
+            }
+          );
+
+          if (!response.content.trim()) {
+            throw new LlmServiceError(
+              'INVALID_RESPONSE',
+              '定向纠偏返回内容为空，请点击重试。'
+            );
+          }
+
+          remedialText = stripReadyForQuizTag(response.content).cleanContent;
+          isDemoReply = Boolean(response.isDemo);
+        }
+
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        const remedialMsg: StoredChatMessage = {
+          id: generateChatId('msg'),
+          role: 'assistant',
+          text: remedialText,
+          isRemedial: true,
+          isDemo: isDemoReply ? true : undefined,
+          createdAt: new Date().toISOString()
+        };
+
+        setSessions((prev) =>
+          prev.map((session) =>
+            session.id === targetSessionId
+              ? {
+                  ...session,
+                  messages: [...session.messages, remedialMsg],
+                  updatedAt: remedialMsg.createdAt
+                }
+              : session
+          )
+        );
+      } catch (error) {
+        if (
+          controller.signal.aborted ||
+          (error instanceof LlmServiceError && error.code === 'ABORTED')
+        ) {
+          return;
+        }
+
+        const message =
+          error instanceof Error
+            ? error.message
+            : '定向纠偏生成失败，请点击重试。';
+        setFailedRemedial({
+          sessionId: targetSessionId,
+          subject,
+          quiz,
+          selectedOption
+        });
+        setErrorState({
+          sessionId: targetSessionId,
+          message
+        });
+      } finally {
+        if (requestAbortRef.current === controller) {
+          requestAbortRef.current = null;
+          setSendingSessionId(null);
+          setRequestKind(null);
+        }
+      }
+    },
+    [settings.modelConfig, settings.toneConfig]
+  );
+
+  /**
+   * 独立触发变式单选题生成（不混入普通苏格拉底多轮历史，失败时卡片内安全提示重试）
+   */
+  const handleTriggerVariantQuiz = useCallback(async () => {
+    const targetSession = activeSession;
+    const hasAi = targetSession.messages.some((m) => m.role === 'assistant');
+    if (!hasAi) return;
+
+    // 若当前已有完整生成的变式题，直接滚动定位到卡片避免覆盖已作答记录
+    if (targetSession.quizState?.status === 'ready' && targetSession.quizState.quiz) {
+      scrollToQuizCard();
+      return;
+    }
+
+    if (requestAbortRef.current || isCompressingImage) {
+      return;
+    }
+
+    const existingAnchor = targetSession.quizState?.anchorMessageId;
+    const anchorStillExists =
+      existingAnchor &&
+      targetSession.messages.some((msg) => msg.id === existingAnchor);
+    const anchorMessageId = anchorStillExists
+      ? existingAnchor
+      : targetSession.messages[targetSession.messages.length - 1]?.id;
+
+    const now = new Date().toISOString();
+    const loadingState: StoredVariantQuizState = {
+      status: 'loading',
+      anchorMessageId,
+      updatedAt: now
+    };
+
+    lockedQuizSessionsRef.current.delete(targetSession.id);
+    setSessions((prev) =>
+      prev.map((session) =>
+        session.id === targetSession.id
+          ? { ...session, quizState: loadingState, updatedAt: now }
+          : session
+      )
+    );
+    scrollToQuizCard();
+
+    const controller = new AbortController();
+    requestAbortRef.current = controller;
+    setSendingSessionId(targetSession.id);
+    setRequestKind('quiz');
+    setErrorState((prev) => (prev?.sessionId === targetSession.id ? null : prev));
+
+    try {
+      let quiz: VariantQuiz;
+      let isDemoQuiz = false;
+
+      if (settings.modelConfig.demoMode) {
+        quiz = await generateDemoVariantQuiz({
+          subject: targetSession.subject,
+          messages: targetSession.messages,
+          signal: controller.signal
+        });
+        isDemoQuiz = true;
+      } else {
+        const summary = summarizeConversationForQuiz(
+          targetSession.messages,
+          targetSession.title
+        );
+        const promptMessages = buildVariantQuizPrompt(
+          targetSession.subject,
+          summary
+        );
+        const response = await sendChatCompletion(
+          settings.modelConfig,
+          promptMessages,
+          {
+            temperature: 0.4,
+            signal: controller.signal
+          }
+        );
+
+        const parsed = parseVariantQuizJson(response.content);
+        if (!parsed.ok) {
+          if (controller.signal.aborted) return;
+          const errNow = new Date().toISOString();
+          setSessions((prev) =>
+            prev.map((session) =>
+              session.id === targetSession.id
+                ? {
+                    ...session,
+                    quizState: {
+                      status: 'error',
+                      anchorMessageId,
+                      errorMessage: parsed.error,
+                      updatedAt: errNow
+                    },
+                    updatedAt: errNow
+                  }
+                : session
+            )
+          );
+          return;
+        }
+
+        quiz = parsed.data;
+        isDemoQuiz = Boolean(response.isDemo);
+      }
+
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      const readyNow = new Date().toISOString();
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === targetSession.id
+            ? {
+                ...session,
+                quizState: {
+                  status: 'ready',
+                  anchorMessageId,
+                  quiz,
+                  isDemo: isDemoQuiz ? true : undefined,
+                  updatedAt: readyNow
+                },
+                updatedAt: readyNow
+              }
+            : session
+        )
+      );
+      scrollToQuizCard();
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        (error instanceof LlmServiceError && error.code === 'ABORTED')
+      ) {
+        return;
+      }
+
+      const errNow = new Date().toISOString();
+      const errMessage =
+        error instanceof Error
+          ? error.message
+          : '变式题生成失败，请检查模型配置后点击重试。';
+
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === targetSession.id
+            ? {
+                ...session,
+                quizState: {
+                  status: 'error',
+                  anchorMessageId,
+                  errorMessage: errMessage,
+                  updatedAt: errNow
+                },
+                updatedAt: errNow
+              }
+            : session
+        )
+      );
+    } finally {
+      if (requestAbortRef.current === controller) {
+        requestAbortRef.current = null;
+        setSendingSessionId(null);
+        setRequestKind(null);
+      }
+    }
+  }, [
+    activeSession,
+    isCompressingImage,
+    scrollToQuizCard,
+    settings.modelConfig
+  ]);
+
+  /**
+   * 变式单选题本地判题：选定后立即锁定选项，选错静默写入错题本并自动追加定向纠偏回复
+   */
+  const handleSelectQuizOption = useCallback(
+    (option: QuizOptionKey) => {
+      const targetSession = activeSession;
+      const quizState = targetSession.quizState;
+      if (
+        !quizState ||
+        quizState.status !== 'ready' ||
+        !quizState.quiz ||
+        quizState.selectedOption
+      ) {
+        return;
+      }
+
+      if (
+        requestAbortRef.current ||
+        lockedQuizSessionsRef.current.has(targetSession.id)
+      ) {
+        return;
+      }
+
+      lockedQuizSessionsRef.current.add(targetSession.id);
+
+      const quiz = quizState.quiz;
+      const isWrong = option !== quiz.correctOption;
+      const now = new Date().toISOString();
+
+      if (isWrong) {
+        const saveResult = addMistake({
+          subject: targetSession.subject,
+          topic: quiz.topic,
+          tags: quiz.tags,
+          question: formatVariantQuizQuestionForMistake(quiz),
+          wrongAttempt: `误选 ${option}：${quiz.options[option]}（${quiz.explanations[option]}）`,
+          correctIdea: `正确答案 ${quiz.correctOption}：${quiz.options[quiz.correctOption]}。\n${quiz.correctIdea}`,
+          source: 'variant-wrong',
+          sessionTitle: targetSession.title
+        });
+
+        if (saveResult.added) {
+          showToast(
+            `已自动收录至错题本（当前共 ${saveResult.totalCount} 题）`,
+            'emerald'
+          );
+        } else {
+          showToast(
+            `错题本中已存在该题（当前共 ${saveResult.totalCount} 题）`,
+            'amber'
+          );
+        }
+      }
+
+      setSessions((prev) =>
+        prev.map((session) => {
+          if (session.id !== targetSession.id || !session.quizState) {
+            return session;
+          }
+          return {
+            ...session,
+            quizState: {
+              ...session.quizState,
+              selectedOption: option,
+              autoMistakeSaved: isWrong ? true : undefined,
+              updatedAt: now
+            },
+            updatedAt: now
+          };
+        })
+      );
+
+      if (isWrong) {
+        void executeRemedialRequest(
+          targetSession.id,
+          targetSession.subject,
+          quiz,
+          option
+        );
+      }
+    },
+    [activeSession, executeRemedialRequest, showToast]
+  );
+
+  /**
+   * 答对变式单选题后，用户手动收藏这道好题（source: 'manual'）
+   */
+  const handleManualCollectQuiz = useCallback(() => {
+    const targetSession = activeSession;
+    const quizState = targetSession.quizState;
+    if (!quizState?.quiz || quizState.manualCollected) return;
+
+    const quiz = quizState.quiz;
+    const saveResult = addMistake({
+      subject: targetSession.subject,
+      topic: quiz.topic,
+      tags: quiz.tags,
+      question: formatVariantQuizQuestionForMistake(quiz),
+      correctIdea: `正确答案 ${quiz.correctOption}：${quiz.options[quiz.correctOption]}。\n${quiz.correctIdea}`,
+      source: 'manual',
+      sessionTitle: targetSession.title
+    });
+
+    const now = new Date().toISOString();
+    setSessions((prev) =>
+      prev.map((session) =>
+        session.id === targetSession.id && session.quizState
+          ? {
+              ...session,
+              quizState: {
+                ...session.quizState,
+                manualCollected: true,
+                updatedAt: now
+              }
+            }
+          : session
+      )
+    );
+
+    if (saveResult.added) {
+      showToast(
+        `已手动收藏至错题本（当前共 ${saveResult.totalCount} 题）`,
+        'emerald'
+      );
+    } else {
+      showToast(
+        `错题本中已存在该题（当前共 ${saveResult.totalCount} 题）`,
+        'amber'
+      );
+    }
+  }, [activeSession, showToast]);
+
+  /**
+   * 普通 AI 引导气泡手动收藏：question 优先取会话原始用户题干（纯图题回退会话标题），correctIdea 取当前 AI 引导要点
+   */
+  const handleManualCollectMessage = useCallback(
+    (msg: StoredChatMessage) => {
+      if (msg.role !== 'assistant' || msg.manualCollected) return;
+
+      const targetSession = activeSession;
+      const firstUserTextMsg = targetSession.messages.find(
+        (m) => m.role === 'user' && m.text.trim().length > 0
+      );
+      const question = firstUserTextMsg
+        ? firstUserTextMsg.text.trim()
+        : targetSession.title;
+      const cleanIdea = stripReadyForQuizTag(msg.text).cleanContent;
+      if (!cleanIdea) return;
+
+      const saveResult = addMistake({
+        subject: targetSession.subject,
+        topic: targetSession.title,
+        tags: [SUBJECT_LABELS[targetSession.subject].full, '引导收藏'],
+        question,
+        correctIdea: cleanIdea,
+        source: 'manual',
+        sessionTitle: targetSession.title
+      });
+
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === targetSession.id
+            ? {
+                ...session,
+                messages: session.messages.map((item) =>
+                  item.id === msg.id ? { ...item, manualCollected: true } : item
+                )
+              }
+            : session
+        )
+      );
+
+      if (saveResult.added) {
+        showToast(
+          `已收藏至错题本（当前共 ${saveResult.totalCount} 题）`,
+          'emerald'
+        );
+      } else {
+        showToast(
+          `错题本中已存在该题（当前共 ${saveResult.totalCount} 题）`,
+          'amber'
+        );
+      }
+    },
+    [activeSession, showToast]
   );
 
   const handleImageFile = useCallback(async (file: File) => {
@@ -428,7 +986,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   };
 
   const handleRetryLastTurn = () => {
-    if (isSendingAny || activeSession.messages.length === 0) return;
+    if (isSendingAny) return;
+    if (failedRemedial && failedRemedial.sessionId === activeSession.id) {
+      void executeRemedialRequest(
+        failedRemedial.sessionId,
+        failedRemedial.subject,
+        failedRemedial.quiz,
+        failedRemedial.selectedOption
+      );
+      return;
+    }
+    if (activeSession.messages.length === 0) return;
     void executeAssistantRequest(
       activeSession.id,
       activeSession.subject,
@@ -449,9 +1017,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       requestAbortRef.current?.abort();
       requestAbortRef.current = null;
       setSendingSessionId(null);
+      setRequestKind(null);
     }
 
+    lockedQuizSessionsRef.current.delete(deletedId);
     setErrorState((prev) => (prev?.sessionId === deletedId ? null : prev));
+    setFailedRemedial((prev) => (prev?.sessionId === deletedId ? null : prev));
 
     setSessions((prev) => {
       const remaining = prev.filter((session) => session.id !== deletedId);
@@ -643,136 +1214,238 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             aria-label="解题对话记录"
             className="flex min-w-0 flex-1 flex-col gap-3 pb-2"
           >
-            {activeSession.messages.map((msg) => {
-              if (msg.role === 'user') {
-                const actionLabel =
-                  msg.actionType === 'STRONG_HINT'
-                    ? '请求强提示'
-                    : msg.actionType === 'SHOW_STEP'
-                      ? '查看当前步解析'
-                      : null;
+            {(() => {
+              const anchorMatched = Boolean(
+                activeQuizState?.anchorMessageId &&
+                  activeSession.messages.some(
+                    (m) => m.id === activeQuizState.anchorMessageId
+                  )
+              );
 
-                const fallbackActionDesc =
-                  msg.actionType === 'STRONG_HINT'
-                    ? '这步有点卡住了，请给我当前步骤的方法名与起手提示。'
-                    : msg.actionType === 'SHOW_STEP'
-                      ? '请仅演示当前卡住的这一小步，下一步交给我自己来算。'
-                      : '';
-
-                return (
-                  <div key={msg.id} className="flex min-w-0 justify-end">
-                    <div className="min-w-0 max-w-[90%] rounded-2xl rounded-tr-md border border-indigo-200/80 bg-indigo-50/85 px-3.5 py-2.5 text-slate-900 shadow-sm sm:max-w-[82%]">
-                      {actionLabel && (
-                        <div className="mb-1.5 flex items-center gap-1.5">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
-                              msg.actionType === 'STRONG_HINT'
-                                ? 'bg-amber-100/90 text-amber-800'
-                                : 'bg-indigo-100 text-indigo-700'
-                            }`}
-                          >
-                            {msg.actionType === 'STRONG_HINT' ? (
-                              <Lightbulb className="h-3 w-3" />
-                            ) : (
-                              <StepForward className="h-3 w-3" />
-                            )}
-                            {actionLabel}
-                          </span>
-                        </div>
-                      )}
-
-                      {msg.imageDataUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setLightboxUrl(msg.imageDataUrl ?? null)}
-                          className="group relative mb-2 block overflow-hidden rounded-xl border border-indigo-200/70 bg-white"
-                          title="点击查看大图"
-                        >
-                          <img
-                            src={msg.imageDataUrl}
-                            alt="用户上传的题目截图"
-                            className="max-h-48 max-w-full object-contain"
-                          />
-                          <span className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-lg bg-slate-900/65 px-2 py-0.5 text-[10px] font-medium text-white opacity-90 transition-opacity group-hover:opacity-100">
-                            <ZoomIn className="h-3 w-3" />
-                            查看大图
-                          </span>
-                        </button>
-                      )}
-
-                      {!msg.imageDataUrl && msg.imageEvicted && (
-                        <p className="mb-1.5 rounded-lg bg-white/70 px-2 py-1 text-[11px] text-slate-500">
-                          [历史题目截图已为节省存储空间自动清理]
-                        </p>
-                      )}
-
-                      {msg.text.trim() ? (
-                        <MathMarkdown
-                          content={msg.text}
-                          className="text-[14px] text-slate-900 sm:text-[15px]"
-                        />
-                      ) : msg.imageDataUrl ? (
-                        <p className="text-xs text-slate-600">
-                          已发送题目图片，请按苏格拉底方式引导第一步思路。
-                        </p>
-                      ) : fallbackActionDesc ? (
-                        <p className="text-xs leading-relaxed text-slate-700 sm:text-sm">
-                          {fallbackActionDesc}
-                        </p>
-                      ) : null}
-                    </div>
+              const renderQuizCardBlock = () =>
+                activeQuizState ? (
+                  <div ref={quizCardRef} className="min-w-0 w-full">
+                    <VariantQuizCard
+                      quizState={activeQuizState}
+                      disabled={isSendingAny}
+                      onSelectOption={handleSelectQuizOption}
+                      onRetry={() => void handleTriggerVariantQuiz()}
+                      onManualCollect={handleManualCollectQuiz}
+                    />
                   </div>
-                );
-              }
-
-              // AI 助教气泡（渲染层双重剥离保护，确保界面绝不残留标记）
-              const stripped = stripReadyForQuizTag(msg.text);
-              const isCompleted = Boolean(msg.readyForQuiz || stripped.readyForQuiz);
+                ) : null;
 
               return (
-                <div key={msg.id} className="flex min-w-0 flex-col items-start">
-                  <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-slate-200/80 bg-white px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-indigo-600 text-[10px] font-bold text-white">
-                          SC
-                        </span>
-                        <span className="text-xs font-semibold text-slate-700">
-                          苏格拉底助教
-                        </span>
-                      </div>
-                      {msg.isDemo && (
-                        <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
-                          演示剧本
-                        </span>
-                      )}
-                    </div>
+                <>
+                  {activeSession.messages.map((msg) => {
+                    const shouldRenderQuizAfter =
+                      anchorMatched &&
+                      activeQuizState?.anchorMessageId === msg.id;
 
-                    <MathMarkdown content={stripped.cleanContent} />
+                    if (msg.role === 'user') {
+                      const actionLabel =
+                        msg.actionType === 'STRONG_HINT'
+                          ? '请求强提示'
+                          : msg.actionType === 'SHOW_STEP'
+                            ? '查看当前步解析'
+                            : null;
 
-                    {/* 完成态状态条（为迭代 3 变式选择题检测预留挂载口） */}
-                    {isCompleted && (
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/90 bg-emerald-50/90 px-3 py-2 text-xs text-emerald-800">
-                        <div className="flex items-center gap-1.5 font-semibold">
-                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                          <span>本题引导完成 · 核心思路已打通</span>
+                      const fallbackActionDesc =
+                        msg.actionType === 'STRONG_HINT'
+                          ? '这步有点卡住了，请给我当前步骤的方法名与起手提示。'
+                          : msg.actionType === 'SHOW_STEP'
+                            ? '请仅演示当前卡住的这一小步，下一步交给我自己来算。'
+                            : '';
+
+                      return (
+                        <React.Fragment key={msg.id}>
+                          <div className="flex min-w-0 justify-end">
+                            <div className="min-w-0 max-w-[90%] rounded-2xl rounded-tr-md border border-indigo-200/80 bg-indigo-50/85 px-3.5 py-2.5 text-slate-900 shadow-sm sm:max-w-[82%]">
+                              {actionLabel && (
+                                <div className="mb-1.5 flex items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
+                                      msg.actionType === 'STRONG_HINT'
+                                        ? 'bg-amber-100/90 text-amber-800'
+                                        : 'bg-indigo-100 text-indigo-700'
+                                    }`}
+                                  >
+                                    {msg.actionType === 'STRONG_HINT' ? (
+                                      <Lightbulb className="h-3 w-3" />
+                                    ) : (
+                                      <StepForward className="h-3 w-3" />
+                                    )}
+                                    {actionLabel}
+                                  </span>
+                                </div>
+                              )}
+
+                              {msg.imageDataUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setLightboxUrl(msg.imageDataUrl ?? null)
+                                  }
+                                  className="group relative mb-2 block overflow-hidden rounded-xl border border-indigo-200/70 bg-white"
+                                  title="点击查看大图"
+                                >
+                                  <img
+                                    src={msg.imageDataUrl}
+                                    alt="用户上传的题目截图"
+                                    className="max-h-48 max-w-full object-contain"
+                                  />
+                                  <span className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-lg bg-slate-900/65 px-2 py-0.5 text-[10px] font-medium text-white opacity-90 transition-opacity group-hover:opacity-100">
+                                    <ZoomIn className="h-3 w-3" />
+                                    查看大图
+                                  </span>
+                                </button>
+                              )}
+
+                              {!msg.imageDataUrl && msg.imageEvicted && (
+                                <p className="mb-1.5 rounded-lg bg-white/70 px-2 py-1 text-[11px] text-slate-500">
+                                  [历史题目截图已为节省存储空间自动清理]
+                                </p>
+                              )}
+
+                              {msg.text.trim() ? (
+                                <MathMarkdown
+                                  content={msg.text}
+                                  className="text-[14px] text-slate-900 sm:text-[15px]"
+                                />
+                              ) : msg.imageDataUrl ? (
+                                <p className="text-xs text-slate-600">
+                                  已发送题目图片，请按苏格拉底方式引导第一步思路。
+                                </p>
+                              ) : fallbackActionDesc ? (
+                                <p className="text-xs leading-relaxed text-slate-700 sm:text-sm">
+                                  {fallbackActionDesc}
+                                </p>
+                              ) : null}
+                            </div>
+                          </div>
+                          {shouldRenderQuizAfter && renderQuizCardBlock()}
+                        </React.Fragment>
+                      );
+                    }
+
+                    // AI 助教气泡（渲染层双重剥离保护，确保界面绝不残留标记）
+                    const stripped = stripReadyForQuizTag(msg.text);
+                    const isCompleted = Boolean(
+                      msg.readyForQuiz || stripped.readyForQuiz
+                    );
+
+                    return (
+                      <React.Fragment key={msg.id}>
+                        <div className="flex min-w-0 flex-col items-start">
+                          <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-slate-200/80 bg-white px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-indigo-600 text-[10px] font-bold text-white">
+                                  SC
+                                </span>
+                                <span className="text-xs font-semibold text-slate-700">
+                                  苏格拉底助教
+                                </span>
+                                {msg.isRemedial && (
+                                  <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200/80">
+                                    定向纠偏
+                                  </span>
+                                )}
+                              </div>
+                              {msg.isDemo && (
+                                <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                                  演示剧本
+                                </span>
+                              )}
+                            </div>
+
+                            <MathMarkdown content={stripped.cleanContent} />
+
+                            {/* 完成态状态条：醒目触发变式单选题检测 */}
+                            {isCompleted && (
+                              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/90 bg-emerald-50/90 px-3 py-2 text-xs text-emerald-800">
+                                <div className="flex items-center gap-1.5 font-semibold">
+                                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                                  <span>本题引导完成 · 核心思路已打通</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    isQuizGeneratingForActive ||
+                                    (isSendingAny &&
+                                      activeQuizState?.status !== 'ready')
+                                  }
+                                  onClick={() => void handleTriggerVariantQuiz()}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-55"
+                                >
+                                  {isQuizGeneratingForActive ? (
+                                    <>
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      <span>生成变式题中…</span>
+                                    </>
+                                  ) : activeQuizState?.status === 'ready' ? (
+                                    <>
+                                      <ClipboardCheck className="h-3.5 w-3.5" />
+                                      <span>查看变式检测</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ClipboardCheck className="h-3.5 w-3.5" />
+                                      <span>开始变式检测</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            )}
+
+                            {/* 普通 AI 气泡底部轻量手动收藏按钮 */}
+                            <div className="mt-2.5 flex justify-end border-t border-slate-100 pt-2">
+                              <button
+                                type="button"
+                                disabled={Boolean(msg.manualCollected)}
+                                onClick={() => handleManualCollectMessage(msg)}
+                                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                                  msg.manualCollected
+                                    ? 'cursor-default bg-emerald-50 text-emerald-700'
+                                    : 'text-slate-500 hover:bg-indigo-50/70 hover:text-indigo-700'
+                                }`}
+                              >
+                                {msg.manualCollected ? (
+                                  <>
+                                    <BookmarkCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                    <span>已收藏</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <BookmarkPlus className="h-3.5 w-3.5 shrink-0" />
+                                    <span>收藏至错题本</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                        <span className="rounded-lg border border-emerald-200 bg-white/85 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                          变式单选检测（待迭代 3 接入）
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+                        {shouldRenderQuizAfter && renderQuizCardBlock()}
+                      </React.Fragment>
+                    );
+                  })}
 
-            {/* AI 生成中加载气泡（仅当前请求归属会话可见，防串台） */}
-            {isActiveSessionSending && (
+                  {/* 兜底：若 anchorMessageId 未命中已有消息，则在末尾渲染变式题卡片 */}
+                  {!anchorMatched && renderQuizCardBlock()}
+                </>
+              );
+            })()}
+
+            {/* AI 生成中加载气泡（变式出题由卡片自带加载态呈现，避免重复转圈） */}
+            {isActiveSessionSending && requestKind !== 'quiz' && (
               <div className="flex min-w-0 justify-start">
                 <div className="inline-flex items-center gap-2 rounded-2xl rounded-tl-md border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs text-slate-600 shadow-sm">
                   <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-                  <span>正在构思下一步防剧透引导…</span>
+                  <span>
+                    {requestKind === 'remedial'
+                      ? '正在针对所选误区生成定向纠偏…'
+                      : '正在构思下一步防剧透引导…'}
+                  </span>
                 </div>
               </div>
             )}
@@ -823,7 +1496,39 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       {/* 底部固定输入栏 + 防卡死快捷操作栏（适配 375px 屏与安全区） */}
       <footer className="sticky bottom-0 z-10 w-full border-t border-slate-200/80 bg-white/95 backdrop-blur">
         <div className="safe-bottom mx-auto w-full max-w-3xl space-y-2 px-3 pt-2 sm:px-4">
-          {/* 防卡死快捷逃生栏 */}
+          {/* 错题本收录轻提示 */}
+          {toastNotice && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium ${
+                toastNotice.tone === 'emerald'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-amber-200 bg-amber-50 text-amber-800'
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                <CheckCircle2
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    toastNotice.tone === 'emerald'
+                      ? 'text-emerald-600'
+                      : 'text-amber-600'
+                  }`}
+                />
+                <span className="truncate">{toastNotice.text}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭收录提示"
+                onClick={() => setToastNotice(null)}
+                className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* 防卡死快捷逃生栏 + 手动触发变式检测兜底入口 */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -855,6 +1560,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <StepForward className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
                 <span>看当前步解析</span>
               </button>
+
+              {hasAssistantReply && (
+                <button
+                  type="button"
+                  disabled={
+                    isQuizGeneratingForActive ||
+                    isCompressingImage ||
+                    (isSendingAny && activeQuizState?.status !== 'ready')
+                  }
+                  onClick={() => void handleTriggerVariantQuiz()}
+                  title="主动结束本题引导，生成一道同考点变式单选题检验掌握情况"
+                  className="inline-flex items-center gap-1 rounded-xl border border-indigo-200/90 bg-indigo-50/85 px-2.5 py-1 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100/80 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {isQuizGeneratingForActive ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-600" />
+                  ) : (
+                    <ClipboardCheck className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                  )}
+                  <span>完成本题 · 变式检测</span>
+                </button>
+              )}
             </div>
 
             {sendingSessionId && sendingSessionId !== activeSession.id && (

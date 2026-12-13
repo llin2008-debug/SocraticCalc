@@ -1,3 +1,4 @@
+import type { QuizOptionKey, VariantQuiz } from '../../lib/prompts/quiz';
 import { READY_FOR_QUIZ_TAG } from '../../lib/prompts/socratic';
 import { LlmServiceError } from '../../services/llm';
 import type { SubjectType } from '../../types/rag';
@@ -310,4 +311,140 @@ export async function generateDemoSocraticReply({
   }
 
   return body;
+}
+
+const DEMO_CALCULUS_QUIZ: VariantQuiz = {
+  topic: '根式分式换元不定积分与边界检查',
+  tags: ['不定积分', '倒代换/三角换元', '边界与常数检查'],
+  question:
+    '求不定积分（其中 $|x| > 2$）：\n\n$$\\int \\frac{dx}{x\\sqrt{x^2 - 4}}$$',
+  options: {
+    A: '$\\frac{1}{2}\\arccos\\frac{2}{|x|} + C$',
+    B: '$\\arccos\\frac{2}{|x|} + C$',
+    C: '$\\frac{1}{2}\\arccos\\frac{2}{x} + C$',
+    D: '$\\frac{1}{2}\\arcsin\\frac{2}{|x|} + C$'
+  },
+  correctOption: 'A',
+  explanations: {
+    A: '正确！取 $x > 2$ 令 $x = \\frac{2}{t}$ 得 $\\frac{1}{2}\\int \\frac{-dt}{\\sqrt{1-t^2}} = \\frac{1}{2}\\arccos t + C$，回代并兼顾 $x < -2$ 符号分支补绝对值 $|x|$ 与 $+C$。',
+    B: '漏掉了由 $\\sqrt{x^2 - 2^2}$ 提出的常数因子 $\\frac{1}{a} = \\frac{1}{2}$，对结果求导会多出 $2$ 倍。',
+    C: '忽略了定义域 $x < -2$ 的负半轴分支：此时 $\\sqrt{x^2} = |x| = -x$，不加绝对值会导致导数相差一个负号。',
+    D: '倒代换 $x = \\frac{2}{t}$ 时 $dx = -\\frac{2}{t^2}\\,dt$ 自带负号，应对应 $\\arccos t$（或 $-\\arcsin t$），漏掉了负号。'
+  },
+  correctIdea:
+    '见到分母含 $x\\sqrt{x^2 - a^2}$ 时，优先采用倒代换 $x = \\frac{a}{t}$ 或正割换元 $x = a\\sec\\theta$；收尾务必核对三要素：常数因子 $\\frac{1}{a}$、负号对应的反三角函数、绝对值 $|x|$ 与常数 $+C$。'
+};
+
+const DEMO_LINALG_CALC_QUIZ: VariantQuiz = {
+  topic: '3×3 实对称分块矩阵特征值与正交特征向量',
+  tags: ['实对称矩阵', '特征值与迹验算', '正交对角化'],
+  question:
+    '设 $3\\times 3$ 实对称矩阵\n\n$$B = \\begin{pmatrix} 3 & 1 & 0 \\\\ 1 & 3 & 0 \\\\ 0 & 0 & 2 \\end{pmatrix}$$\n\n关于矩阵 $B$ 的特征值与对应于二重特征值的正交特征向量组，下列结论正确的是：',
+  options: {
+    A: '特征值为 $4, 2, 2$；$\\lambda = 2$ 的一组正交特征向量为 $(1, 1, 0)^T,\\; (0, 0, 1)^T$',
+    B: '特征值为 $4, 2, 2$；$\\lambda = 2$ 的一组正交特征向量为 $(1, -1, 0)^T,\\; (0, 0, 1)^T$',
+    C: '特征值为 $4, 4, 2$；$\\lambda = 4$ 的一组正交特征向量为 $(1, 1, 0)^T,\\; (0, 0, 1)^T$',
+    D: '特征值为 $2, -2, 2$；$\\lambda = 2$ 的一组正交特征向量为 $(1, -1, 0)^T,\\; (1, 0, 1)^T$'
+  },
+  correctOption: 'B',
+  explanations: {
+    A: '特征值正确，但解 $(2E - B)x = 0$ 时漏看符号：方程为 $-x_1 - x_2 = 0$ 即 $x_1 + x_2 = 0$，$(1, 1, 0)^T$ 实际属于 $\\lambda = 4$。',
+    B: '正确！分块对角阵速得特征值 $4, 2, 2$，且满足 $\\text{tr}(B) = 8$、$|B| = 16$；由 $(2E - B)x = 0$ 得 $x_1 + x_2 = 0$，$(1, -1, 0)^T$ 与 $(0, 0, 1)^T$ 内积为 $0$ 天然正交。',
+    C: '特征值重数误判：用迹一秒即可验错，$4 + 4 + 2 = 10 \\neq \\text{tr}(B) = 8$。',
+    D: '特征值与正交性同时有误：不仅 $2 + (-2) + 2 = 2 \\neq \\text{tr}(B) = 8$，而且 $(1, -1, 0)^T$ 与 $(1, 0, 1)^T$ 的内积为 $1 \\neq 0$，并不正交。'
+  },
+  correctIdea:
+    '面对 $3\\times 3$ 实对称分块矩阵，先按块求特征值并立刻用 $\\text{tr}(B) = \\sum \\lambda_i$ 与 $|B| = \\prod \\lambda_i$ 验算；解 $(\\lambda E - B)x = 0$ 时留意符号，并检验二重特征向量内积是否为 $0$。'
+};
+
+const DEMO_LINALG_PROOF_QUIZ: VariantQuiz = {
+  topic: '线性无关定义与 3×3 矩阵可逆充要条件',
+  tags: ['线性无关', '矩阵可逆', '证明思路辨析'],
+  question:
+    '考察 $3\\times 3$ 矩阵 $A$ 与三维向量组 $\\alpha_1, \\alpha_2, \\alpha_3$（参考反例矩阵）\n\n$$M = \\begin{pmatrix} 1 & 0 & 1 \\\\ 0 & 1 & 1 \\\\ 0 & 0 & 0 \\end{pmatrix}$$\n\n若要严格证明向量组 $A\\alpha_1, A\\alpha_2, A\\alpha_3$ 线性无关，下列哪组条件充分且最直接？',
+  options: {
+    A: '仅需 $\\alpha_1, \\alpha_2, \\alpha_3$ 线性无关，且矩阵 $A$ 为非零矩阵',
+    B: '$\\alpha_1, \\alpha_2, \\alpha_3$ 线性无关，且矩阵 $A$ 可逆（即 $|A| \\neq 0$）',
+    C: '仅需矩阵 $A$ 可逆，对 $\\alpha_1, \\alpha_2, \\alpha_3$ 是否线性无关无要求',
+    D: '仅需 $r(A) = 2$（如上例矩阵 $M$），且 $\\alpha_1, \\alpha_2, \\alpha_3$ 线性无关'
+  },
+  correctOption: 'B',
+  explanations: {
+    A: '不充分：如题干中的非零矩阵 $M$ 不可逆，可能把非零组合映为零向量，破坏线性无关性。',
+    B: '正确！按定义设 $k_1 A\\alpha_1 + k_2 A\\alpha_2 + k_3 A\\alpha_3 = \\mathbf{0}$，即 $A(\\sum k_i\\alpha_i) = \\mathbf{0}$；左乘 $A^{-1}$ 并结合原向量组线性无关，立即推出 $k_1 = k_2 = k_3 = 0$。',
+    C: '不充分：若原向量组本身线性相关，存在不全为零的 $k_i$ 使 $\\sum k_i\\alpha_i = \\mathbf{0}$，左乘 $A$ 后依然线性相关。',
+    D: '不充分：$r(M) = 2 < 3$ 时齐次方程 $Mx = \\mathbf{0}$ 存在非零解，无法由 $M(\\sum k_i\\alpha_i)=\\mathbf{0}$ 推出 $\\sum k_i\\alpha_i = \\mathbf{0}$。'
+  },
+  correctIdea:
+    '线性代数证明题牢记从待证定义等式 $\\sum k_i A\\alpha_i = \\mathbf{0}$ 起手，提出矩阵 $A$ 后同时借助「$A$ 可逆（左乘 $A^{-1}$）」与「原向量组线性无关」两步闭合推出所有系数为零。'
+};
+
+export interface DemoVariantQuizParams {
+  subject: SubjectType;
+  messages: StoredChatMessage[];
+  signal?: AbortSignal;
+}
+
+/**
+ * 免 Key 演示模式变式单选题生成：
+ * 根据学科（高数 / 线代计算或证明）直接返回真实感预置变式单选题
+ */
+export async function generateDemoVariantQuiz({
+  subject,
+  messages,
+  signal
+}: DemoVariantQuizParams): Promise<VariantQuiz> {
+  await waitWithAbort(450, signal);
+
+  const template =
+    subject === 'calculus'
+      ? DEMO_CALCULUS_QUIZ
+      : isLinalgProofTopic(messages)
+        ? DEMO_LINALG_PROOF_QUIZ
+        : DEMO_LINALG_CALC_QUIZ;
+
+  return {
+    ...template,
+    tags: [...template.tags],
+    options: { ...template.options },
+    explanations: { ...template.explanations }
+  };
+}
+
+export interface DemoRemedialReplyParams {
+  subject: SubjectType;
+  toneConfig: TutorToneConfig;
+  quiz: VariantQuiz;
+  selectedOption: QuizOptionKey;
+  signal?: AbortSignal;
+}
+
+const REMEDIAL_OPENERS: Record<TutorTonePreset, string> = {
+  encouraging: '选错一点都不亏，刚好把考场最爱埋的坑提前排雷了！',
+  rigorous: '定位你选错的节点如下，请对照修正推理细节：',
+  concise: '直指误区：',
+  casual: '哈哈，这题的干扰项就是专门“钓鱼”的，咱们顺手把它拆穿：'
+};
+
+/**
+ * 免 Key 演示模式定向纠偏回复（温和简短 3 句话，精准针对所选错项）
+ */
+export async function generateDemoRemedialReply({
+  subject,
+  toneConfig,
+  quiz,
+  selectedOption,
+  signal
+}: DemoRemedialReplyParams): Promise<string> {
+  await waitWithAbort(450, signal);
+
+  const opener =
+    REMEDIAL_OPENERS[toneConfig.preset] ?? REMEDIAL_OPENERS.encouraging;
+  const wrongReason = quiz.explanations[selectedOption];
+  const checkRule =
+    subject === 'calculus'
+      ? '考场收尾记住三检口诀「常数因子、正负符号、绝对值与 $+C$」，下次一眼就能锁定正确项！'
+      : '考场解完特征值先顺手做「迹与行列式双验算」，再代回方程查正负号，这类题就能稳稳拿满分！';
+
+  return `${opener}你误选 **${selectedOption}** 项主要是因为：${wrongReason}\n\n通向正确答案 **${quiz.correctOption}**（${quiz.options[quiz.correctOption]}）的关键思路是：${quiz.correctIdea}\n\n${checkRule}`;
 }
