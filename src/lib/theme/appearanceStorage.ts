@@ -8,6 +8,10 @@ import type {
   ThemePresetDefinition,
   ThemePresetId
 } from '../../types/personalization';
+import {
+  CUSTOM_FONT_FACE_NAME,
+  sanitizeCustomFontFamily
+} from './customFontLoader';
 
 export const APPEARANCE_STORAGE_KEY = 'socraticcalc_appearance_v1';
 export const APPEARANCE_CHANGE_EVENT = 'socraticcalc:appearance-change';
@@ -82,19 +86,20 @@ export const BUILTIN_THEME_PRESETS: ReadonlyArray<ThemePresetDefinition> = [
 
 export const READING_FONT_STACKS: Record<ReadingFontStyle, string> = {
   serif:
-    "'Songti SC', 'Noto Serif SC', 'STSong', 'Source Han Serif SC', Georgia, 'Times New Roman', serif",
-  sans: "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif"
+    "'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia, serif",
+  sans: "'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif"
 };
 
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   themeId: 'light-warm',
   customColors: {},
   fontSize: 16,
-  fontWeight: 500,
+  fontWeight: 400,
   katexScale: 1.0,
-  fontStyle: 'sans',
+  fontStyle: 'serif',
   activeGemId: DEFAULT_ACTIVE_GEM_ID,
-  flashcardPluginEnabled: true
+  flashcardPluginEnabled: true,
+  sidebarCollapsed: false
 };
 
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
@@ -182,7 +187,7 @@ function clampFontSize(val: unknown): number {
 
 function clampFontWeight(val: unknown): ProseFontWeight {
   if (val === 400 || val === 500 || val === 600) return val;
-  return 500;
+  return 400;
 }
 
 function clampKatexScale(val: unknown): number {
@@ -267,6 +272,24 @@ export function resolveAppearanceTheme(
   };
 }
 
+export function buildReadingFontStack(
+  config: Pick<
+    AppearanceConfig,
+    'fontStyle' | 'customFontFamily' | 'customFontAssetId'
+  >
+): string {
+  const parts: string[] = [];
+  if (config.customFontAssetId?.trim()) {
+    parts.push(`'${CUSTOM_FONT_FACE_NAME}'`);
+  }
+  const safeLocal = sanitizeCustomFontFamily(config.customFontFamily);
+  if (safeLocal) {
+    parts.push(`'${safeLocal}'`);
+  }
+  parts.push(READING_FONT_STACKS[config.fontStyle === 'sans' ? 'sans' : 'serif']);
+  return parts.join(', ');
+}
+
 export function applyAppearanceToDocument(
   config: AppearanceConfig,
   customThemes: ThemePresetDefinition[] = []
@@ -302,7 +325,7 @@ export function applyAppearanceToDocument(
   );
   root.style.setProperty(
     '--font-reading',
-    READING_FONT_STACKS[config.fontStyle === 'serif' ? 'serif' : 'sans']
+    buildReadingFontStack(config)
   );
 
   root.classList.toggle('dark', mode === 'dark');
@@ -330,6 +353,16 @@ export function loadAppearanceConfig(): AppearanceConfig {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return { ...DEFAULT_APPEARANCE_CONFIG };
     }
+    const safeCustomFont = sanitizeCustomFontFamily(parsed.customFontFamily);
+    const customFontAssetId =
+      typeof parsed.customFontAssetId === 'string' && parsed.customFontAssetId.trim()
+        ? parsed.customFontAssetId.trim()
+        : undefined;
+    const customFontName =
+      typeof parsed.customFontName === 'string' && parsed.customFontName.trim()
+        ? parsed.customFontName.trim()
+        : undefined;
+
     return {
       themeId:
         typeof parsed.themeId === 'string' && parsed.themeId.trim()
@@ -339,7 +372,7 @@ export function loadAppearanceConfig(): AppearanceConfig {
       fontSize: clampFontSize(parsed.fontSize),
       fontWeight: clampFontWeight(parsed.fontWeight),
       katexScale: clampKatexScale(parsed.katexScale),
-      fontStyle: parsed.fontStyle === 'serif' ? 'serif' : 'sans',
+      fontStyle: parsed.fontStyle === 'sans' ? 'sans' : 'serif',
       activeGemId:
         typeof parsed.activeGemId === 'string' && parsed.activeGemId.trim()
           ? parsed.activeGemId.trim()
@@ -347,7 +380,11 @@ export function loadAppearanceConfig(): AppearanceConfig {
       flashcardPluginEnabled:
         typeof parsed.flashcardPluginEnabled === 'boolean'
           ? parsed.flashcardPluginEnabled
-          : true
+          : true,
+      customFontFamily: safeCustomFont || undefined,
+      customFontAssetId,
+      customFontName: customFontAssetId ? customFontName : undefined,
+      sidebarCollapsed: Boolean(parsed.sidebarCollapsed)
     };
   } catch {
     return { ...DEFAULT_APPEARANCE_CONFIG };
@@ -360,15 +397,27 @@ export function saveAppearanceConfig(
 ): void {
   if (typeof window === 'undefined') return;
   const resolved = resolveAppearanceTheme(config, customThemes);
+  const safeCustomFont = sanitizeCustomFontFamily(config.customFontFamily);
+  const customFontAssetId = config.customFontAssetId?.trim() || undefined;
   const payload: AppearanceConfig = {
     themeId: config.themeId,
     customColors: normalizeCustomColors(config.customColors),
     fontSize: clampFontSize(config.fontSize),
     fontWeight: clampFontWeight(config.fontWeight),
     katexScale: clampKatexScale(config.katexScale),
-    fontStyle: config.fontStyle === 'serif' ? 'serif' : 'sans',
+    fontStyle: config.fontStyle === 'sans' ? 'sans' : 'serif',
     activeGemId: config.activeGemId || DEFAULT_ACTIVE_GEM_ID,
     flashcardPluginEnabled: Boolean(config.flashcardPluginEnabled),
+    ...(safeCustomFont ? { customFontFamily: safeCustomFont } : {}),
+    ...(customFontAssetId
+      ? {
+          customFontAssetId,
+          ...(config.customFontName?.trim()
+            ? { customFontName: config.customFontName.trim() }
+            : {})
+        }
+      : {}),
+    sidebarCollapsed: Boolean(config.sidebarCollapsed),
     resolvedThemeCache: {
       mode: resolved.mode,
       colors: resolved.colors

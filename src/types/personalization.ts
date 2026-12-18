@@ -52,5 +52,9 @@ export interface AppearanceConfig {
   fontStyle: ReadingFontStyle;
   activeGemId: string;
   flashcardPluginEnabled: boolean;
+  customFontFamily?: string;
+  customFontAssetId?: string;
+  customFontName?: string;
+  sidebarCollapsed?: boolean;
   resolvedThemeCache?: ResolvedThemeCache;
 }

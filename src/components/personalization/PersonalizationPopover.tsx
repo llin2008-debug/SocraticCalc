@@ -1,11 +1,14 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Layers,
+  Loader2,
   Palette,
   Puzzle,
   RotateCcw,
+  Trash2,
   Type,
+  Upload,
   X
 } from 'lucide-react';
 import {
@@ -13,6 +16,11 @@ import {
   DEFAULT_APPEARANCE_CONFIG,
   resolveAppearanceTheme
 } from '../../lib/theme/appearanceStorage';
+import {
+  clearCustomFontAsset,
+  sanitizeCustomFontFamily,
+  uploadCustomFontFile
+} from '../../lib/theme/customFontLoader';
 import type {
   AppearanceConfig,
   CustomThemeColors,
@@ -24,6 +32,7 @@ export interface PersonalizationPopoverProps {
   open: boolean;
   appearance: AppearanceConfig;
   customThemes?: ThemePresetDefinition[];
+  sidebarCollapsed?: boolean;
   onChange: React.Dispatch<React.SetStateAction<AppearanceConfig>>;
   onClose: () => void;
   onOpenPluginManager?: () => void;
@@ -52,11 +61,25 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
   open,
   appearance,
   customThemes = [],
+  sidebarCollapsed = false,
   onChange,
   onClose,
   onOpenPluginManager
 }) => {
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const fontFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [localFontInput, setLocalFontInput] = useState(
+    appearance.customFontFamily ?? ''
+  );
+  const [isUploadingFont, setIsUploadingFont] = useState(false);
+  const [fontError, setFontError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setLocalFontInput(appearance.customFontFamily ?? '');
+      setFontError(null);
+    }
+  }, [open, appearance.customFontFamily]);
 
   useEffect(() => {
     if (!open) return;
@@ -113,13 +136,69 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
     }));
   };
 
+  const handleLocalFontInputChange = (raw: string) => {
+    setLocalFontInput(raw);
+    setFontError(null);
+    const cleaned = sanitizeCustomFontFamily(raw);
+    onChange((prev) => ({
+      ...prev,
+      customFontFamily: cleaned || undefined
+    }));
+  };
+
+  const handleFontFileSelected = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setFontError(null);
+    setIsUploadingFont(true);
+    try {
+      const result = await uploadCustomFontFile(
+        file,
+        appearance.customFontAssetId
+      );
+      onChange((prev) => ({
+        ...prev,
+        customFontAssetId: result.assetId,
+        customFontName: result.fontName
+      }));
+    } catch (error) {
+      setFontError(
+        error instanceof Error ? error.message : '字体文件加载失败，请重试。'
+      );
+    } finally {
+      setIsUploadingFont(false);
+    }
+  };
+
+  const handleClearCustomFont = async () => {
+    setFontError(null);
+    setLocalFontInput('');
+    await clearCustomFontAsset(appearance.customFontAssetId);
+    onChange((prev) => ({
+      ...prev,
+      customFontFamily: undefined,
+      customFontAssetId: undefined,
+      customFontName: undefined
+    }));
+  };
+
+  const hasCustomFont = Boolean(
+    appearance.customFontAssetId ||
+      appearance.customFontFamily ||
+      localFontInput.trim()
+  );
+
   return (
     <>
-      {/* 移动端半透明遮罩 */}
+      {/* 移动端与平板半透明遮罩 */}
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] sm:hidden"
+        className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] lg:hidden"
       />
 
       <div
@@ -127,10 +206,12 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="个性化外观与插件设置"
-        className="fixed inset-x-3 bottom-3 z-50 flex max-h-[82dvh] flex-col overflow-hidden rounded-2xl border border-ink/15 bg-canvas text-ink shadow-2xl sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-[58px] sm:w-[376px]"
+        className={`fixed inset-x-3 top-[52px] z-50 flex max-h-[min(78vh,620px)] flex-col overflow-y-auto rounded-2xl border border-ink/15 bg-canvas text-ink shadow-2xl sm:inset-x-auto sm:right-3 sm:w-[376px] lg:top-auto lg:right-auto lg:bottom-3 ${
+          sidebarCollapsed ? 'lg:left-[72px]' : 'lg:left-[256px]'
+        }`}
       >
         {/* 顶栏 */}
-        <div className="flex shrink-0 items-center justify-between border-b border-ink/10 bg-surface/65 px-4 py-2.5">
+        <div className="sticky top-0 z-10 flex shrink-0 items-center justify-between border-b border-ink/10 bg-surface/95 px-4 py-2.5 backdrop-blur">
           <div className="flex items-center gap-2">
             <Palette className="h-4 w-4 text-accent" />
             <h2 className="text-sm font-semibold text-ink">个性化与外观</h2>
@@ -146,7 +227,7 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
         </div>
 
         {/* 主体内容 */}
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3.5 text-xs">
+        <div className="space-y-4 px-4 py-3.5 text-xs">
           {/* 1. 主题预设（4 套内置 + 自定义 theme 插件） */}
           <section className="space-y-2">
             <div className="flex items-center justify-between">
@@ -361,8 +442,8 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
               <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
-                    { id: 'sans', label: '清晰无衬线' },
-                    { id: 'serif', label: '书卷衬线' }
+                    { id: 'serif', label: '书卷衬线（思源宋体）' },
+                    { id: 'sans', label: '清晰无衬线' }
                   ] as const
                 ).map((item) => {
                   const active = appearance.fontStyle === item.id;
@@ -384,6 +465,79 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
                   );
                 })}
               </div>
+            </div>
+
+            {/* 自定义字体（本机字体名 + 上传本地字体文件） */}
+            <div className="space-y-2 rounded-xl border border-ink/10 bg-surface/45 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-muted">
+                  自定义字体（优先于预设字体栈）
+                </span>
+                {hasCustomFont && (
+                  <button
+                    type="button"
+                    aria-label="清除自定义字体"
+                    data-custom-font-clear="true"
+                    onClick={() => void handleClearCustomFont()}
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-rose-600 transition-colors hover:bg-rose-500/10 dark:text-rose-400"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                    <span>清除</span>
+                  </button>
+                )}
+              </div>
+
+              <input
+                type="text"
+                aria-label="自定义本机字体名"
+                data-custom-font-input="true"
+                value={localFontInput}
+                onChange={(e) => handleLocalFontInputChange(e.target.value)}
+                maxLength={64}
+                placeholder="输入本机字体名，如 Georgia / LXGW WenKai"
+                className="w-full rounded-lg border border-ink/15 bg-canvas px-2.5 py-1.5 text-[11px] text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/25"
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={fontFileInputRef}
+                  type="file"
+                  accept=".woff2,.ttf,.otf"
+                  aria-label="上传自定义字体文件"
+                  data-custom-font-file-input="true"
+                  onChange={(e) => void handleFontFileSelected(e)}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isUploadingFont}
+                  onClick={() => fontFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-ink/15 bg-canvas px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:border-accent/40 hover:text-accent disabled:opacity-50"
+                >
+                  {isUploadingFont ? (
+                    <Loader2 className="h-3 w-3 animate-spin text-accent" />
+                  ) : (
+                    <Upload className="h-3 w-3 text-accent" />
+                  )}
+                  <span>上传字体 (.woff2/.ttf/.otf)</span>
+                </button>
+
+                {appearance.customFontAssetId && (
+                  <span
+                    data-custom-font-badge="true"
+                    className="max-w-[175px] truncate rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent"
+                    title={appearance.customFontName || '自定义字体文件'}
+                  >
+                    已上传：{appearance.customFontName || '自定义字体'}
+                  </span>
+                )}
+              </div>
+
+              {fontError && (
+                <p className="rounded-lg bg-rose-500/10 px-2 py-1 text-[10px] text-rose-700 dark:text-rose-300">
+                  {fontError}
+                </p>
+              )}
             </div>
           </section>
 

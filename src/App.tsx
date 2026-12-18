@@ -48,6 +48,7 @@ import {
   loadAppearanceConfig,
   saveAppearanceConfig
 } from './lib/theme/appearanceStorage';
+import { hydrateCustomFontFromDexie } from './lib/theme/customFontLoader';
 import type { PendingExamQuestionLaunch } from './types/examSet';
 import type {
   AppearanceConfig,
@@ -169,6 +170,10 @@ export default function App() {
         })),
     [plugins]
   );
+
+  useEffect(() => {
+    void hydrateCustomFontFromDexie(appearance.customFontAssetId);
+  }, [appearance.customFontAssetId, storageRevision]);
 
   useEffect(() => {
     const isBuiltinTheme = BUILTIN_THEME_PRESETS.some(
