@@ -148,6 +148,16 @@ export function buildSessionMarkdown(
       `related_exam: "${escapeYamlString(session.relatedExamTitle)}"`
     );
   }
+  if (session.examSetId?.trim()) {
+    frontmatterLines.push(
+      `exam_set_id: "${escapeYamlString(session.examSetId)}"`
+    );
+  }
+  if (session.questionId?.trim()) {
+    frontmatterLines.push(
+      `question_id: "${escapeYamlString(session.questionId)}"`
+    );
+  }
   frontmatterLines.push('generator: "SocraticCalc"');
   frontmatterLines.push('---');
 

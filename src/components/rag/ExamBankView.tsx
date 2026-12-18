@@ -1,22 +1,37 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   BookMarked,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Crop,
   FileText,
+  FolderOpen,
+  Layers,
   Library,
   Loader2,
+  Plus,
   RotateCcw,
   Search,
   Sparkles,
   Tag,
   Trash2,
   Upload,
-  X
+  X,
+  ZoomIn
 } from 'lucide-react';
+import { useAssetObjectUrl } from '../../lib/db/assets';
+import {
+  deleteExamSet,
+  deleteQuestion,
+  ensureDemoExamSet,
+  listExamSetsWithStats,
+  listQuestionsByExamSet,
+  updateQuestion
+} from '../../lib/db/examSetRepo';
 import {
   deleteExamDocumentAsync,
   getAllExamChunks,
@@ -31,8 +46,17 @@ import {
   getEffectiveWeights,
   retrieveExamChunks
 } from '../../lib/rag/retriever';
+import type {
+  ExamSetWithStats,
+  PendingExamQuestionLaunch,
+  QuestionItem,
+  QuestionStatus
+} from '../../types/examSet';
 import type { ExamChunk, ExamDocument, SubjectType } from '../../types/rag';
+import type { ModelConfig } from '../../types/settings';
+import { ImageLightbox } from '../chat/ImageLightbox';
 import { MathMarkdown } from '../common/MathMarkdown';
+import { ExamCropWorkbench } from '../exam/ExamCropWorkbench';
 
 export interface PendingExamProblem {
   id: string;
@@ -42,10 +66,19 @@ export interface PendingExamProblem {
   sourceDocTitle: string;
 }
 
+export interface ExamBankNavigationState {
+  subTab: 'exam-sets' | 'rag-docs';
+  examSetId?: string | null;
+  nonce: number;
+}
+
 export interface ExamBankViewProps {
   enableRag: boolean;
+  modelConfig: ModelConfig;
   onToggleEnableRag: (next: boolean) => void;
   onStartProblemInChat: (problem: PendingExamProblem) => void;
+  onStartExamQuestionInChat: (launch: PendingExamQuestionLaunch) => void;
+  initialNavigation?: ExamBankNavigationState | null;
   storageRevision?: number;
 }
 
@@ -111,12 +144,167 @@ function makeProblemLaunchId(chunkId: string): string {
   return `launch_${chunkId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+const QUESTION_STATUS_META: Record<
+  QuestionStatus,
+  { label: string; badgeClass: string }
+> = {
+  todo: {
+    label: '未做',
+    badgeClass: 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200/80'
+  },
+  stuck: {
+    label: '卡壳',
+    badgeClass: 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80'
+  },
+  done: {
+    label: '已完成',
+    badgeClass: 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80'
+  }
+};
+
+interface ExamQuestionCardProps {
+  question: QuestionItem;
+  onLaunch: (question: QuestionItem) => void;
+  onStatusChange: (questionId: string, status: QuestionStatus) => void;
+  onDelete: (question: QuestionItem) => void;
+  onOpenLightbox: (src: string, assetId?: string) => void;
+}
+
+const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
+  question,
+  onLaunch,
+  onStatusChange,
+  onDelete,
+  onOpenLightbox
+}) => {
+  const thumbUrl = useAssetObjectUrl(question.assetId);
+  const statusMeta = QUESTION_STATUS_META[question.status];
+
+  return (
+    <article className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+        {thumbUrl ? (
+          <button
+            type="button"
+            onClick={() => onOpenLightbox(thumbUrl, question.assetId)}
+            className="group relative h-28 w-full shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:h-24 sm:w-36"
+            title="点击放大查看题目原图"
+          >
+            <img
+              src={thumbUrl}
+              alt={question.label}
+              className="h-full w-full object-contain"
+            />
+            <span className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-0.5 rounded bg-slate-900/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
+              <ZoomIn className="h-2.5 w-2.5" />
+              <span>放大</span>
+            </span>
+          </button>
+        ) : (
+          <div className="flex h-24 w-full shrink-0 items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-400 sm:w-36">
+            加载题图中…
+          </div>
+        )}
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                  #{question.order}
+                </span>
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${statusMeta.badgeClass}`}
+                >
+                  {statusMeta.label}
+                </span>
+                <h4 className="min-w-0 break-words text-sm font-semibold text-slate-900">
+                  {question.label}
+                </h4>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={`删除 ${question.label}`}
+                onClick={() => onDelete(question)}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                title="删除此题"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onLaunch(question)}
+                className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+              >
+                <span>{question.sessionId ? '继续刷这道题' : '开始刷这道题'}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {question.extractedText?.trim() && (
+            <div className="mt-2 rounded-xl border border-slate-100 bg-slate-50/70 px-2.5 py-1.5">
+              <MathMarkdown
+                content={question.extractedText}
+                className="text-xs leading-6 text-slate-700"
+              />
+            </div>
+          )}
+
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            {(['todo', 'stuck', 'done'] as const).map((statusId) => {
+              const active = question.status === statusId;
+              return (
+                <button
+                  key={statusId}
+                  type="button"
+                  onClick={() => onStatusChange(question.id, statusId)}
+                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                    active
+                      ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {QUESTION_STATUS_META[statusId].label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+};
+
 export const ExamBankView: React.FC<ExamBankViewProps> = ({
   enableRag,
+  modelConfig,
   onToggleEnableRag,
   onStartProblemInChat,
+  onStartExamQuestionInChat,
+  initialNavigation,
   storageRevision = 0
 }) => {
+  const [subTab, setSubTab] = useState<'exam-sets' | 'rag-docs'>('exam-sets');
+  const [examSetsHydrated, setExamSetsHydrated] = useState(false);
+  const [examSets, setExamSets] = useState<ExamSetWithStats[]>([]);
+  const [activeExamSetId, setActiveExamSetId] = useState<string | null>(null);
+  const [activeQuestions, setActiveQuestions] = useState<QuestionItem[]>([]);
+  const [questionFilter, setQuestionFilter] = useState<'all' | QuestionStatus>('all');
+  const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  const [workbenchTargetSetId, setWorkbenchTargetSetId] = useState<string | null>(
+    null
+  );
+  const [examNotice, setExamNotice] = useState<NoticeState | null>(null);
+  const [lightboxState, setLightboxState] = useState<{
+    src: string | null;
+    assetId?: string | null;
+  }>({ src: null, assetId: null });
+
   const [isHydrated, setIsHydrated] = useState(false);
   const [docs, setDocs] = useState<ExamDocument[]>([]);
   const [uploadSubjectMode, setUploadSubjectMode] =
@@ -128,6 +316,51 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   const [searchScope, setSearchScope] = useState<SearchScope>('all');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const refreshExamSets = useCallback(async () => {
+    await ensureDemoExamSet(modelConfig.demoMode);
+    const loaded = await listExamSetsWithStats();
+    setExamSets(loaded);
+    setExamSetsHydrated(true);
+  }, [modelConfig.demoMode]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setExamSetsHydrated(false);
+    void ensureDemoExamSet(modelConfig.demoMode)
+      .then(() => listExamSetsWithStats())
+      .then((loaded) => {
+        if (cancelled) return;
+        setExamSets(loaded);
+        setExamSetsHydrated(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [modelConfig.demoMode, storageRevision]);
+
+  useEffect(() => {
+    if (!activeExamSetId) {
+      setActiveQuestions([]);
+      return;
+    }
+    let cancelled = false;
+    void listQuestionsByExamSet(activeExamSetId).then((items) => {
+      if (cancelled) return;
+      setActiveQuestions(items);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeExamSetId, storageRevision]);
+
+  useEffect(() => {
+    if (!initialNavigation) return;
+    setSubTab(initialNavigation.subTab);
+    if (initialNavigation.examSetId !== undefined) {
+      setActiveExamSetId(initialNavigation.examSetId ?? null);
+    }
+  }, [initialNavigation]);
 
   useEffect(() => {
     let cancelled = false;
@@ -305,9 +538,448 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
     });
   };
 
-  if (!isHydrated) {
-    return (
-      <div className="flex min-w-0 flex-col gap-3 pb-4">
+  const activeExamSet = useMemo(
+    () => examSets.find((s) => s.id === activeExamSetId) ?? null,
+    [examSets, activeExamSetId]
+  );
+
+  const filteredQuestions = useMemo(() => {
+    if (questionFilter === 'all') return activeQuestions;
+    return activeQuestions.filter((q) => q.status === questionFilter);
+  }, [activeQuestions, questionFilter]);
+
+  const handleOpenWorkbench = (targetSetId: string | null = null) => {
+    setWorkbenchTargetSetId(targetSetId);
+    setWorkbenchOpen(true);
+  };
+
+  const handleWorkbenchArchived = async (result: {
+    examSet: { id: string; title: string };
+    addedCount: number;
+  }) => {
+    setWorkbenchOpen(false);
+    await refreshExamSets();
+    setActiveExamSetId(result.examSet.id);
+    const items = await listQuestionsByExamSet(result.examSet.id);
+    setActiveQuestions(items);
+    setExamNotice({
+      tone: 'emerald',
+      text: `已成功归档 ${result.addedCount} 道题目至「${result.examSet.title}」。`
+    });
+  };
+
+  const handleDeleteExamSet = async (setItem: ExamSetWithStats) => {
+    await deleteExamSet(setItem.id);
+    if (activeExamSetId === setItem.id) {
+      setActiveExamSetId(null);
+      setActiveQuestions([]);
+    }
+    await refreshExamSets();
+    setExamNotice({
+      tone: 'amber',
+      text: `已删除试卷「${setItem.title}」及其下属切题与图片缓存。`
+    });
+  };
+
+  const handleQuestionStatusChange = async (
+    questionId: string,
+    status: QuestionStatus
+  ) => {
+    const updated = await updateQuestion(questionId, { status });
+    if (!updated) return;
+    setActiveQuestions((prev) =>
+      prev.map((q) => (q.id === questionId ? updated : q))
+    );
+    await refreshExamSets();
+  };
+
+  const handleDeleteQuestion = async (question: QuestionItem) => {
+    await deleteQuestion(question.id);
+    setActiveQuestions((prev) => prev.filter((q) => q.id !== question.id));
+    await refreshExamSets();
+    setExamNotice({
+      tone: 'amber',
+      text: `已删除题目「${question.label}」。`
+    });
+  };
+
+  const handleLaunchExamQuestion = (question: QuestionItem) => {
+    onStartExamQuestionInChat({
+      launchId: `qlaunch_${question.id}_${Date.now()}`,
+      examSetId: question.examSetId,
+      questionId: question.id
+    });
+  };
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3 pb-4">
+      {/* 顶部双 Tab 切换：整卷刷题（我的试卷） / 本地真题库（RAG 文档） */}
+      <div
+        role="tablist"
+        aria-label="真题库功能切换"
+        className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-sm"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'exam-sets'}
+          onClick={() => setSubTab('exam-sets')}
+          className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
+            subTab === 'exam-sets'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Layers className="h-4 w-4 shrink-0" />
+          <span className="truncate">整卷刷题（我的试卷）</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'rag-docs'}
+          onClick={() => setSubTab('rag-docs')}
+          className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
+            subTab === 'rag-docs'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Library className="h-4 w-4 shrink-0" />
+          <span className="truncate">本地真题库（RAG 文档）</span>
+        </button>
+      </div>
+
+      {subTab === 'exam-sets' ? (
+        <>
+          {!examSetsHydrated ? (
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+              <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+                <span>正在从本地 IndexedDB 加载我的试卷与切题列表…</span>
+              </div>
+            </div>
+          ) : activeExamSet ? (
+            /* 试卷详情页：进度条 + 状态筛选 + 逐题卡片 */
+            <>
+              <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+                <div className="flex flex-wrap items-start justify-between gap-2.5">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveExamSetId(null);
+                        setQuestionFilter('all');
+                      }}
+                      className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                      title="返回我的试卷列表"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                    </button>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                            getSubjectMeta(activeExamSet.course).badgeClass
+                          }`}
+                        >
+                          {getSubjectMeta(activeExamSet.course).short}
+                        </span>
+                        {activeExamSet.year && (
+                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            {activeExamSet.year}
+                          </span>
+                        )}
+                        {activeExamSet.isDemo && (
+                          <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                            <Sparkles className="h-2.5 w-2.5" />
+                            内置演示卷
+                          </span>
+                        )}
+                      </div>
+                      <h2 className="mt-1 break-words text-sm font-bold text-slate-900 sm:text-base">
+                        {activeExamSet.title}
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        已完成 {activeExamSet.doneCount} / {activeExamSet.totalCount} 题
+                        {activeExamSet.stuckCount > 0
+                          ? ` · 卡壳 ${activeExamSet.stuckCount} 题`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenWorkbench(activeExamSet.id)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>追加切题</span>
+                  </button>
+                </div>
+
+                {/* 完成进度条 */}
+                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-emerald-500 transition-all"
+                    style={{
+                      width: `${
+                        activeExamSet.totalCount > 0
+                          ? Math.round(
+                              (activeExamSet.doneCount / activeExamSet.totalCount) *
+                                100
+                            )
+                          : 0
+                      }%`
+                    }}
+                  />
+                </div>
+
+                {/* 状态筛选 */}
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+                  {(
+                    [
+                      { id: 'all', label: `全部 (${activeQuestions.length})` },
+                      {
+                        id: 'todo',
+                        label: `未做 (${activeExamSet.todoCount})`
+                      },
+                      {
+                        id: 'stuck',
+                        label: `卡壳 (${activeExamSet.stuckCount})`
+                      },
+                      {
+                        id: 'done',
+                        label: `已完成 (${activeExamSet.doneCount})`
+                      }
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setQuestionFilter(f.id)}
+                      className={`rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        questionFilter === f.id
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                {examNotice && (
+                  <div
+                    role="status"
+                    className={`mt-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                      examNotice.tone === 'emerald'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-amber-200 bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    <span>{examNotice.text}</span>
+                    <button
+                      type="button"
+                      aria-label="关闭提示"
+                      onClick={() => setExamNotice(null)}
+                      className="shrink-0 opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              {filteredQuestions.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-6 text-center text-xs text-slate-500 shadow-sm">
+                  当前筛选条件下暂无题目，点击右上角「追加切题」可继续从 PDF 或图片裁入题目。
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredQuestions.map((q) => (
+                    <ExamQuestionCard
+                      key={q.id}
+                      question={q}
+                      onLaunch={handleLaunchExamQuestion}
+                      onStatusChange={(id, st) =>
+                        void handleQuestionStatusChange(id, st)
+                      }
+                      onDelete={(item) => void handleDeleteQuestion(item)}
+                      onOpenLightbox={(src, assetId) =>
+                        setLightboxState({ src, assetId: assetId ?? null })
+                      }
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            /* 我的试卷列表页 */
+            <>
+              <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold text-slate-900 sm:text-base">
+                      整卷导入与逐题刷题流
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      导入 PDF 整卷、拍照或 Ctrl+V 截图，在画布框选切题并离线断点续刷
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenWorkbench(null)}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+                  >
+                    <Crop className="h-4 w-4" />
+                    <span>导入试卷 / 切题</span>
+                  </button>
+                </div>
+
+                {examNotice && (
+                  <div
+                    role="status"
+                    className={`mt-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                      examNotice.tone === 'emerald'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-amber-200 bg-amber-50 text-amber-800'
+                    }`}
+                  >
+                    <span>{examNotice.text}</span>
+                    <button
+                      type="button"
+                      aria-label="关闭提示"
+                      onClick={() => setExamNotice(null)}
+                      className="shrink-0 opacity-70 hover:opacity-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              {examSets.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-6 text-center shadow-sm">
+                  <FolderOpen className="mx-auto h-8 w-8 text-slate-300" />
+                  <p className="mt-2 text-xs font-semibold text-slate-700 sm:text-sm">
+                    暂无已导入试卷
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    点击上方「导入试卷 / 切题」导入期末 PDF 或照片，或开启「演示模式」体验内置示例卷。
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {examSets.map((setItem) => {
+                    const subjectMeta = getSubjectMeta(setItem.course);
+                    const pct =
+                      setItem.totalCount > 0
+                        ? Math.round(
+                            (setItem.doneCount / setItem.totalCount) * 100
+                          )
+                        : 0;
+
+                    return (
+                      <article
+                        key={setItem.id}
+                        className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm transition-colors hover:border-indigo-200"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${subjectMeta.badgeClass}`}
+                              >
+                                {subjectMeta.short}
+                              </span>
+                              {setItem.year && (
+                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                  {setItem.year}
+                                </span>
+                              )}
+                              {setItem.isDemo && (
+                                <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                  内置演示卷
+                                </span>
+                              )}
+                            </div>
+
+                            <h3 className="mt-1.5 break-words text-sm font-bold text-slate-900 sm:text-base">
+                              {setItem.title}
+                            </h3>
+
+                            {setItem.tags.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap gap-1">
+                                {setItem.tags.map((t) => (
+                                  <span
+                                    key={t}
+                                    className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600"
+                                  >
+                                    #{t}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={`删除试卷 ${setItem.title}`}
+                              onClick={() => void handleDeleteExamSet(setItem)}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                              title="删除整套试卷"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuestionFilter('all');
+                                setActiveExamSetId(setItem.id);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+                            >
+                              <span>进入刷题</span>
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="mt-3">
+                          <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
+                            <span>
+                              已完成{' '}
+                              <strong className="font-semibold text-slate-800">
+                                {setItem.doneCount} / {setItem.totalCount}
+                              </strong>{' '}
+                              题
+                            </span>
+                            <span>
+                              未做 {setItem.todoCount} · 卡壳 {setItem.stuckCount}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className="h-full rounded-full bg-emerald-500 transition-all"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </>
+      ) : !isHydrated ? (
         <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
           <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
             <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
@@ -316,12 +988,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           <div className="mt-3 h-4 w-2/3 animate-pulse rounded bg-slate-100" />
           <div className="mt-2 h-4 w-1/2 animate-pulse rounded bg-slate-100" />
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex min-w-0 flex-col gap-3 pb-4">
+      ) : (
+        <>
       {/* 1. 顶部真题库汇总与上传管理卡片 */}
       <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-2.5">
@@ -562,22 +1230,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 {debugRetrieval.results.map((result, idx) => {
                   const sourceDoc = docMap.get(result.chunk.docId);
                   const subjectMeta = getSubjectMeta(result.chunk.subject);
-                  if (!isHydrated) {
-    return (
-      <div className="flex min-w-0 flex-col gap-3 pb-4">
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-            <span>正在从本地 IndexedDB 加载真题库与切片索引…</span>
-          </div>
-          <div className="mt-3 h-4 w-2/3 animate-pulse rounded bg-slate-100" />
-          <div className="mt-2 h-4 w-1/2 animate-pulse rounded bg-slate-100" />
-        </div>
-      </div>
-    );
-  }
 
-  return (
+                  return (
                     <article
                       key={result.chunk.id}
                       className="min-w-0 rounded-xl border border-slate-200/90 bg-slate-50/50 p-3"
@@ -739,22 +1393,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           const subjectMeta = getSubjectMeta(doc.subject);
           const chunks = isExpanded ? getChunksForDocument(doc) : [];
 
-          if (!isHydrated) {
-    return (
-      <div className="flex min-w-0 flex-col gap-3 pb-4">
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
-            <span>正在从本地 IndexedDB 加载真题库与切片索引…</span>
-          </div>
-          <div className="mt-3 h-4 w-2/3 animate-pulse rounded bg-slate-100" />
-          <div className="mt-2 h-4 w-1/2 animate-pulse rounded bg-slate-100" />
-        </div>
-      </div>
-    );
-  }
-
-  return (
+          return (
             <article
               key={doc.id}
               className={`min-w-0 overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors ${
@@ -931,6 +1570,23 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           );
         })}
       </section>
+        </>
+      )}
+
+      <ExamCropWorkbench
+        open={workbenchOpen}
+        modelConfig={modelConfig}
+        existingExamSets={examSets}
+        initialTargetExamSetId={workbenchTargetSetId}
+        onClose={() => setWorkbenchOpen(false)}
+        onArchived={(result) => void handleWorkbenchArchived(result)}
+      />
+
+      <ImageLightbox
+        src={lightboxState.src}
+        assetId={lightboxState.assetId}
+        onClose={() => setLightboxState({ src: null, assetId: null })}
+      />
     </div>
   );
 };

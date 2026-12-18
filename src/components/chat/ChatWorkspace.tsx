@@ -35,6 +35,12 @@ import {
 } from '../../lib/prompts/socratic';
 import { saveDataUrlAsAsset } from '../../lib/db/assets';
 import {
+  getExamSet,
+  getQuestion,
+  listQuestionsByExamSet,
+  updateQuestion
+} from '../../lib/db/examSetRepo';
+import {
   getAllExamChunks,
   loadExamDocumentsAsync
 } from '../../lib/rag/examStorage';
@@ -52,12 +58,22 @@ import {
   addMistake,
   formatVariantQuizQuestionForMistake
 } from '../../services/mistakeStorage';
+import type {
+  ExamSet,
+  PendingExamQuestionLaunch,
+  QuestionItem,
+  QuestionStatus
+} from '../../types/examSet';
 import type { RetrievalResult, SubjectType } from '../../types/rag';
 import type { AppSettings } from '../../types/settings';
 import { MathMarkdown } from '../common/MathMarkdown';
 import type { PendingExamProblem } from '../rag/ExamBankView';
 import { TUTOR_TONE_PRESETS } from '../settings/settingsStorage';
 import { ChatMessageItem, RagCitationsBar } from './ChatMessageItem';
+import {
+  ExamQuestionContextBar,
+  ExamQuestionStarterCard
+} from './ExamQuestionContextBar';
 import {
   createChatSession,
   formatRelatedExamTitle,
@@ -101,6 +117,9 @@ export interface ChatWorkspaceProps {
   onOpenSettings: () => void;
   pendingExamProblem?: PendingExamProblem | null;
   onConsumePendingProblem?: () => void;
+  pendingExamQuestion?: PendingExamQuestionLaunch | null;
+  onConsumePendingExamQuestion?: () => void;
+  onBackToExamSet?: (examSetId: string) => void;
   storageRevision?: number;
 }
 
@@ -344,11 +363,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onOpenSettings,
   pendingExamProblem,
   onConsumePendingProblem,
+  pendingExamQuestion,
+  onConsumePendingExamQuestion,
+  onBackToExamSet,
   storageRevision = 0
 }) => {
   const [isHydrated, setIsHydrated] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string>('');
+  const [examContext, setExamContext] = useState<{
+    examSet: ExamSet;
+    questions: QuestionItem[];
+    currentQuestion: QuestionItem;
+  } | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [lightboxState, setLightboxState] = useState<{
@@ -395,6 +422,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const streamingRafRef = useRef<number | null>(null);
   const lockedQuizSessionsRef = useRef<Set<string>>(new Set());
   const consumedProblemIdRef = useRef<string | null>(null);
+  const consumedQuestionLaunchIdRef = useRef<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const shouldAutoScrollRef = useRef(true);
@@ -428,6 +456,45 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     if (sessions.length === 0) return null;
     return sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
   }, [sessions, activeSessionId]);
+
+  // 当当前会话绑定了 examSetId / questionId 时，从 Dexie 加载试卷上下文与题目列表
+  useEffect(() => {
+    if (!isHydrated || !activeSession?.examSetId || !activeSession?.questionId) {
+      setExamContext(null);
+      return;
+    }
+
+    const boundSetId = activeSession.examSetId;
+    const boundQuestionId = activeSession.questionId;
+    let cancelled = false;
+
+    void Promise.all([
+      getExamSet(boundSetId),
+      listQuestionsByExamSet(boundSetId)
+    ]).then(([examSet, questions]) => {
+      if (cancelled) return;
+      if (!examSet) {
+        setExamContext(null);
+        return;
+      }
+      const currentQuestion =
+        questions.find((q) => q.id === boundQuestionId) ?? null;
+      if (!currentQuestion) {
+        setExamContext(null);
+        return;
+      }
+      setExamContext({ examSet, questions, currentQuestion });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isHydrated,
+    activeSession?.examSetId,
+    activeSession?.questionId,
+    storageRevision
+  ]);
 
   // 强制异步水合门控：在 Dexie 迁移与首次读取完成前绝不生成或覆盖写回空白默认会话
   useEffect(() => {
@@ -1061,6 +1128,135 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     pendingExamProblem
   ]);
 
+  // 打开或断点续刷某套试卷中的指定单题（复用现有 AbortController 防止切题串流）
+  const openExamQuestion = useCallback(
+    async (examSet: ExamSet, question: QuestionItem) => {
+      if (requestAbortRef.current) {
+        abortActiveRequest('session_switch');
+      }
+
+      setInputText('');
+      setPendingImage(null);
+      setComposerNotice(null);
+
+      const existingSession = question.sessionId
+        ? sessions.find((s) => s.id === question.sessionId)
+        : undefined;
+
+      if (existingSession) {
+        setActiveSessionId(existingSession.id);
+        return;
+      }
+
+      const created = createChatSession({
+        subject: examSet.course,
+        title: `${examSet.title} · ${question.label}`,
+        examSetId: examSet.id,
+        questionId: question.id
+      });
+
+      setSessions((prev) => [created, ...prev]);
+      setActiveSessionId(created.id);
+      await updateQuestion(question.id, { sessionId: created.id });
+    },
+    [abortActiveRequest, sessions]
+  );
+
+  // 响应整卷刷题「开始/继续刷这道题」跳转（等待 isHydrated 完成）
+  useEffect(() => {
+    if (!isHydrated || !pendingExamQuestion) return;
+    if (consumedQuestionLaunchIdRef.current === pendingExamQuestion.launchId) {
+      return;
+    }
+
+    consumedQuestionLaunchIdRef.current = pendingExamQuestion.launchId;
+    onConsumePendingExamQuestion?.();
+
+    void Promise.all([
+      getExamSet(pendingExamQuestion.examSetId),
+      getQuestion(pendingExamQuestion.questionId)
+    ]).then(([examSet, question]) => {
+      if (!examSet || !question) return;
+      void openExamQuestion(examSet, question);
+    });
+  }, [
+    isHydrated,
+    onConsumePendingExamQuestion,
+    openExamQuestion,
+    pendingExamQuestion
+  ]);
+
+  const handleUpdateExamQuestionStatus = useCallback(
+    async (nextStatus: QuestionStatus) => {
+      if (!examContext) return;
+      const updated = await updateQuestion(examContext.currentQuestion.id, {
+        status: nextStatus
+      });
+      if (!updated) return;
+      setExamContext((prev) =>
+        prev
+          ? {
+              ...prev,
+              currentQuestion: updated,
+              questions: prev.questions.map((q) =>
+                q.id === updated.id ? updated : q
+              )
+            }
+          : null
+      );
+    },
+    [examContext]
+  );
+
+  const handleStartExamQuestionGuidance = useCallback(() => {
+    if (!activeSession || !examContext || isSendingAny || isCompressingImage) {
+      return;
+    }
+
+    const question = examContext.currentQuestion;
+    const nowIso = new Date().toISOString();
+    const initialText =
+      question.extractedText?.trim() ||
+      `请看这道试卷题目（${question.label}），按苏格拉底方式引导我思考第一步，不要直接给答案。`;
+
+    const userMsg: StoredChatMessage = {
+      id: generateChatId('msg'),
+      role: 'user',
+      text: initialText,
+      assetId: question.assetId,
+      createdAt: nowIso
+    };
+
+    const nextMessages = [...activeSession.messages, userMsg];
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+
+    setSessions((prev) =>
+      prev.map((session) =>
+        session.id === activeSession.id
+          ? {
+              ...session,
+              messages: nextMessages,
+              updatedAt: nowIso
+            }
+          : session
+      )
+    );
+
+    void executeAssistantRequest(
+      activeSession.id,
+      activeSession.subject,
+      nextMessages,
+      activeSession.ragContext
+    );
+  }, [
+    activeSession,
+    examContext,
+    executeAssistantRequest,
+    isCompressingImage,
+    isSendingAny
+  ]);
+
   /**
    * 选错变式单选题后自动发起一次简短定向纠偏回复，并追加到对话流中
    */
@@ -1678,6 +1874,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       } catch {
         fallbackImageDataUrl = pendingSnapshot.dataUrl;
       }
+    } else if (
+      targetSession.messages.length === 0 &&
+      examContext?.currentQuestion.assetId
+    ) {
+      // 整卷单题首次直接输入思路发送时，自动附带当前题目的裁剪原图
+      assetId = examContext.currentQuestion.assetId;
     }
 
     const userMsg: StoredChatMessage = {
@@ -2061,6 +2263,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </div>
         </section>
 
+        {/* 试卷上下文导航条（逐题刷题模式：支持上一题/下一题、状态切换、吸顶可折叠题图） */}
+        {examContext && (
+          <ExamQuestionContextBar
+            examSet={examContext.examSet}
+            questions={examContext.questions}
+            currentQuestion={examContext.currentQuestion}
+            isSwitchingDisabled={isCompressingImage}
+            onSelectQuestion={(targetQ) =>
+              void openExamQuestion(examContext.examSet, targetQ)
+            }
+            onUpdateStatus={(st) => void handleUpdateExamQuestionStatus(st)}
+            onBackToExamSet={() => onBackToExamSet?.(examContext.examSet.id)}
+            onOpenLightbox={handleOpenLightbox}
+          />
+        )}
+
         {/* 存储空间降级温和提示 */}
         {storageWarning && (
           <div className="flex items-start justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -2079,8 +2297,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </div>
         )}
 
-        {/* 空会话欢迎态与 2 道一键示例题 */}
+        {/* 空会话欢迎态（若绑定了整卷单题则优先展示题目卡片 + 一键引导） */}
         {activeSession.messages.length === 0 ? (
+          examContext ? (
+            <ExamQuestionStarterCard
+              examSet={examContext.examSet}
+              question={examContext.currentQuestion}
+              disabled={isSendingAny || isCompressingImage}
+              onStartGuidance={handleStartExamQuestionGuidance}
+              onOpenLightbox={handleOpenLightbox}
+            />
+          ) : (
           <section className="flex min-w-0 flex-1 flex-col justify-center gap-3.5 py-2">
             <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
               <div className="flex items-start gap-3">
@@ -2170,6 +2397,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </div>
             </div>
           </section>
+          )
         ) : (
           /* 对话消息流 */
           <section

@@ -504,7 +504,7 @@ export async function generateDemoSocraticReply({
     .filter((m) => m.role === 'user')
     .map((m) => m.text)
     .join('\n');
-  const hasImage = Boolean(latestUserMsg?.imageDataUrl);
+  const hasImage = Boolean(latestUserMsg?.imageDataUrl || latestUserMsg?.assetId);
   const actionType = latestUserMsg?.actionType;
 
   const alreadyFinished = messages.some(

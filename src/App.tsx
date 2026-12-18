@@ -10,6 +10,7 @@ import {
 import { ChatWorkspace } from './components/chat/ChatWorkspace';
 import {
   ExamBankView,
+  type ExamBankNavigationState,
   type PendingExamProblem
 } from './components/rag/ExamBankView';
 import { SettingsModal } from './components/settings/SettingsModal';
@@ -17,6 +18,7 @@ import {
   loadAppSettings,
   saveAppSettings
 } from './components/settings/settingsStorage';
+import type { PendingExamQuestionLaunch } from './types/examSet';
 import type { AppSettings } from './types/settings';
 
 type ActiveTab = 'chat' | 'notebook' | 'rag';
@@ -37,6 +39,10 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingExamProblem, setPendingExamProblem] =
     useState<PendingExamProblem | null>(null);
+  const [pendingExamQuestion, setPendingExamQuestion] =
+    useState<PendingExamQuestionLaunch | null>(null);
+  const [examBankNav, setExamBankNav] =
+    useState<ExamBankNavigationState | null>(null);
   const [storageRevision, setStorageRevision] = useState(0);
 
   const demoMode = settings.modelConfig.demoMode;
@@ -65,6 +71,20 @@ export default function App() {
   const handleStartProblemInChat = (problem: PendingExamProblem) => {
     setPendingExamProblem(problem);
     setActiveTab('chat');
+  };
+
+  const handleStartExamQuestionInChat = (launch: PendingExamQuestionLaunch) => {
+    setPendingExamQuestion(launch);
+    setActiveTab('chat');
+  };
+
+  const handleBackToExamSet = (examSetId: string) => {
+    setExamBankNav({
+      subTab: 'exam-sets',
+      examSetId,
+      nonce: Date.now()
+    });
+    setActiveTab('rag');
   };
 
   return (
@@ -167,6 +187,9 @@ export default function App() {
           onOpenSettings={() => setSettingsOpen(true)}
           pendingExamProblem={pendingExamProblem}
           onConsumePendingProblem={() => setPendingExamProblem(null)}
+          pendingExamQuestion={pendingExamQuestion}
+          onConsumePendingExamQuestion={() => setPendingExamQuestion(null)}
+          onBackToExamSet={handleBackToExamSet}
           storageRevision={storageRevision}
         />
       ) : (
@@ -197,8 +220,11 @@ export default function App() {
           {activeTab === 'rag' && (
             <ExamBankView
               enableRag={settings.enableRag}
+              modelConfig={settings.modelConfig}
               onToggleEnableRag={handleToggleEnableRag}
               onStartProblemInChat={handleStartProblemInChat}
+              onStartExamQuestionInChat={handleStartExamQuestionInChat}
+              initialNavigation={examBankNav}
               storageRevision={storageRevision}
             />
           )}
