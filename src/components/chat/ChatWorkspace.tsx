@@ -79,8 +79,6 @@ import {
   createChatSession,
   formatRelatedExamTitle,
   generateChatId,
-  loadChatSessionsAsync,
-  saveChatSessionsAsync,
   sessionContainsImages,
   SUBJECT_LABELS,
   toApiChatMessagesAsync,
@@ -117,7 +115,27 @@ import {
 } from './MathSymbolBar';
 import { VariantQuizCard } from './VariantQuizCard';
 
+export interface ChatWorkspaceControlHandle {
+  abortActiveRequest: (reason: 'session_switch' | 'session_delete') => void;
+  getSendingSessionId: () => string | null;
+  clearDeletedSessionState: (sessionId: string) => void;
+}
+
 export interface ChatWorkspaceProps {
+  sessions: ChatSession[];
+  activeSessionId: string;
+  isHydrated: boolean;
+  storageWarning: string | null;
+  onDismissStorageWarning: () => void;
+  setSessions: React.Dispatch<React.SetStateAction<ChatSession[]>>;
+  setActiveSessionId: React.Dispatch<React.SetStateAction<string>>;
+  onCreateSession: (params: { title: string; subject: SubjectType }) => void;
+  onSelectSession: (sessionId: string) => void;
+  onRenameSession: (sessionId: string, newTitle: string) => void;
+  onDeleteSession: (sessionId: string) => void;
+  controlRef?: React.MutableRefObject<ChatWorkspaceControlHandle | null>;
+  onSendingSessionChange?: (sessionId: string | null) => void;
+  onExamSetsMutated?: () => void;
   settings: AppSettings;
   onOpenSettings: () => void;
   enabledGems?: GemPlugin[];
@@ -397,6 +415,20 @@ function getSessionRelatedExamTitle(
 }
 
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
+  sessions,
+  activeSessionId,
+  isHydrated,
+  storageWarning,
+  onDismissStorageWarning,
+  setSessions,
+  setActiveSessionId,
+  onCreateSession,
+  onSelectSession,
+  onRenameSession,
+  onDeleteSession,
+  controlRef,
+  onSendingSessionChange,
+  onExamSetsMutated,
   settings,
   onOpenSettings,
   enabledGems = [],
@@ -414,9 +446,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onBackToExamSet,
   storageRevision = 0
 }) => {
-  const [isHydrated, setIsHydrated] = useState(false);
-  const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string>('');
   const [examContext, setExamContext] = useState<{
     examSet: ExamSet;
     questions: QuestionItem[];
@@ -433,7 +462,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [pendingImage, setPendingImage] = useState<CompressedImageResult | null>(null);
   const [isCompressingImage, setIsCompressingImage] = useState(false);
   const [composerNotice, setComposerNotice] = useState<string | null>(null);
-  const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
   const [sendingSessionId, setSendingSessionId] = useState<string | null>(null);
   const [requestKind, setRequestKind] = useState<
@@ -492,7 +520,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const quizCardRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
   const pendingSymbolTemplateRef = useRef<MathSymbolTemplate | null>(null);
-  const skipNextPersistRef = useRef(false);
+  const sendingSessionIdRef = useRef<string | null>(null);
+  const prevActiveSessionIdRef = useRef<string>(activeSessionId);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -586,7 +615,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       },
       {
         root: null,
-        rootMargin: '-110px 0px 0px 0px',
+        rootMargin: '-96px 0px 0px 0px',
         threshold: 0
       }
     );
@@ -633,49 +662,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     storageRevision
   ]);
 
-  // 强制异步水合门控：在 Dexie 迁移与首次读取完成前绝不生成或覆盖写回空白默认会话
   useEffect(() => {
-    let cancelled = false;
-    setIsHydrated(false);
+    if (prevActiveSessionIdRef.current !== activeSessionId) {
+      prevActiveSessionIdRef.current = activeSessionId;
+      setPendingImage(null);
+      setComposerNotice(null);
+    }
+  }, [activeSessionId]);
 
-    void loadChatSessionsAsync().then((loaded) => {
-      if (cancelled) return;
-      skipNextPersistRef.current = true;
-      setSessions(loaded.sessions);
-      setActiveSessionId(loaded.activeSessionId);
-      setIsHydrated(true);
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [storageRevision]);
-
-  // 仅在 isHydrated 完成之后才允许将变更异步落盘至 Dexie
   useEffect(() => {
-    if (!isHydrated || sessions.length === 0 || !activeSession) {
-      return;
-    }
-    if (skipNextPersistRef.current) {
-      skipNextPersistRef.current = false;
-      return;
-    }
-    let cancelled = false;
-    void saveChatSessionsAsync(sessions, activeSession.id).then((result) => {
-      if (cancelled) return;
-      if (result.evictedOldImages) {
-        setStorageWarning(
-          result.errorMessage ??
-            '本地存储空间接近上限，已自动清理早期历史附图以完整保留全部对话文字。'
-        );
-      } else if (!result.ok && result.errorMessage) {
-        setStorageWarning(result.errorMessage);
-      }
-    });
+    sendingSessionIdRef.current = sendingSessionId;
+    onSendingSessionChange?.(sendingSessionId);
+  }, [sendingSessionId, onSendingSessionChange]);
+
+  useEffect(() => {
     return () => {
-      cancelled = true;
+      onSendingSessionChange?.(null);
     };
-  }, [isHydrated, sessions, activeSession]);
+  }, [onSendingSessionChange]);
 
   const clearStreamingDraft = useCallback(() => {
     if (streamingRafRef.current !== null) {
@@ -776,6 +780,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     },
     [clearStreamingDraft, commitStoppedPartialDraft, requestKind, sendingSessionId]
   );
+
+  useEffect(() => {
+    if (!controlRef) return;
+    controlRef.current = {
+      abortActiveRequest: (reason) => {
+        abortActiveRequest(reason);
+      },
+      getSendingSessionId: () => sendingSessionIdRef.current,
+      clearDeletedSessionState: (deletedId: string) => {
+        lockedQuizSessionsRef.current.delete(deletedId);
+        setErrorState((prev) => (prev?.sessionId === deletedId ? null : prev));
+        setFailedRemedial((prev) => (prev?.sessionId === deletedId ? null : prev));
+      }
+    };
+    return () => {
+      controlRef.current = null;
+    };
+  }, [abortActiveRequest, controlRef]);
 
   // 组件卸载时中止进行中的异步请求与提示定时器，防止内存泄漏与状态串台
   useEffect(() => {
@@ -1319,10 +1341,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       });
 
       await updateQuestion(question.id, { sessionId: created.id });
+      onExamSetsMutated?.();
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
     },
-    [abortActiveRequest, sessions]
+    [abortActiveRequest, onExamSetsMutated, sessions]
   );
 
   // 响应整卷刷题「开始/继续刷这道题」跳转（等待 isHydrated 完成）
@@ -1398,8 +1421,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             }
           : null
       );
+      onExamSetsMutated?.();
     },
-    [examContext]
+    [examContext, onExamSetsMutated]
   );
 
   const handleStartExamQuestionGuidance = useCallback(() => {
@@ -2235,57 +2259,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   }, [activeSession, showToast]);
 
-  const handleCreateSession = (params: { title: string; subject: SubjectType }) => {
-    if (requestAbortRef.current) {
-      abortActiveRequest('session_switch');
-    }
-    const created = createChatSession(params);
-    setSessions((prev) => [created, ...prev]);
-    setActiveSessionId(created.id);
-    setPendingImage(null);
-    setComposerNotice(null);
-  };
-
-  const handleRenameSession = useCallback(
-    (sessionId: string, nextRawTitle: string) => {
-      const cleaned = Array.from(nextRawTitle.trim()).slice(0, 40).join('');
-      if (!cleaned) return;
-      setSessions((prev) =>
-        prev.map((session) =>
-          session.id === sessionId ? { ...session, title: cleaned } : session
-        )
-      );
-    },
-    []
-  );
-
-  const handleDeleteSession = (deletedId: string) => {
-    if (sendingSessionId === deletedId) {
-      abortActiveRequest('session_delete');
-    }
-
-    lockedQuizSessionsRef.current.delete(deletedId);
-    setErrorState((prev) => (prev?.sessionId === deletedId ? null : prev));
-    setFailedRemedial((prev) => (prev?.sessionId === deletedId ? null : prev));
-
-    setSessions((prev) => {
-      const remaining = prev.filter((session) => session.id !== deletedId);
-      if (remaining.length === 0) {
-        const replacement = createChatSession({ subject: 'calculus' });
-        setActiveSessionId(replacement.id);
-        return [replacement];
-      }
-      if (activeSessionId === deletedId) {
-        const sorted = [...remaining].sort(
-          (a, b) =>
-            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-        );
-        setActiveSessionId(sorted[0].id);
-      }
-      return remaining;
-    });
-  };
-
   const handleToggleRagExpand = useCallback((msgId: string) => {
     setExpandedRagMsgIds((prev) => ({
       ...prev,
@@ -2450,7 +2423,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   return (
     <>
       {/* 合并进 Inset Canvas 顶部的吸顶轻页眉 + 24px 指针穿透渐变遮罩（保留 window 滚动） */}
-      <div className="sticky top-[84px] z-20 w-full bg-canvas sm:top-[52px] sm:rounded-t-[22px]">
+      <div
+        data-chat-sticky-header="true"
+        className="sticky top-[44px] z-20 w-full bg-canvas sm:rounded-t-[22px] lg:top-0"
+      >
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 border-b border-ink/10 px-3 py-2 sm:px-5">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <button
@@ -2680,7 +2656,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             <button
               type="button"
               aria-label="关闭存储提示"
-              onClick={() => setStorageWarning(null)}
+              onClick={onDismissStorageWarning}
               className="shrink-0 rounded-lg p-0.5 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
             >
               <X className="h-3.5 w-3.5" />
@@ -3302,15 +3278,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         activeSessionId={activeSession.id}
         sendingSessionId={sendingSessionId}
         onSelectSession={(id) => {
-          if (id !== activeSession.id && requestAbortRef.current) {
-            abortActiveRequest('session_switch');
-          }
-          setActiveSessionId(id);
+          onSelectSession(id);
           setComposerNotice(null);
         }}
-        onCreateSession={handleCreateSession}
-        onRenameSession={handleRenameSession}
-        onDeleteSession={handleDeleteSession}
+        onCreateSession={(params) => {
+          onCreateSession(params);
+          setPendingImage(null);
+          setComposerNotice(null);
+        }}
+        onRenameSession={onRenameSession}
+        onDeleteSession={onDeleteSession}
         onClose={() => setDrawerOpen(false)}
       />
 

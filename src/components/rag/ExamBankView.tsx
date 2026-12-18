@@ -85,6 +85,7 @@ export interface ExamBankViewProps {
   onStartExamQuestionInChat: (launch: PendingExamQuestionLaunch) => void;
   initialNavigation?: ExamBankNavigationState | null;
   storageRevision?: number;
+  onExamSetsMutated?: () => void;
 }
 
 type UploadSubjectMode = 'auto' | SubjectType;
@@ -292,7 +293,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   onStartProblemInChat,
   onStartExamQuestionInChat,
   initialNavigation,
-  storageRevision = 0
+  storageRevision = 0,
+  onExamSetsMutated
 }) => {
   const [subTab, setSubTab] = useState<'exam-sets' | 'rag-docs'>('exam-sets');
   const [examSetsHydrated, setExamSetsHydrated] = useState(false);
@@ -564,6 +566,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   }) => {
     setWorkbenchOpen(false);
     await refreshExamSets();
+    onExamSetsMutated?.();
     setActiveExamSetId(result.examSet.id);
     const items = await listQuestionsByExamSet(result.examSet.id);
     setActiveQuestions(items);
@@ -580,6 +583,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
       setActiveQuestions([]);
     }
     await refreshExamSets();
+    onExamSetsMutated?.();
     setExamNotice({
       tone: 'amber',
       text: `已删除试卷「${setItem.title}」及其下属切题与图片缓存。`
@@ -596,12 +600,14 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
       prev.map((q) => (q.id === questionId ? updated : q))
     );
     await refreshExamSets();
+    onExamSetsMutated?.();
   };
 
   const handleDeleteQuestion = async (question: QuestionItem) => {
     await deleteQuestion(question.id);
     setActiveQuestions((prev) => prev.filter((q) => q.id !== question.id));
     await refreshExamSets();
+    onExamSetsMutated?.();
     setExamNotice({
       tone: 'amber',
       text: `已删除题目「${question.label}」。`
