@@ -12,6 +12,7 @@ import {
   Plus,
   RotateCcw,
   Send,
+  Sigma,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -85,6 +86,12 @@ import {
   type CompressedImageResult
 } from './imageUtils';
 import { SessionDrawer } from './SessionDrawer';
+import {
+  computeMathTemplateInsertion,
+  MathSymbolBar,
+  SYMBOL_BAR_DESKTOP_STORAGE_KEY,
+  type MathSymbolTemplate
+} from './MathSymbolBar';
 import { VariantQuizCard } from './VariantQuizCard';
 
 export interface ChatWorkspaceProps {
@@ -368,6 +375,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [expandedRagMsgIds, setExpandedRagMsgIds] = useState<
     Record<string, boolean>
   >({});
+  const [symbolBarOpen, setSymbolBarOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    // 手机视口 (< 640px) 默认收起；桌面端读取 localStorage 折叠记忆（默认展开）
+    if (window.innerWidth < 640) return false;
+    try {
+      const saved = window.localStorage.getItem(SYMBOL_BAR_DESKTOP_STORAGE_KEY);
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
 
   const requestAbortRef = useRef<AbortController | null>(null);
   const abortReasonRef = useRef<AbortReason | null>(null);
@@ -384,6 +402,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const touchStartYRef = useRef<number | null>(null);
   const quizCardRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
+  const pendingSymbolTemplateRef = useRef<MathSymbolTemplate | null>(null);
   const skipNextPersistRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1879,6 +1898,66 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     void handleTriggerVariantQuiz();
   }, [handleTriggerVariantQuiz]);
 
+  const handleToggleSymbolBar = useCallback(() => {
+    setSymbolBarOpen((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined' && window.innerWidth >= 640) {
+        try {
+          window.localStorage.setItem(
+            SYMBOL_BAR_DESKTOP_STORAGE_KEY,
+            next ? '1' : '0'
+          );
+        } catch {
+          // 忽略存储异常
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const applySymbolTemplate = useCallback(
+    (template: MathSymbolTemplate) => {
+      const el = textareaRef.current;
+      const currentVal = el ? el.value : inputText;
+      const selStart =
+        el && typeof el.selectionStart === 'number'
+          ? el.selectionStart
+          : currentVal.length;
+      const selEnd =
+        el && typeof el.selectionEnd === 'number'
+          ? el.selectionEnd
+          : selStart;
+
+      const { nextValue, nextSelectionStart, nextSelectionEnd } =
+        computeMathTemplateInsertion(currentVal, selStart, selEnd, template);
+
+      setInputText(nextValue);
+      window.requestAnimationFrame(() => {
+        const target = textareaRef.current;
+        if (!target) return;
+        if (document.activeElement !== target) {
+          target.focus({ preventScroll: true });
+        }
+        target.setSelectionRange(nextSelectionStart, nextSelectionEnd);
+      });
+    },
+    [inputText]
+  );
+
+  const handleInsertSymbolTemplate = useCallback(
+    (template: MathSymbolTemplate) => {
+      // 中文 IME 组合态未上屏时，先排队等待 compositionend 结束再精准插入，避免光标错位或吞字
+      if (isComposingRef.current) {
+        pendingSymbolTemplateRef.current = template;
+        textareaRef.current?.blur();
+        textareaRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      applySymbolTemplate(template);
+    },
+    [applySymbolTemplate]
+  );
+
   const handleTextareaKeyDown = (
     event: React.KeyboardEvent<HTMLTextAreaElement>
   ) => {
@@ -2418,8 +2497,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
           )}
 
+          {/* 数学符号快捷输入条（桌面支持折叠记忆；手机默认收起，单行横向滑动） */}
+          <MathSymbolBar
+            open={symbolBarOpen}
+            disabled={isSendingAny}
+            onInsertTemplate={handleInsertSymbolTemplate}
+            onCollapse={handleToggleSymbolBar}
+          />
+
           {/* 主输入栏 */}
-          <div className="flex items-end gap-2 rounded-2xl border border-slate-200 bg-slate-50/80 px-2.5 py-2 transition-colors focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-600/15">
+          <div className="flex items-end gap-1.5 rounded-2xl border border-slate-200 bg-slate-50/80 px-2 py-2 transition-colors focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-600/15 sm:gap-2 sm:px-2.5">
             <input
               ref={fileInputRef}
               type="file"
@@ -2438,6 +2525,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <ImagePlus className="h-4 w-4" />
             </button>
 
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={symbolBarOpen ? '收起数学符号条' : '展开数学符号条'}
+              aria-expanded={symbolBarOpen}
+              title={symbolBarOpen ? '收起数学符号条' : '展开数学符号快捷输入条'}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleToggleSymbolBar}
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                symbolBarOpen
+                  ? 'bg-indigo-100 text-indigo-700'
+                  : 'text-slate-500 hover:bg-slate-200/70 hover:text-indigo-600'
+              }`}
+            >
+              <Sigma className="h-4 w-4" />
+            </button>
+
             <textarea
               ref={textareaRef}
               rows={1}
@@ -2448,8 +2552,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               onCompositionStart={() => {
                 isComposingRef.current = true;
               }}
-              onCompositionEnd={() => {
+              onCompositionEnd={(e) => {
                 isComposingRef.current = false;
+                const queued = pendingSymbolTemplateRef.current;
+                pendingSymbolTemplateRef.current = null;
+                if (queued) {
+                  const committedValue = e.currentTarget.value;
+                  const selStart =
+                    e.currentTarget.selectionStart ?? committedValue.length;
+                  const selEnd = e.currentTarget.selectionEnd ?? selStart;
+                  window.requestAnimationFrame(() => {
+                    const { nextValue, nextSelectionStart, nextSelectionEnd } =
+                      computeMathTemplateInsertion(
+                        committedValue,
+                        selStart,
+                        selEnd,
+                        queued
+                      );
+                    setInputText(nextValue);
+                    window.requestAnimationFrame(() => {
+                      const target = textareaRef.current;
+                      if (!target) return;
+                      target.focus({ preventScroll: true });
+                      target.setSelectionRange(nextSelectionStart, nextSelectionEnd);
+                    });
+                  });
+                }
               }}
               placeholder="输入题目、你的思路，或 Ctrl+V 粘贴题目截图…"
               className="max-h-28 min-w-0 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none"
