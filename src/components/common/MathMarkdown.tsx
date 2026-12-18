@@ -6,6 +6,7 @@ import rehypeKatex from 'rehype-katex';
 interface MathMarkdownProps {
   content: string;
   className?: string;
+  isStreaming?: boolean;
 }
 
 const LATEX_ENV_NAMES =
@@ -702,28 +703,38 @@ const MARKDOWN_COMPONENTS: Components = {
   }
 };
 
+const REMARK_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] = [
+  remarkMath
+];
+const REHYPE_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['rehypePlugins'] = [
+  [
+    rehypeKatex,
+    { strict: false, throwOnError: false, errorColor: '#64748b' }
+  ]
+];
+
 /**
  * 统一数理 Markdown 渲染组件（react-markdown + remark-math + rehype-katex）
+ * 通过 React.memo + 模块级插件常量隔离，确保 SSE 流式输出期间历史气泡不重复解析 KaTeX。
  */
-export const MathMarkdown: React.FC<MathMarkdownProps> = ({
+const MathMarkdownInner: React.FC<MathMarkdownProps> = ({
   content,
-  className = ''
+  className = '',
+  isStreaming = false
 }) => {
   const prepared = useMemo(() => preprocessMathMarkdown(content), [content]);
 
   return (
-    <div className="min-w-0 max-w-full">
+    <div
+      className="min-w-0 max-w-full"
+      data-streaming={isStreaming ? 'true' : undefined}
+    >
       <div
         className={`min-w-0 max-w-full break-words text-[15px] leading-7 text-slate-800 [&_p+p]:mt-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[13px] [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:border [&_pre]:border-slate-200/80 [&_pre]:bg-slate-50 [&_pre]:px-3 [&_pre]:py-2 [&_pre]:text-xs [&_pre]:leading-6 [&_pre]:text-slate-600 [&_pre_code]:bg-transparent [&_pre_code]:p-0 ${className}`}
       >
         <ReactMarkdown
-          remarkPlugins={[remarkMath]}
-          rehypePlugins={[
-            [
-              rehypeKatex,
-              { strict: false, throwOnError: false, errorColor: '#64748b' }
-            ]
-          ]}
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={REHYPE_PLUGINS}
           components={MARKDOWN_COMPONENTS}
         >
           {prepared}
@@ -732,3 +743,6 @@ export const MathMarkdown: React.FC<MathMarkdownProps> = ({
     </div>
   );
 };
+
+export const MathMarkdown = React.memo(MathMarkdownInner);
+MathMarkdown.displayName = 'MathMarkdown';

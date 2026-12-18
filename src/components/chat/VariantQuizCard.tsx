@@ -22,7 +22,7 @@ export interface VariantQuizCardProps {
   onManualCollect: () => void;
 }
 
-export const VariantQuizCard: React.FC<VariantQuizCardProps> = ({
+const VariantQuizCardInner: React.FC<VariantQuizCardProps> = ({
   quizState,
   disabled = false,
   onSelectOption,
@@ -346,3 +346,6 @@ export const VariantQuizCard: React.FC<VariantQuizCardProps> = ({
     </section>
   );
 };
+
+export const VariantQuizCard = React.memo(VariantQuizCardInner);
+VariantQuizCard.displayName = 'VariantQuizCard';
