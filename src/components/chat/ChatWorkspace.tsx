@@ -98,7 +98,9 @@ import {
   type WelcomeSampleProblem
 } from './demoScript';
 import { ImageLightbox } from './ImageLightbox';
+import { PostSolveReviewCard } from './PostSolveReviewCard';
 import { FlashcardCreateModal } from '../plugins/FlashcardCreateModal';
+import { buildPostSolveReviewSummary } from '../../lib/chat/reviewSummary';
 import {
   compressImageFile,
   extractImageFileFromClipboard,
@@ -961,6 +963,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     activeSession?.messages.some((msg) => msg.role === 'assistant')
   );
   const activeQuizState = activeSession?.quizState;
+  const reviewSummary = useMemo(
+    () =>
+      activeSession
+        ? buildPostSolveReviewSummary({
+            session: activeSession,
+            examContext: examContext
+              ? {
+                  examSet: examContext.examSet,
+                  currentQuestion: examContext.currentQuestion
+                }
+              : null
+          })
+        : null,
+    [activeSession, examContext]
+  );
   const isQuizGeneratingForActive =
     isActiveSessionSending && requestKind === 'quiz';
   const escapeButtonsDisabled =
@@ -2314,6 +2331,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     [activeSession]
   );
 
+  const handleCreateFlashcardFromReview = useCallback(() => {
+    if (!activeSession || !reviewSummary?.unlocked) return;
+    const backLines = [
+      `**核心切入点**：${reviewSummary.coreTakeaway}`
+    ];
+    if (reviewSummary.keySteps.length > 0) {
+      backLines.push(
+        '',
+        '**关键步骤**：',
+        ...reviewSummary.keySteps.map((s, idx) => `${idx + 1}. ${s}`)
+      );
+    }
+    setFlashcardDraft({
+      subject: activeSession.subject,
+      front: reviewSummary.problemSnippet || activeSession.title,
+      back: backLines.join('\n'),
+      tags: reviewSummary.tags,
+      sourceSessionId: activeSession.id,
+      sourceSessionTitle: activeSession.title
+    });
+  }, [activeSession, reviewSummary]);
+
   const handleTriggerVariantQuizCb = useCallback(() => {
     void handleTriggerVariantQuiz();
   }, [handleTriggerVariantQuiz]);
@@ -2652,13 +2691,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         {/* 空会话欢迎态（若绑定了整卷单题则优先展示题目卡片 + 一键引导） */}
         {activeSession.messages.length === 0 ? (
           examContext ? (
-            <ExamQuestionStarterCard
-              examSet={examContext.examSet}
-              question={examContext.currentQuestion}
-              disabled={isSendingAny || isCompressingImage}
-              onStartGuidance={handleStartExamQuestionGuidance}
-              onOpenLightbox={handleOpenLightbox}
-            />
+            <div className="flex min-w-0 flex-1 flex-col gap-3">
+              <ExamQuestionStarterCard
+                examSet={examContext.examSet}
+                question={examContext.currentQuestion}
+                disabled={isSendingAny || isCompressingImage}
+                onStartGuidance={handleStartExamQuestionGuidance}
+                onOpenLightbox={handleOpenLightbox}
+              />
+              {reviewSummary?.unlocked && (
+                <PostSolveReviewCard
+                  summary={reviewSummary}
+                  hasMessages={false}
+                  flashcardEnabled={flashcardEnabled}
+                  onCreateFlashcard={handleCreateFlashcardFromReview}
+                  onExportMarkdown={() => void handleExportMarkdown()}
+                />
+              )}
+            </div>
           ) : (
           <section className="flex min-w-0 flex-1 flex-col justify-center gap-3.5 py-2">
             <div className="rounded-2xl border border-ink/10 bg-surface/65 p-4 shadow-sm sm:p-5">
@@ -2930,6 +2980,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   </div>
                 </div>
               </div>
+            )}
+
+            {reviewSummary?.unlocked && (
+              <PostSolveReviewCard
+                summary={reviewSummary}
+                hasMessages={activeSession.messages.length > 0}
+                flashcardEnabled={flashcardEnabled}
+                onCreateFlashcard={handleCreateFlashcardFromReview}
+                onExportMarkdown={() => void handleExportMarkdown()}
+              />
             )}
 
             <div ref={messagesEndRef} />
