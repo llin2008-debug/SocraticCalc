@@ -69,3 +69,4 @@
 | :--- | :--- | :--- | :--- | :--- |
 | 2026-12-13 | v1.0 | 初始需求定稿：确定双学科、自定义语气、三档学案题量、MD 伪向量 RAG 与重分配后的双人分工 | 对齐课程 ≤3 项核心功能限制与团队实际基础 | 成员 A & B |
 | 2026-12-18 | v2-next (Phase 1) | `main` 保持 ≤3 项核心功能对齐课程验收；`v2-next` 分支启动四阶段架构升级（Phase 1：性能修复、Dexie 存储底座、API 地址与导出抽象、符号快捷条、独立 Markdown 导出；移动端采用 PWA 优先 + 保留 `isCapacitorNative()` 适配位），新增验收项 `AC-Perf`（`MathMarkdown` memo 隔离流式帧重排），并保留成员 B 目录边界、`mistake.ts`/`rag.ts`/`settings.ts` 冻结契约与 `socraticcalc_mistakes_v1` 过渡期权威源兼容约束 | 解决流式渲染重排与 `localStorage` 容量瓶颈，为后续多阶段演进打牢底座 | 成员 A |
+| 2026-12-18 | v2-next (Phase 2) | 新增整套期末卷导入（PDF / 多图 / 拍照 / 剪贴板）、前端 Canvas 多题框选裁剪与逐题刷题流（`ExamSet` / `QuestionItem` 独立类型 + 懒加载 `pdfjs-dist` 单页渲染 + 移动端框选/缩放切换与 ≥44×44px 手柄 + 对话顶部试卷上下文导航条），并保持与原有本地 RAG 真题库、错题本双写桥及 `demoMode`（AC-6）完全兼容 | 满足考前整卷刷题、手写/拍照切题与断点续刷的真实刚需 | 成员 A |

@@ -3,7 +3,7 @@
 你正在协助两位大一学生开发课程项目 **SocraticCalc（大一数理防剧透解题与真题复盘助手）**。修改任何代码前必须先阅读 `spec.md` 并严格遵守以下铁律。
 
 ## 1. 技术栈与架构铁律
-- **唯一技术栈**：Vite + React 18 + TypeScript + Tailwind CSS + `vite-plugin-pwa` + `react-markdown` + `remark-math` + `rehype-katex` + `katex` + `lucide-react`（`v2-next` 分支额外允许引入 `dexie` 用于 IndexedDB 结构化本地存储与 Blob 托管；`pdfjs-dist` 留待后续 Phase 2 再引入）。
+- **唯一技术栈**：Vite + React 18 + TypeScript + Tailwind CSS + `vite-plugin-pwa` + `react-markdown` + `remark-math` + `rehype-katex` + `katex` + `lucide-react`（`v2-next` 分支额外允许引入 `dexie` 用于 IndexedDB 结构化本地存储与 Blob 托管，以及 `pdfjs-dist` 用于整卷 PDF 本地渲染；其中 `pdfjs-dist` 严禁静态导入，仅允许动态 `import()` 懒加载、单独输出本地 Worker 不请求外部 CDN，并同步在 Workbox 中配置 `maximumFileSizeToCacheInBytes`）。
 - **禁止项**：严禁切换为 Next.js；严禁引入后端数据库、LangChain、向量数据库、Embedding SDK 或需 C++ 编译的本地分词包（如 `nodejieba`）。
 - **本地与云端统一接口中转**：
   - 部署到 Vercel 时使用根目录 `api/chat.ts` 无服务器函数转发 OpenAI 兼容请求。
