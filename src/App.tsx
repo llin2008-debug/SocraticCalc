@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calculator,
@@ -10,7 +10,9 @@ import {
   Sparkles
 } from 'lucide-react';
 import { ChatWorkspace } from './components/chat/ChatWorkspace';
+import type { MathSymbolGroup } from './components/chat/MathSymbolBar';
 import { PersonalizationPopover } from './components/personalization/PersonalizationPopover';
+import { PluginManagerModal } from './components/plugins/PluginManagerModal';
 import type {
   ExamBankNavigationState,
   PendingExamProblem
@@ -27,12 +29,25 @@ import {
   saveAppSettings
 } from './components/settings/settingsStorage';
 import {
+  listDeclarativePlugins,
+  themePluginToPresetDefinition
+} from './lib/plugins/pluginRepo';
+import {
   applyAppearanceToDocument,
+  DEFAULT_ACTIVE_GEM_ID,
   loadAppearanceConfig,
   saveAppearanceConfig
 } from './lib/theme/appearanceStorage';
 import type { PendingExamQuestionLaunch } from './types/examSet';
-import type { AppearanceConfig } from './types/personalization';
+import type {
+  AppearanceConfig,
+  ThemePresetDefinition
+} from './types/personalization';
+import type {
+  DeclarativePlugin,
+  GemPlugin,
+  SymbolPackPlugin
+} from './types/plugin';
 import type { AppSettings } from './types/settings';
 
 type ActiveTab = 'chat' | 'notebook' | 'rag';
@@ -56,6 +71,8 @@ export default function App() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
+  const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
+  const [plugins, setPlugins] = useState<DeclarativePlugin[]>([]);
   const [pendingExamProblem, setPendingExamProblem] =
     useState<PendingExamProblem | null>(null);
   const [pendingExamQuestion, setPendingExamQuestion] =
@@ -71,9 +88,69 @@ export default function App() {
   }, [settings]);
 
   useEffect(() => {
-    applyAppearanceToDocument(appearance);
-    saveAppearanceConfig(appearance);
-  }, [appearance]);
+    let cancelled = false;
+    void listDeclarativePlugins().then((loaded) => {
+      if (!cancelled) {
+        setPlugins(loaded);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [storageRevision]);
+
+  const enabledGems = useMemo(
+    () =>
+      plugins.filter(
+        (p): p is GemPlugin => p.enabled && p.type === 'gem'
+      ),
+    [plugins]
+  );
+
+  const activeGem = useMemo(() => {
+    if (enabledGems.length === 0) return null;
+    return (
+      enabledGems.find((g) => g.id === appearance.activeGemId) ??
+      enabledGems.find((g) => g.id === DEFAULT_ACTIVE_GEM_ID) ??
+      enabledGems[0]
+    );
+  }, [appearance.activeGemId, enabledGems]);
+
+  const customThemes = useMemo(
+    () =>
+      plugins
+        .filter((p) => p.enabled && p.type === 'theme')
+        .map(themePluginToPresetDefinition)
+        .filter((t): t is ThemePresetDefinition => t !== null),
+    [plugins]
+  );
+
+  const extraSymbolGroups = useMemo<MathSymbolGroup[]>(
+    () =>
+      plugins
+        .filter(
+          (p): p is SymbolPackPlugin =>
+            p.enabled && p.type === 'symbol-pack'
+        )
+        .map((p) => ({
+          id: p.id,
+          label: p.config.groupLabel,
+          items: p.config.items.map((item) => ({
+            id: item.id,
+            label: item.label,
+            latex: item.latex,
+            title: item.title ?? item.latex,
+            slotOffset: item.slotOffset,
+            secondSlotOffset: item.secondSlotOffset
+          }))
+        })),
+    [plugins]
+  );
+
+  useEffect(() => {
+    applyAppearanceToDocument(appearance, customThemes);
+    saveAppearanceConfig(appearance, customThemes);
+  }, [appearance, customThemes]);
 
   const toggleDemoMode = () => {
     setSettings((prev) => ({
@@ -278,6 +355,13 @@ export default function App() {
             <ChatWorkspace
               settings={settings}
               onOpenSettings={() => setSettingsOpen(true)}
+              enabledGems={enabledGems}
+              activeGem={activeGem}
+              onSelectGem={(gemId) =>
+                setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
+              }
+              onOpenPluginManager={() => setPluginManagerOpen(true)}
+              extraSymbolGroups={extraSymbolGroups}
               pendingExamProblem={pendingExamProblem}
               onConsumePendingProblem={() => setPendingExamProblem(null)}
               pendingExamQuestion={pendingExamQuestion}
@@ -343,8 +427,21 @@ export default function App() {
       <PersonalizationPopover
         open={personalizationOpen}
         appearance={appearance}
+        customThemes={customThemes}
         onChange={setAppearance}
         onClose={() => setPersonalizationOpen(false)}
+        onOpenPluginManager={() => setPluginManagerOpen(true)}
+      />
+
+      <PluginManagerModal
+        open={pluginManagerOpen}
+        plugins={plugins}
+        activeGemId={activeGem?.id ?? appearance.activeGemId}
+        onSelectGem={(gemId) =>
+          setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
+        }
+        onPluginsChanged={setPlugins}
+        onClose={() => setPluginManagerOpen(false)}
       />
 
       <SettingsModal

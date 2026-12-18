@@ -11,10 +11,10 @@ import {
   Lightbulb,
   Loader2,
   Plus,
+  Puzzle,
   RotateCcw,
   Send,
   Sigma,
-  SlidersHorizontal,
   Sparkles,
   Square,
   StepForward,
@@ -65,6 +65,7 @@ import type {
   QuestionStatus
 } from '../../types/examSet';
 import type { RetrievalResult, SubjectType } from '../../types/rag';
+import type { GemPlugin } from '../../types/plugin';
 import type { AppSettings } from '../../types/settings';
 import { MathMarkdown } from '../common/MathMarkdown';
 import type { PendingExamProblem } from '../rag/ExamBankView';
@@ -108,6 +109,7 @@ import {
   computeMathTemplateInsertion,
   MathSymbolBar,
   SYMBOL_BAR_DESKTOP_STORAGE_KEY,
+  type MathSymbolGroup,
   type MathSymbolTemplate
 } from './MathSymbolBar';
 import { VariantQuizCard } from './VariantQuizCard';
@@ -115,6 +117,11 @@ import { VariantQuizCard } from './VariantQuizCard';
 export interface ChatWorkspaceProps {
   settings: AppSettings;
   onOpenSettings: () => void;
+  enabledGems?: GemPlugin[];
+  activeGem?: GemPlugin | null;
+  onSelectGem?: (gemId: string) => void;
+  onOpenPluginManager?: () => void;
+  extraSymbolGroups?: MathSymbolGroup[];
   pendingExamProblem?: PendingExamProblem | null;
   onConsumePendingProblem?: () => void;
   pendingExamQuestion?: PendingExamQuestionLaunch | null;
@@ -280,8 +287,15 @@ async function resolveRagCitationsForTurn(params: {
   subject: SubjectType;
   historySnapshot: StoredChatMessage[];
   existingRagContext?: StoredRagCitation[];
+  boundRagDocIds?: string[];
 }): Promise<{ citations: StoredRagCitation[]; relatedExamTitle?: string }> {
-  const { enableRag, subject, historySnapshot, existingRagContext } = params;
+  const {
+    enableRag,
+    subject,
+    historySnapshot,
+    existingRagContext,
+    boundRagDocIds
+  } = params;
   if (!enableRag) {
     return { citations: [] };
   }
@@ -298,6 +312,12 @@ async function resolveRagCitationsForTurn(params: {
     return { citations: [] };
   }
 
+  const activeBoundIds = (boundRagDocIds ?? []).filter((id) =>
+    enabledDocIds.has(id)
+  );
+  const boundDocIdSet =
+    activeBoundIds.length > 0 ? new Set(activeBoundIds) : null;
+
   const userTextMessages = historySnapshot
     .filter((msg) => msg.role === 'user' && msg.text.trim().length > 0)
     .map((msg) => msg.text.trim());
@@ -305,21 +325,33 @@ async function resolveRagCitationsForTurn(params: {
   const firstUserText = userTextMessages[0] ?? '';
   const latestUserText = userTextMessages[userTextMessages.length - 1] ?? '';
 
-  let rawHits: RetrievalResult[] = [];
-  if (firstUserText) {
-    rawHits = retrieveExamChunks(firstUserText, enabledChunks, {
+  const runSearch = (query: string): RetrievalResult[] => {
+    if (!query) return [];
+    if (boundDocIdSet) {
+      const boundHits = retrieveExamChunks(query, enabledChunks, {
+        subject,
+        topK: 2,
+        minScore: DEFAULT_MIN_SCORE,
+        enabledDocIds: activeBoundIds
+      }).map((hit) => ({
+        ...hit,
+        score: Number(Math.min(1, hit.score * 1.1).toFixed(4))
+      }));
+      if (boundHits.length > 0) {
+        return boundHits;
+      }
+    }
+    return retrieveExamChunks(query, enabledChunks, {
       subject,
       topK: 2,
       minScore: DEFAULT_MIN_SCORE
     });
-  }
+  };
+
+  let rawHits = runSearch(firstUserText);
 
   if (rawHits.length === 0 && latestUserText && latestUserText !== firstUserText) {
-    rawHits = retrieveExamChunks(latestUserText, enabledChunks, {
-      subject,
-      topK: 2,
-      minScore: DEFAULT_MIN_SCORE
-    });
+    rawHits = runSearch(latestUserText);
   }
 
   let citations = rawHits.map((hit) => toStoredRagCitation(hit, docTitleMap));
@@ -361,6 +393,11 @@ function getSessionRelatedExamTitle(
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   settings,
   onOpenSettings,
+  enabledGems = [],
+  activeGem = null,
+  onSelectGem,
+  onOpenPluginManager,
+  extraSymbolGroups = [],
   pendingExamProblem,
   onConsumePendingProblem,
   pendingExamQuestion,
@@ -402,6 +439,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [gemMenuOpen, setGemMenuOpen] = useState(false);
   const [firstImageScrolledOut, setFirstImageScrolledOut] = useState(false);
   const [expandedRagMsgIds, setExpandedRagMsgIds] = useState<
     Record<string, boolean>
@@ -441,6 +479,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const firstImageMsgWrapperRef = useRef<HTMLDivElement | null>(null);
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
+  const gemMenuRef = useRef<HTMLDivElement | null>(null);
 
   const showToast = useCallback(
     (text: string, tone: 'emerald' | 'amber' = 'emerald') => {
@@ -487,18 +526,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   }, [activeSession?.messages]);
 
   useEffect(() => {
-    if (!headerMenuOpen) return;
+    if (!headerMenuOpen && !gemMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       if (
+        headerMenuOpen &&
         headerMenuRef.current &&
         !headerMenuRef.current.contains(e.target as Node)
       ) {
         setHeaderMenuOpen(false);
       }
+      if (
+        gemMenuOpen &&
+        gemMenuRef.current &&
+        !gemMenuRef.current.contains(e.target as Node)
+      ) {
+        setGemMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [headerMenuOpen]);
+  }, [gemMenuOpen, headerMenuOpen]);
 
   // 监测首条带题图的用户消息是否滚出可视区顶部，用于精准控制页眉「查看题图」显示
   useEffect(() => {
@@ -944,7 +991,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         enableRag: settings.enableRag,
         subject,
         historySnapshot,
-        existingRagContext
+        existingRagContext,
+        boundRagDocIds: activeGem?.config.boundRagDocIds
       });
       if (controller.signal.aborted) {
         if (requestAbortRef.current === controller) {
@@ -996,6 +1044,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           rawContent = await generateDemoSocraticReply({
             subject,
             toneConfig: settings.toneConfig,
+            activeGemId: activeGem?.id,
+            activeGemName: activeGem?.name,
             messages: historySnapshot,
             ragCitations: activeCitations,
             signal: controller.signal,
@@ -1006,6 +1056,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           const systemPrompt = buildSocraticSystemPrompt({
             subject,
             toneConfig: settings.toneConfig,
+            activeGem: activeGem
+              ? {
+                  id: activeGem.id,
+                  name: activeGem.name,
+                  strategyPrompt: activeGem.config.strategyPrompt
+                }
+              : undefined,
             ragHints
           });
           const apiMessages = await toApiChatMessagesAsync(
@@ -1131,6 +1188,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       }
     },
     [
+      activeGem,
       clearStreamingDraft,
       commitStoppedPartialDraft,
       scheduleStreamingDraftFlush,
@@ -2336,15 +2394,84 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <span className="whitespace-nowrap">导出 .md</span>
               </button>
 
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="hidden items-center gap-1 rounded-lg border border-ink/15 bg-surface/75 px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink md:inline-flex"
-                title="点击调整回答语气或模型接口"
-              >
-                <SlidersHorizontal className="h-3 w-3 text-muted" />
-                <span>{activeToneLabel}</span>
-              </button>
+              {/* Gem 导师下拉选择器（替换原语气按钮，语气与自定义口吻保留在设置弹窗） */}
+              <div ref={gemMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={gemMenuOpen}
+                  aria-label="切换 Gem 导师策略"
+                  onClick={() => setGemMenuOpen((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-surface/80 px-2 py-1 text-[11px] font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface"
+                  title="切换当前 Gem 导师教学策略"
+                >
+                  <Sparkles className="h-3 w-3 shrink-0 text-accent" />
+                  <span className="max-w-[92px] truncate sm:max-w-[132px]">
+                    {activeGem?.name ?? '严格苏格拉底导师'}
+                  </span>
+                  <ChevronDown className="h-3 w-3 shrink-0 text-muted" />
+                </button>
+
+                {gemMenuOpen && (
+                  <div className="absolute right-0 top-full z-30 mt-1.5 w-64 rounded-2xl border border-ink/15 bg-canvas p-1.5 shadow-xl">
+                    <div className="px-2.5 py-1 text-[10px] font-semibold text-muted">
+                      选择 Gem 导师策略（防剧透铁律恒生效）
+                    </div>
+                    <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                      {enabledGems.map((gem) => {
+                        const isSelected = gem.id === activeGem?.id;
+                        return (
+                          <button
+                            key={gem.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectGem?.(gem.id);
+                              setGemMenuOpen(false);
+                            }}
+                            className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                              isSelected
+                                ? 'bg-accent-soft/80 text-accent'
+                                : 'text-ink hover:bg-surface'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-xs font-semibold">
+                                  {gem.name}
+                                </span>
+                                {gem.config.badge && (
+                                  <span className="rounded bg-canvas px-1 py-0.5 text-[9px] font-medium text-muted ring-1 ring-ink/10">
+                                    {gem.config.badge}
+                                  </span>
+                                )}
+                              </div>
+                              {gem.description && (
+                                <p className="mt-0.5 line-clamp-2 text-[10px] text-muted">
+                                  {gem.description}
+                                </p>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {onOpenPluginManager && (
+                      <div className="mt-1 border-t border-ink/10 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGemMenuOpen(false);
+                            onOpenPluginManager();
+                          }}
+                          className="flex w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-left text-[11px] font-semibold text-accent hover:bg-accent-soft/60"
+                        >
+                          <Puzzle className="h-3.5 w-3.5" />
+                          <span>管理 Gem 与声明式插件…</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -2368,7 +2495,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </button>
 
                 {headerMenuOpen && (
-                  <div className="absolute right-0 top-full z-30 mt-1.5 w-40 rounded-xl border border-ink/15 bg-canvas p-1.5 shadow-lg">
+                  <div className="absolute right-0 top-full z-30 mt-1.5 w-44 rounded-xl border border-ink/15 bg-canvas p-1.5 shadow-lg">
                     <button
                       type="button"
                       onClick={() => {
@@ -2400,7 +2527,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface"
                     >
-                      <SlidersHorizontal className="h-3.5 w-3.5 text-muted" />
+                      <Sparkles className="h-3.5 w-3.5 text-muted" />
                       <span>语气：{activeToneLabel}</span>
                     </button>
                   </div>
@@ -2924,6 +3051,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           <MathSymbolBar
             open={symbolBarOpen}
             disabled={isSendingAny}
+            extraGroups={extraSymbolGroups}
             onInsertTemplate={handleInsertSymbolTemplate}
             onCollapse={handleToggleSymbolBar}
           />

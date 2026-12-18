@@ -477,10 +477,75 @@ function buildDemoRagCue(
 export interface DemoSocraticReplyParams {
   subject: SubjectType;
   toneConfig: TutorToneConfig;
+  activeGemId?: string;
+  activeGemName?: string;
   messages: StoredChatMessage[];
   ragCitations?: StoredRagCitation[];
   signal?: AbortSignal;
   onDelta?: (delta: string, accumulated: string) => void;
+}
+
+function applyGemStrategyStyle(params: {
+  baseReply: string;
+  activeGemId?: string;
+  activeGemName?: string;
+  subject: SubjectType;
+  stage: number;
+  actionType?: 'STRONG_HINT' | 'SHOW_STEP';
+}): string {
+  const { baseReply, activeGemId, activeGemName, subject, stage, actionType } =
+    params;
+
+  if (!activeGemId || activeGemId === 'builtin-gem-socratic') {
+    return baseReply;
+  }
+
+  if (activeGemId === 'builtin-gem-proof-critic') {
+    if (actionType) {
+      return `> **证明题挑刺官核查**：当前步只补关键过渡，请自己把前提条件写严密。\n\n${baseReply}`;
+    }
+    if (stage === 1) {
+      const domainWarn =
+        subject === 'calculus'
+          ? '先挑刺前提：换元/去根号前务必写明定义域区间（如 $|x|>1$ 与正负分支），绝对禁止默认 $x>0$ 跳步。'
+          : '先挑刺前提：证明或求逆前必须核验矩阵是否满足可逆条件 $|A|\\neq 0$ 与向量线性关系定义等式，禁止跳步！';
+      return `> **证明题挑刺官 · 前提审计**\n> ${domainWarn}\n\n${baseReply}`;
+    }
+    if (stage === 2) {
+      return `> **证明题挑刺官 · 严密性复核**：注意检查每一步等号/等价符号的充要条件是否成立。\n\n${baseReply}`;
+    }
+    return baseReply;
+  }
+
+  if (activeGemId === 'builtin-gem-exam-sprint') {
+    if (actionType) {
+      return `> **考前速通提炼 · 重点补步**\n\n${baseReply}`;
+    }
+    if (stage === 1) {
+      const sprintCard =
+        subject === 'calculus'
+          ? [
+              '> **考前速通提炼 · 三步解题框架（防剧透留空版）**',
+              '> ① **题型归类**：根式/三角/未定式结构识别',
+              '> ② **三步框架**：`识别结构特征` → `构造换元/展开主部（关键变形留空由你写）` → `回代与边界+C检查`',
+              '> ③ **考场坑点**：漏写绝对值 $|x|$、漏常数 $+C$ 或加减项滥用等价无穷小'
+            ].join('\n')
+          : [
+              '> **考前速通提炼 · 三步解题框架（防剧透留空版）**',
+              '> ① **题型归类**：矩阵结构/特征值与线性相关性判定',
+              '> ② **三步框架**：`提炼特殊块/定义等式` → `降阶求特征值或消元（数值留空由你算）` → `迹/行列式/正交性结构验算`',
+              '> ③ **考场坑点**：只求特征值不做 $\\text{tr}(A)$ 验算、或重根特征向量忘记正交化'
+            ].join('\n');
+      return `${sprintCard}\n\n${baseReply}`;
+    }
+    return baseReply;
+  }
+
+  const label = activeGemName?.trim() || '自定义 Gem 导师';
+  if (stage === 1 && !actionType) {
+    return `> **${label}**（遵循防剧透铁律）\n\n${baseReply}`;
+  }
+  return baseReply;
 }
 
 /**
@@ -492,6 +557,8 @@ export interface DemoSocraticReplyParams {
 export async function generateDemoSocraticReply({
   subject,
   toneConfig,
+  activeGemId,
+  activeGemName,
   messages,
   ragCitations,
   signal,
@@ -587,9 +654,18 @@ export async function generateDemoSocraticReply({
       ? body.replace(READY_FOR_QUIZ_TAG, `${ragCue.trim()}\n\n${READY_FOR_QUIZ_TAG}`)
       : `${body}${ragCue}`;
 
+  const styledBody = applyGemStrategyStyle({
+    baseReply: bodyWithRag,
+    activeGemId,
+    activeGemName,
+    subject,
+    stage: regularTurns,
+    actionType
+  });
+
   const finalReply = antiSpoilerNeeded
-    ? `> ${voice.antiSpoilerNote}\n\n${bodyWithRag}`
-    : bodyWithRag;
+    ? `> ${voice.antiSpoilerNote}\n\n${styledBody}`
+    : styledBody;
 
   return streamDemoReplyText(finalReply, signal, onDelta);
 }

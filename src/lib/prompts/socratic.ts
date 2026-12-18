@@ -13,9 +13,16 @@ export const DEFAULT_IMAGE_ONLY_PROMPT =
 
 const MAX_CUSTOM_TONE_CHARS = 30;
 
+export interface ActiveGemPromptConfig {
+  id: string;
+  name: string;
+  strategyPrompt: string;
+}
+
 export interface BuildSocraticPromptParams {
   subject: SubjectType;
   toneConfig: TutorToneConfig;
+  activeGem?: ActiveGemPromptConfig;
   ragHints?: string[];
 }
 
@@ -59,15 +66,16 @@ function clampCustomToneNote(raw: string): string {
 }
 
 /**
- * 构建苏格拉底防剧透 System Prompt，严格按以下优先级拼接：
- * (a) 核心铁律（最高优先级）
- * (b) 双学科专项规则
- * (c) 回答语气约束（置于铁律之后，附带防覆盖安全声明）
- * (d) 可选关联真题参考思路（预留给迭代 4）
+ * 构建苏格拉底防剧透 System Prompt，严格按以下正交优先级拼接：
+ * (a) 顶层 AC-2 核心防剧透硬锁与双学科规则（最高优先级）
+ * (b) 当前 Gem 导师教学策略（置于铁律之后，不可突破防剧透）
+ * (c) 原有回答语气预设与 ≤30 字口吻补充
+ * (d) 可选关联真题参考思路（含绑定文档优先语义）
  */
 export function buildSocraticSystemPrompt({
   subject,
   toneConfig,
+  activeGem,
   ragHints
 }: BuildSocraticPromptParams): string {
   const sections: string[] = [
@@ -75,6 +83,13 @@ export function buildSocraticSystemPrompt({
     CORE_IRON_RULES,
     SUBJECT_RULES[subject]
   ];
+
+  const gemStrategy = activeGem?.strategyPrompt?.trim();
+  if (gemStrategy) {
+    sections.push(
+      `【当前 Gem 导师教学策略（优先级低于上文核心铁律，绝对不可突破防剧透规则）】\n- 当前导师：${activeGem?.name || '默认导师'}\n- 教学策略：${gemStrategy}`
+    );
+  }
 
   const toneDescription =
     TONE_PRESET_PROMPTS[toneConfig.preset] ?? TONE_PRESET_PROMPTS.encouraging;

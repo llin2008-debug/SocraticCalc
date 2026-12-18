@@ -16,7 +16,7 @@ export interface MathSymbolTemplate {
 }
 
 export interface MathSymbolGroup {
-  id: 'calculus' | 'structure';
+  id: string;
   label: string;
   items: MathSymbolTemplate[];
 }
@@ -322,6 +322,7 @@ export function computeMathTemplateInsertion(
 export interface MathSymbolBarProps {
   open: boolean;
   disabled?: boolean;
+  extraGroups?: MathSymbolGroup[];
   onInsertTemplate: (template: MathSymbolTemplate) => void;
   onCollapse?: () => void;
 }
@@ -331,6 +332,7 @@ const SWIPE_CANCEL_THRESHOLD_PX = 8;
 export const MathSymbolBar: React.FC<MathSymbolBarProps> = ({
   open,
   disabled = false,
+  extraGroups = [],
   onInsertTemplate,
   onCollapse
 }) => {
@@ -390,7 +392,7 @@ export const MathSymbolBar: React.FC<MathSymbolBarProps> = ({
 
       {/* 单行横向流畅滚动容器：触屏滑动不误触点击 */}
       <div className="flex min-w-0 flex-1 touch-pan-x flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {MATH_SYMBOL_GROUPS.map((group, groupIdx) => (
+        {[...MATH_SYMBOL_GROUPS, ...extraGroups].map((group, groupIdx) => (
           <React.Fragment key={group.id}>
             {groupIdx > 0 && (
               <span
