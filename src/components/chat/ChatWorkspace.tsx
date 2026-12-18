@@ -401,6 +401,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [toastNotice, setToastNotice] = useState<ToastNoticeState | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
+  const [firstImageScrolledOut, setFirstImageScrolledOut] = useState(false);
   const [expandedRagMsgIds, setExpandedRagMsgIds] = useState<
     Record<string, boolean>
   >({});
@@ -437,6 +439,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const firstImageMsgWrapperRef = useRef<HTMLDivElement | null>(null);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
 
   const showToast = useCallback(
     (text: string, tone: 'emerald' | 'amber' = 'emerald') => {
@@ -456,6 +460,73 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     if (sessions.length === 0) return null;
     return sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
   }, [sessions, activeSessionId]);
+
+  const firstQuestionImageTarget = useMemo(() => {
+    if (examContext?.currentQuestion.assetId) {
+      return {
+        assetId: examContext.currentQuestion.assetId,
+        src: null as string | null
+      };
+    }
+    const firstUserImgMsg = activeSession?.messages.find(
+      (m) => m.role === 'user' && Boolean(m.assetId || m.imageDataUrl)
+    );
+    if (!firstUserImgMsg) return null;
+    return {
+      assetId: firstUserImgMsg.assetId ?? null,
+      src: firstUserImgMsg.imageDataUrl ?? null
+    };
+  }, [activeSession?.messages, examContext?.currentQuestion.assetId]);
+
+  const firstImageMsgId = useMemo(() => {
+    return (
+      activeSession?.messages.find(
+        (m) => m.role === 'user' && Boolean(m.assetId || m.imageDataUrl)
+      )?.id ?? null
+    );
+  }, [activeSession?.messages]);
+
+  useEffect(() => {
+    if (!headerMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        headerMenuRef.current &&
+        !headerMenuRef.current.contains(e.target as Node)
+      ) {
+        setHeaderMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [headerMenuOpen]);
+
+  // 监测首条带题图的用户消息是否滚出可视区顶部，用于精准控制页眉「查看题图」显示
+  useEffect(() => {
+    setFirstImageScrolledOut(false);
+    if (!firstImageMsgId || !activeSession || activeSession.messages.length === 0) {
+      return;
+    }
+    const el = firstImageMsgWrapperRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const scrolledPastTop =
+          !entry.isIntersecting && entry.boundingClientRect.bottom < 140;
+        setFirstImageScrolledOut(scrolledPastTop);
+      },
+      {
+        root: null,
+        rootMargin: '-110px 0px 0px 0px',
+        threshold: 0
+      }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeSession?.id, activeSession?.messages.length, firstImageMsgId]);
 
   // 当当前会话绑定了 examSetId / questionId 时，从 Dexie 加载试卷上下文与题目列表
   useEffect(() => {
@@ -2189,108 +2260,191 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   if (!isHydrated || !activeSession) {
     return (
-      <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-4 sm:py-4">
-        <div className="h-11 animate-pulse rounded-2xl border border-slate-200/80 bg-white" />
-        <div className="flex flex-1 flex-col justify-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+      <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
+        <div className="h-11 animate-pulse rounded-2xl border border-ink/10 bg-surface/60" />
+        <div className="flex flex-1 flex-col justify-center gap-3 rounded-2xl border border-ink/10 bg-surface/50 p-5 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted">
+            <Loader2 className="h-4 w-4 animate-spin text-accent" />
             <span>正在从本地 IndexedDB 安全加载历史对话与题目资源…</span>
           </div>
-          <div className="h-4 w-2/3 animate-pulse rounded bg-slate-100" />
-          <div className="h-4 w-1/2 animate-pulse rounded bg-slate-100" />
+          <div className="h-4 w-2/3 animate-pulse rounded bg-ink/10" />
+          <div className="h-4 w-1/2 animate-pulse rounded bg-ink/10" />
         </div>
       </main>
     );
   }
 
+  const showHeaderQuestionImageButton =
+    activeSession.messages.length > 0 &&
+    Boolean(firstQuestionImageTarget) &&
+    (Boolean(examContext) || firstImageScrolledOut);
+
   return (
     <>
-      <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-4 sm:py-4">
-        {/* 顶部紧凑会话条 */}
-        <section className="flex min-w-0 items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white px-3 py-2 shadow-sm">
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-xl py-0.5 text-left transition-colors hover:text-indigo-700"
-            title="点击展开会话列表与新建主题"
-          >
-            <span
-              className={`inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
-                activeSession.subject === 'calculus'
-                  ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80'
-                  : 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200/80'
-              }`}
-            >
-              {SUBJECT_LABELS[activeSession.subject].short}
-            </span>
-            <span className="truncate text-xs font-semibold text-slate-900 sm:text-sm">
-              {activeSession.title}
-            </span>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          </button>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void handleExportMarkdown()}
-              disabled={activeSession.messages.length === 0}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:border-indigo-200 hover:bg-indigo-50/70 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
-              title="导出标准 Markdown（.md），适配 MDV 离线阅读"
-            >
-              <Download className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden sm:inline whitespace-nowrap">导出 .md</span>
-              <span className="sm:hidden whitespace-nowrap">.md</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="hidden items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 sm:inline-flex"
-              title="点击调整回答语气或模型接口"
-            >
-              <SlidersHorizontal className="h-3 w-3 text-slate-400" />
-              <span>{activeToneLabel}</span>
-            </button>
-
+      {/* 合并进 Inset Canvas 顶部的吸顶轻页眉 + 24px 指针穿透渐变遮罩（保留 window 滚动） */}
+      <div className="sticky top-[84px] z-20 w-full bg-canvas sm:top-[52px] sm:rounded-t-[22px]">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 border-b border-ink/10 px-3 py-2 sm:px-5">
+          <div className="flex min-w-0 items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => setDrawerOpen(true)}
-              className="inline-flex items-center gap-1 rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-2.5 py-1 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100/80"
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-xl py-0.5 text-left transition-colors hover:text-accent"
+              title="点击展开会话列表与新建主题"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span className="whitespace-nowrap">会话</span>
+              <span
+                className={`inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
+                  activeSession.subject === 'calculus'
+                    ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
+                    : 'bg-surface text-ink/80 ring-1 ring-inset ring-ink/15'
+                }`}
+              >
+                {SUBJECT_LABELS[activeSession.subject].short}
+              </span>
+              <span className="truncate text-xs font-semibold text-ink sm:text-sm">
+                {activeSession.title}
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
             </button>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {showHeaderQuestionImageButton && firstQuestionImageTarget && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxState({
+                      src: firstQuestionImageTarget.src,
+                      assetId: firstQuestionImageTarget.assetId
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl border border-accent/30 bg-accent-soft/75 px-2 py-1 text-[11px] font-semibold text-accent transition-colors hover:bg-accent-soft"
+                  title="查看原题截图"
+                >
+                  <ImagePlus className="h-3.5 w-3.5 shrink-0" />
+                  <span>查看题图</span>
+                </button>
+              )}
+
+              {/* 桌面端直接显示常用操作 */}
+              <button
+                type="button"
+                onClick={() => void handleExportMarkdown()}
+                disabled={activeSession.messages.length === 0}
+                className="hidden items-center gap-1 rounded-xl border border-ink/15 bg-surface/75 px-2 py-1 text-xs font-medium text-ink/80 transition-colors hover:border-accent/35 hover:bg-accent-soft/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 md:inline-flex"
+                title="导出标准 Markdown（.md），适配 MDV 离线阅读"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span className="whitespace-nowrap">导出 .md</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="hidden items-center gap-1 rounded-lg border border-ink/15 bg-surface/75 px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink md:inline-flex"
+                title="点击调整回答语气或模型接口"
+              >
+                <SlidersHorizontal className="h-3 w-3 text-muted" />
+                <span>{activeToneLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                className="hidden items-center gap-1 rounded-xl border border-accent/25 bg-accent-soft/70 px-2.5 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft md:inline-flex"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="whitespace-nowrap">会话</span>
+              </button>
+
+              {/* <768px 移动端轻菜单折叠（确保 375px 无挤压溢出） */}
+              <div ref={headerMenuRef} className="relative md:hidden">
+                <button
+                  type="button"
+                  aria-label="更多会话操作"
+                  aria-expanded={headerMenuOpen}
+                  onClick={() => setHeaderMenuOpen((prev) => !prev)}
+                  className="inline-flex h-7 items-center gap-1 rounded-xl border border-ink/15 bg-surface/80 px-2 text-xs font-semibold text-ink transition-colors hover:bg-surface"
+                >
+                  <span>⋯</span>
+                </button>
+
+                {headerMenuOpen && (
+                  <div className="absolute right-0 top-full z-30 mt-1.5 w-40 rounded-xl border border-ink/15 bg-canvas p-1.5 shadow-lg">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        setDrawerOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-accent" />
+                      <span>新建 / 切换会话</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeSession.messages.length === 0}
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        void handleExportMarkdown();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface disabled:opacity-40"
+                    >
+                      <Download className="h-3.5 w-3.5 text-accent" />
+                      <span>导出 .md 笔记</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHeaderMenuOpen(false);
+                        onOpenSettings();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-muted" />
+                      <span>语气：{activeToneLabel}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-        </section>
 
-        {/* 试卷上下文导航条（逐题刷题模式：支持上一题/下一题、状态切换、吸顶可折叠题图） */}
-        {examContext && (
-          <ExamQuestionContextBar
-            examSet={examContext.examSet}
-            questions={examContext.questions}
-            currentQuestion={examContext.currentQuestion}
-            isSwitchingDisabled={isCompressingImage}
-            onSelectQuestion={(targetQ) =>
-              void openExamQuestion(examContext.examSet, targetQ)
-            }
-            onUpdateStatus={(st) => void handleUpdateExamQuestionStatus(st)}
-            onBackToExamSet={() => onBackToExamSet?.(examContext.examSet.id)}
-            onOpenLightbox={handleOpenLightbox}
-          />
-        )}
+          {/* 试卷上下文导航条合并入画布轻页眉 */}
+          {examContext && (
+            <ExamQuestionContextBar
+              examSet={examContext.examSet}
+              questions={examContext.questions}
+              currentQuestion={examContext.currentQuestion}
+              isSwitchingDisabled={isCompressingImage}
+              onSelectQuestion={(targetQ) =>
+                void openExamQuestion(examContext.examSet, targetQ)
+              }
+              onUpdateStatus={(st) => void handleUpdateExamQuestionStatus(st)}
+              onBackToExamSet={() => onBackToExamSet?.(examContext.examSet.id)}
+            />
+          )}
+        </div>
 
+        {/* 24px 指针穿透渐变遮罩 */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-full h-6 bg-gradient-to-b from-canvas to-transparent"
+        />
+      </div>
+
+      <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
         {/* 存储空间降级温和提示 */}
         {storageWarning && (
-          <div className="flex items-start justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <div className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
             <div className="flex items-start gap-2">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
               <p className="leading-relaxed">{storageWarning}</p>
             </div>
             <button
               type="button"
               aria-label="关闭存储提示"
               onClick={() => setStorageWarning(null)}
-              className="shrink-0 rounded-lg p-0.5 text-amber-700 hover:bg-amber-100"
+              className="shrink-0 rounded-lg p-0.5 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -2309,21 +2463,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             />
           ) : (
           <section className="flex min-w-0 flex-1 flex-col justify-center gap-3.5 py-2">
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+            <div className="rounded-2xl border border-ink/10 bg-surface/65 p-4 shadow-sm sm:p-5">
               <div className="flex items-start gap-3">
-                <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
                   <BookOpen className="h-5 w-5" />
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-sm font-bold text-slate-900 sm:text-base">
+                    <h2 className="text-sm font-bold text-ink sm:text-base">
                       苏格拉底防剧透解题引导
                     </h2>
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                         demoMode
-                          ? 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80'
-                          : 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80'
+                          ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-inset ring-emerald-500/25 dark:text-emerald-300'
+                          : 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
                       }`}
                     >
                       <Sparkles className="h-3 w-3" />
@@ -2332,16 +2486,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         : settings.modelConfig.model.trim() || '真实模型'}
                     </span>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600 sm:text-sm">
+                  <p className="mt-1.5 text-xs leading-relaxed text-ink/80 sm:text-sm">
                     每次只拆解 1 个关键观察点，不直接剧透答案。支持直接粘贴题目截图（
-                    <code className="rounded bg-slate-100 px-1 py-0.5 text-[11px]">
+                    <code className="rounded bg-canvas px-1 py-0.5 text-[11px] text-ink">
                       Ctrl+V
                     </code>
                     ）或上传照片；当前语气：
                     <button
                       type="button"
                       onClick={onOpenSettings}
-                      className="font-semibold text-indigo-600 underline decoration-indigo-300 underline-offset-2 hover:text-indigo-700"
+                      className="font-semibold text-accent underline decoration-accent/40 underline-offset-2 hover:text-accent-hover"
                     >
                       {activeToneLabel}
                     </button>
@@ -2355,7 +2509,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
 
             <div className="space-y-2">
-              <p className="px-1 text-xs font-semibold text-slate-500">
+              <p className="px-1 text-xs font-semibold text-muted">
                 一键体验双学科经典题（点击即发起首轮防剧透引导）：
               </p>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -2365,27 +2519,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     type="button"
                     disabled={isSendingAny || isCompressingImage}
                     onClick={() => handlePickSampleProblem(sample)}
-                    className="group flex min-w-0 flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-3.5 text-left shadow-sm transition-all hover:border-indigo-300 hover:shadow disabled:cursor-not-allowed disabled:opacity-60"
+                    className="group flex min-w-0 flex-col justify-between rounded-2xl border border-ink/10 bg-surface/55 p-3.5 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <div className="min-w-0 w-full">
                       <div className="flex items-center justify-between gap-2">
                         <span
                           className={`inline-flex items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
                             sample.subject === 'calculus'
-                              ? 'bg-indigo-50 text-indigo-700'
-                              : 'bg-slate-100 text-slate-700'
+                              ? 'bg-accent-soft text-accent'
+                              : 'bg-canvas text-ink/80 ring-1 ring-inset ring-ink/10'
                           }`}
                         >
                           {sample.badge}
                         </span>
-                        <span className="text-[11px] font-medium text-indigo-600 transition-transform group-hover:translate-x-0.5">
+                        <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
                           开始引导 →
                         </span>
                       </div>
-                      <h3 className="mt-2 text-xs font-semibold text-slate-900 sm:text-sm">
+                      <h3 className="mt-2 text-xs font-semibold text-ink sm:text-sm">
                         {sample.title}
                       </h3>
-                      <div className="mt-1.5 min-w-0 text-slate-700">
+                      <div className="mt-1.5 min-w-0 text-ink/90">
                         <MathMarkdown
                           content={sample.previewMarkdown}
                           className="text-[13px] leading-6"
@@ -2435,22 +2589,33 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     const shouldRenderQuizAfter =
                       anchorMatched &&
                       activeQuizState?.anchorMessageId === msg.id;
+                    const isFirstImgTarget = msg.id === firstImageMsgId;
+
+                    const msgNode = (
+                      <ChatMessageItem
+                        msg={msg}
+                        isRagExpanded={Boolean(expandedRagMsgIds[msg.id])}
+                        isCopied={copiedMsgId === msg.id}
+                        quizReady={activeQuizState?.status === 'ready'}
+                        isQuizGenerating={isQuizGeneratingForActive}
+                        isQuizTriggerDisabled={quizTriggerDisabled}
+                        onToggleRagExpand={handleToggleRagExpand}
+                        onOpenLightbox={handleOpenLightbox}
+                        onCopyMessage={handleCopyMessageCb}
+                        onManualCollectMessage={handleManualCollectMessage}
+                        onTriggerVariantQuiz={handleTriggerVariantQuizCb}
+                      />
+                    );
 
                     return (
                       <React.Fragment key={msg.id}>
-                        <ChatMessageItem
-                          msg={msg}
-                          isRagExpanded={Boolean(expandedRagMsgIds[msg.id])}
-                          isCopied={copiedMsgId === msg.id}
-                          quizReady={activeQuizState?.status === 'ready'}
-                          isQuizGenerating={isQuizGeneratingForActive}
-                          isQuizTriggerDisabled={quizTriggerDisabled}
-                          onToggleRagExpand={handleToggleRagExpand}
-                          onOpenLightbox={handleOpenLightbox}
-                          onCopyMessage={handleCopyMessageCb}
-                          onManualCollectMessage={handleManualCollectMessage}
-                          onTriggerVariantQuiz={handleTriggerVariantQuizCb}
-                        />
+                        {isFirstImgTarget ? (
+                          <div ref={firstImageMsgWrapperRef} className="min-w-0">
+                            {msgNode}
+                          </div>
+                        ) : (
+                          msgNode
+                        )}
                         {shouldRenderQuizAfter && renderQuizCardBlock()}
                       </React.Fragment>
                     );
@@ -2474,27 +2639,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           )}
                           onToggleExpand={handleToggleRagExpand}
                         />
-                        <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-slate-200/80 bg-white px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
+                        <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-ink/10 bg-surface/60 px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
                           <div className="mb-1.5 flex items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-indigo-600 text-[10px] font-bold text-white">
+                              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-accent text-[10px] font-bold text-white">
                                 SC
                               </span>
-                              <span className="text-xs font-semibold text-slate-700">
+                              <span className="text-xs font-semibold text-ink/85">
                                 苏格拉底助教
                               </span>
                               {activeStreamingDraft.isRemedial && (
-                                <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200/80">
+                                <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300">
                                   定向纠偏
                                 </span>
                               )}
-                              <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                              <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
                                 <Loader2 className="h-2.5 w-2.5 animate-spin" />
                                 生成中
                               </span>
                             </div>
                             {activeStreamingDraft.isDemo && (
-                              <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                              <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                                 演示剧本
                               </span>
                             )}
@@ -2508,12 +2673,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               />
                               <span
                                 aria-hidden="true"
-                                className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-indigo-500/80 align-middle"
+                                className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-accent/80 align-middle"
                               />
                             </div>
                           ) : (
-                            <div className="flex items-center gap-2 py-1 text-xs text-slate-500">
-                              <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                            <div className="flex items-center gap-2 py-1 text-xs text-muted">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                               <span>
                                 {activeStreamingDraft.isRemedial
                                   ? '正在针对所选误区生成定向纠偏…'
@@ -2533,12 +2698,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             {activeError && (
               <div
                 role="alert"
-                className="rounded-2xl border border-rose-200 bg-rose-50/95 p-3.5 text-xs text-rose-800 shadow-sm"
+                className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-800 shadow-sm dark:text-rose-200"
               >
                 <div className="flex items-start gap-2">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
                   <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-rose-900">本次请求未能完成</p>
+                    <p className="font-semibold text-rose-900 dark:text-rose-100">本次请求未能完成</p>
                     <p className="mt-1 leading-relaxed break-words">
                       {activeError.message}
                     </p>
@@ -2556,7 +2721,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         <button
                           type="button"
                           onClick={onOpenSettings}
-                          className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50"
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-canvas px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-500/10 dark:text-rose-300"
                         >
                           打开设置检查模型
                         </button>
@@ -2573,23 +2738,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       </main>
 
       {/* 底部固定输入栏 + 防卡死快捷操作栏（适配 375px 屏与安全区） */}
-      <footer className="sticky bottom-0 z-10 w-full border-t border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="safe-bottom relative mx-auto w-full max-w-3xl space-y-2 px-3 pt-2 sm:px-4">
+      <footer className="sticky bottom-0 z-20 w-full border-t border-ink/10 bg-canvas/95 backdrop-blur sm:rounded-b-[22px]">
+        <div className="safe-bottom relative mx-auto w-full max-w-3xl space-y-2 px-3 pt-2 sm:px-5">
           {/* 用户上滑浏览历史时，在输入栏右上方浮现轻巧「回到底部」悬浮按钮 */}
           {showScrollToBottom && activeSession.messages.length > 0 && (
-            <div className="pointer-events-none absolute right-3 -top-11 z-20 sm:right-4">
+            <div className="pointer-events-none absolute right-3 -top-11 z-20 sm:right-5">
               <button
                 type="button"
                 aria-label="回到底部"
                 onClick={handleScrollToBottomClick}
-                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/95 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur transition-all hover:border-indigo-300 hover:text-indigo-700"
+                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-ink/15 bg-canvas/95 px-3 py-1.5 text-xs font-semibold text-ink shadow-md backdrop-blur transition-all hover:border-accent/45 hover:text-accent"
               >
-                <ArrowDown className="h-3.5 w-3.5 text-indigo-600" />
+                <ArrowDown className="h-3.5 w-3.5 text-accent" />
                 <span>回到底部</span>
                 {isActiveSessionSending && (
                   <span
                     aria-hidden="true"
-                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-600"
+                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
                   />
                 )}
               </button>
@@ -2602,16 +2767,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               aria-live="polite"
               className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium ${
                 toastNotice.tone === 'emerald'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-amber-200 bg-amber-50 text-amber-800'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
               }`}
             >
               <div className="flex min-w-0 items-center gap-1.5">
                 <CheckCircle2
                   className={`h-3.5 w-3.5 shrink-0 ${
                     toastNotice.tone === 'emerald'
-                      ? 'text-emerald-600'
-                      : 'text-amber-600'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-600 dark:text-amber-400'
                   }`}
                 />
                 <span className="truncate">{toastNotice.text}</span>
@@ -2639,9 +2804,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     ? '先发出一道题目后可使用强提示'
                     : '获取当前步骤方法名与起手变形（不剧透答案）'
                 }
-                className="inline-flex items-center gap-1 rounded-xl border border-amber-200/90 bg-amber-50/90 px-2.5 py-1 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-45 dark:text-amber-300"
               >
-                <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                 <span>给个强提示</span>
               </button>
 
@@ -2654,9 +2819,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     ? '先发出一道题目后可查看当前步解析'
                     : '仅演示当前卡住的这一步，随后把下一步交给你'
                 }
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:border-indigo-200 hover:bg-indigo-50/70 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-surface/80 px-2.5 py-1 text-xs font-semibold text-ink/85 transition-colors hover:border-accent/35 hover:bg-accent-soft/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <StepForward className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                <StepForward className="h-3.5 w-3.5 shrink-0 text-accent" />
                 <span>看当前步解析</span>
               </button>
 
@@ -2670,12 +2835,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   }
                   onClick={() => void handleTriggerVariantQuiz()}
                   title="主动结束本题引导，生成一道同考点变式单选题检验掌握情况"
-                  className="inline-flex items-center gap-1 rounded-xl border border-indigo-200/90 bg-indigo-50/85 px-2.5 py-1 text-xs font-semibold text-indigo-700 transition-colors hover:bg-indigo-100/80 disabled:cursor-not-allowed disabled:opacity-45"
+                  className="inline-flex items-center gap-1 rounded-xl border border-accent/30 bg-accent-soft/75 px-2.5 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {isQuizGeneratingForActive ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-600" />
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
                   ) : (
-                    <ClipboardCheck className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                    <ClipboardCheck className="h-3.5 w-3.5 shrink-0 text-accent" />
                   )}
                   <span>完成本题 · 变式检测</span>
                 </button>
@@ -2683,7 +2848,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
 
             {sendingSessionId && sendingSessionId !== activeSession.id && (
-              <span className="text-[11px] font-medium text-indigo-600">
+              <span className="text-[11px] font-medium text-accent">
                 另一会话正在生成回复…
               </span>
             )}
@@ -2691,13 +2856,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
           {/* 贴图/压缩错误轻提示 */}
           {composerNotice && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-300">
               <span className="min-w-0 truncate">{composerNotice}</span>
               <button
                 type="button"
                 aria-label="关闭提示"
                 onClick={() => setComposerNotice(null)}
-                className="shrink-0 rounded p-0.5 hover:bg-rose-100"
+                className="shrink-0 rounded p-0.5 hover:bg-rose-500/15"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -2706,10 +2871,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
           {/* 待发压缩图片预览条 */}
           {(isCompressingImage || pendingImage) && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50 p-2">
+            <div className="flex items-center gap-2.5 rounded-xl border border-ink/10 bg-surface p-2">
               {isCompressingImage ? (
-                <div className="flex items-center gap-2 px-1 py-1 text-xs text-slate-600">
-                  <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+                <div className="flex items-center gap-2 px-1 py-1 text-xs text-muted">
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" />
                   <span>正在白底压缩题目截图…</span>
                 </div>
               ) : (
@@ -2723,7 +2888,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           assetId: null
                         })
                       }
-                      className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white"
+                      className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-ink/15 bg-white"
                       title="点击放大预览待发截图"
                     >
                       <img
@@ -2733,10 +2898,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       />
                     </button>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium text-slate-800">
+                      <p className="truncate text-xs font-medium text-ink">
                         已就绪 · 可直接点发送或补充说明
                       </p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-muted">
                         {pendingImage.width}×{pendingImage.height} · 约{' '}
                         {formatByteSize(pendingImage.approxBytes)}（JPEG 已压缩）
                       </p>
@@ -2745,7 +2910,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       type="button"
                       aria-label="移除待发送图片"
                       onClick={() => setPendingImage(null)}
-                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-600"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -2764,7 +2929,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           />
 
           {/* 主输入栏 */}
-          <div className="flex items-end gap-1.5 rounded-2xl border border-slate-200 bg-slate-50/80 px-2 py-2 transition-colors focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-600/15 sm:gap-2 sm:px-2.5">
+          <div className="flex items-end gap-1.5 rounded-2xl border border-ink/15 bg-surface/80 px-2 py-2 transition-colors focus-within:border-accent focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/15 sm:gap-2 sm:px-2.5">
             <input
               ref={fileInputRef}
               type="file"
@@ -2778,7 +2943,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               title="上传题目图片（也支持在输入框直接 Ctrl+V 粘贴截图）"
               disabled={isCompressingImage || isSendingAny}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
             >
               <ImagePlus className="h-4 w-4" />
             </button>
@@ -2793,8 +2958,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               onClick={handleToggleSymbolBar}
               className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
                 symbolBarOpen
-                  ? 'bg-indigo-100 text-indigo-700'
-                  : 'text-slate-500 hover:bg-slate-200/70 hover:text-indigo-600'
+                  ? 'bg-accent-soft text-accent'
+                  : 'text-muted hover:bg-ink/5 hover:text-accent'
               }`}
             >
               <Sigma className="h-4 w-4" />
@@ -2838,7 +3003,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 }
               }}
               placeholder="输入题目、你的思路，或 Ctrl+V 粘贴题目截图…"
-              className="max-h-28 min-w-0 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              className="max-h-28 min-w-0 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-ink placeholder:text-muted/70 focus:outline-none"
             />
 
             {showStopButton ? (
@@ -2857,7 +3022,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 aria-label="发送消息"
                 disabled={!canSend}
                 onClick={() => void handleSendMessage()}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-ink/10 disabled:text-muted"
               >
                 {isActiveSessionSending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />

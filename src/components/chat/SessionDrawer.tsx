@@ -106,23 +106,23 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="session-drawer-title"
-      className="fixed inset-0 z-40 flex items-end justify-center bg-slate-900/40 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-black/45 backdrop-blur-[1px] sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-slate-200/80 bg-slate-50 shadow-xl sm:rounded-2xl"
+        className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-ink/15 bg-frame text-ink shadow-xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 顶栏 */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-ink/10 bg-canvas px-4 py-3">
           <div className="min-w-0">
             <h2
               id="session-drawer-title"
-              className="truncate text-base font-semibold text-slate-900"
+              className="truncate text-base font-semibold text-ink"
             >
               主题会话管理
             </h2>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-muted">
               按知识点分主题保存，支持双学科独立引导上下文
             </p>
           </div>
@@ -130,7 +130,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
             type="button"
             aria-label="关闭会话抽屉"
             onClick={onClose}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-ink"
           >
             <X className="h-4 w-4" />
           </button>
@@ -141,10 +141,10 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
           {/* 新建会话表单 */}
           <form
             onSubmit={handleCreateSubmit}
-            className="rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm"
+            className="rounded-2xl border border-ink/10 bg-canvas p-3.5 shadow-sm"
           >
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-              <Plus className="h-4 w-4 text-indigo-600" />
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <Plus className="h-4 w-4 text-accent" />
               <span>新建解题主题</span>
             </div>
 
@@ -158,8 +158,8 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                     onClick={() => setNewSubject(subjectKey)}
                     className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-all ${
                       isSelected
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-700 ring-1 ring-indigo-600/20'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                        ? 'border-accent bg-accent-soft text-accent ring-1 ring-accent/25'
+                        : 'border-ink/15 bg-surface/60 text-muted hover:bg-surface hover:text-ink'
                     }`}
                   >
                     {SUBJECT_LABELS[subjectKey].full}
@@ -179,11 +179,11 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                     ? '主题名（选填，如：分部积分 / 洛必达极限）'
                     : '主题名（选填，如：实对称对角化 / 矩阵证明）'
                 }
-                className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+                className="min-w-0 flex-1 rounded-xl border border-ink/15 bg-surface/70 px-3 py-2 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
               />
               <button
                 type="submit"
-                className="shrink-0 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 sm:text-sm"
+                className="shrink-0 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover sm:text-sm"
               >
                 新建
               </button>
@@ -193,10 +193,10 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
           {/* 历史会话列表 */}
           <section className="space-y-2">
             <div className="flex items-center justify-between px-1">
-              <span className="text-xs font-semibold text-slate-700">
+              <span className="text-xs font-semibold text-ink/85">
                 全部会话（{sortedSessions.length}）
               </span>
-              <span className="text-[11px] text-slate-400">仅保存在本机浏览器</span>
+              <span className="text-[11px] text-muted">仅保存在本机浏览器</span>
             </div>
 
             <div className="space-y-2">
@@ -212,8 +212,8 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                     key={session.id}
                     className={`flex items-center gap-2 rounded-2xl border p-2.5 transition-all ${
                       isActive
-                        ? 'border-indigo-600/80 bg-indigo-50/50 shadow-sm'
-                        : 'border-slate-200/80 bg-white hover:border-slate-300'
+                        ? 'border-accent/70 bg-accent-soft/55 shadow-sm'
+                        : 'border-ink/10 bg-canvas hover:border-ink/25'
                     }`}
                   >
                     {isEditing ? (
@@ -227,8 +227,8 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                         <span
                           className={`inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
                             session.subject === 'calculus'
-                              ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80'
-                              : 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200/80'
+                              ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
+                              : 'bg-surface text-ink/80 ring-1 ring-inset ring-ink/15'
                           }`}
                         >
                           {SUBJECT_LABELS[session.subject].short}
@@ -246,13 +246,13 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                           autoFocus
                           maxLength={40}
                           aria-label="编辑会话标题"
-                          className="min-w-0 flex-1 rounded-xl border border-indigo-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+                          className="min-w-0 flex-1 rounded-xl border border-accent/40 bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
                         />
                         <button
                           type="submit"
                           aria-label="保存重命名"
                           title="保存标题"
-                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white transition-colors hover:bg-indigo-700"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-white transition-colors hover:bg-accent-hover"
                         >
                           <Check className="h-4 w-4" />
                         </button>
@@ -261,7 +261,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                           aria-label="取消重命名"
                           title="取消"
                           onClick={handleCancelRename}
-                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-ink"
                         >
                           <X className="h-4 w-4" />
                         </button>
@@ -279,8 +279,8 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                           <span
                             className={`mt-0.5 inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
                               session.subject === 'calculus'
-                                ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80'
-                                : 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200/80'
+                                ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
+                                : 'bg-surface text-ink/80 ring-1 ring-inset ring-ink/15'
                             }`}
                           >
                             {SUBJECT_LABELS[session.subject].short}
@@ -288,24 +288,24 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
 
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
-                              <p className="truncate text-xs font-semibold text-slate-900 sm:text-sm">
+                              <p className="truncate text-xs font-semibold text-ink sm:text-sm">
                                 {session.title}
                               </p>
                               {isActive && (
-                                <Check className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                                <Check className="h-3.5 w-3.5 shrink-0 text-accent" />
                               )}
                             </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted">
                               <span className="inline-flex items-center gap-1">
-                                <MessageSquare className="h-3 w-3 text-slate-400" />
+                                <MessageSquare className="h-3 w-3 text-muted" />
                                 {session.messages.length} 条消息
                               </span>
                               <span>{formatShortTime(session.updatedAt)}</span>
                               {isGenerating && (
-                                <span className="font-medium text-indigo-600">生成中…</span>
+                                <span className="font-medium text-accent">生成中…</span>
                               )}
                               {isFinished && !isGenerating && (
-                                <span className="font-medium text-emerald-600">引导完成</span>
+                                <span className="font-medium text-emerald-600 dark:text-emerald-400">引导完成</span>
                               )}
                             </div>
                           </div>
@@ -317,7 +317,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                             aria-label={`重命名会话：${session.title}`}
                             title="重命名会话"
                             onClick={() => handleStartRename(session)}
-                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-indigo-50 hover:text-indigo-600"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-accent-soft hover:text-accent"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
@@ -326,7 +326,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                             aria-label={`删除会话：${session.title}`}
                             title="删除会话"
                             onClick={() => onDeleteSession(session.id)}
-                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-rose-500/15 hover:text-rose-600"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -341,11 +341,11 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
         </div>
 
         {/* 底栏安全区 */}
-        <div className="safe-bottom flex shrink-0 justify-end border-t border-slate-200/80 bg-white px-4 pt-2.5">
+        <div className="safe-bottom flex shrink-0 justify-end border-t border-ink/10 bg-canvas px-4 pt-2.5">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+            className="rounded-xl border border-ink/15 bg-surface px-4 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-ink/5"
           >
             关闭
           </button>

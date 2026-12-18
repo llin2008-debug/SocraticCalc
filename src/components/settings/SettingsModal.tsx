@@ -326,23 +326,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[1px] sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-slate-200/80 bg-slate-50 shadow-xl sm:rounded-2xl"
+        className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-ink/15 bg-frame text-ink shadow-xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 弹窗顶栏 */}
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-white px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-ink/10 bg-canvas px-4 py-3">
           <div className="min-w-0">
             <h2
               id="settings-modal-title"
-              className="truncate text-base font-semibold text-slate-900"
+              className="truncate text-base font-semibold text-ink"
             >
               模型与引导设置
             </h2>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-muted">
               所有配置仅保存在本机浏览器 localStorage
             </p>
           </div>
@@ -350,7 +350,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             aria-label="关闭设置"
             onClick={onClose}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-ink"
           >
             <X className="h-4 w-4" />
           </button>
@@ -359,13 +359,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* 可滚动主体三区块 */}
         <div className="flex-1 space-y-3.5 overflow-y-auto px-3.5 py-3.5 sm:px-4 sm:py-4">
           {/* 区块 1：模型接口配置（通用 OpenAI 兼容） */}
-          <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+          <section className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
                   <PlugZap className="h-4 w-4" />
                 </span>
-                <h3 className="text-sm font-semibold text-slate-900">
+                <h3 className="text-sm font-semibold text-ink">
                   模型接口配置（OpenAI 兼容）
                 </h3>
               </div>
@@ -373,7 +373,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* 快捷预设填入 */}
             <div className="mt-3">
-              <p className="mb-1.5 text-xs font-medium text-slate-600">
+              <p className="mb-1.5 text-xs font-medium text-ink/80">
                 一键填入常用接口预设
               </p>
               <div className="grid grid-cols-3 gap-1.5">
@@ -386,8 +386,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onClick={() => handleSelectProviderPreset(preset.id)}
                       className={`rounded-xl border px-2 py-2 text-center text-xs font-medium transition-colors ${
                         isActive
-                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                          ? 'border-accent bg-accent-soft text-accent'
+                          : 'border-ink/15 bg-surface/60 text-muted hover:bg-surface hover:text-ink'
                       }`}
                       title={preset.label}
                     >
@@ -397,7 +397,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 })}
               </div>
               {activePresetMeta && (
-                <p className="mt-1.5 text-[11px] text-slate-500">
+                <p className="mt-1.5 text-[11px] text-muted">
                   {activePresetMeta.hint}
                 </p>
               )}
@@ -408,7 +408,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div>
                 <label
                   htmlFor="settings-base-url"
-                  className="mb-1 block text-xs font-medium text-slate-700"
+                  className="mb-1 block text-xs font-medium text-ink/85"
                 >
                   Base URL
                 </label>
@@ -424,14 +424,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   placeholder="https://generativelanguage.googleapis.com/v1beta/openai/"
                   autoComplete="off"
                   spellCheck={false}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+                  className="w-full rounded-xl border border-ink/15 bg-surface/65 px-3 py-2 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="settings-api-key"
-                  className="mb-1 block text-xs font-medium text-slate-700"
+                  className="mb-1 block text-xs font-medium text-ink/85"
                 >
                   API Key
                 </label>
@@ -444,13 +444,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     placeholder="填写你的 API Key（仅存本机）"
                     autoComplete="off"
                     spellCheck={false}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2 pl-3 pr-10 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+                    className="w-full rounded-xl border border-ink/15 bg-surface/65 py-2 pl-3 pr-10 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
                   />
                   <button
                     type="button"
                     aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
                     onClick={() => setShowApiKey((prev) => !prev)}
-                    className="absolute inset-y-0 right-1.5 my-auto inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-200/70 hover:text-slate-800"
+                    className="absolute inset-y-0 right-1.5 my-auto inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-ink/10 hover:text-ink"
                   >
                     {showApiKey ? (
                       <EyeOff className="h-4 w-4" />
@@ -459,8 +459,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     )}
                   </button>
                 </div>
-                <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-500">
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <p className="mt-1 flex items-center gap-1 text-[11px] text-muted">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <span>密钥仅存当前浏览器本地，通过 /api/chat 透传不落盘。</span>
                 </p>
               </div>
@@ -468,7 +468,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div>
                 <label
                   htmlFor="settings-model-name"
-                  className="mb-1 block text-xs font-medium text-slate-700"
+                  className="mb-1 block text-xs font-medium text-ink/85"
                 >
                   Model Name
                 </label>
@@ -480,16 +480,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   placeholder="例如 gemini-4-hydrogen 或 deepseek-flash"
                   autoComplete="off"
                   spellCheck={false}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+                  className="w-full rounded-xl border border-ink/15 bg-surface/65 px-3 py-2 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
                 />
-                <p className="mt-1 text-[11px] text-slate-500">
+                <p className="mt-1 text-[11px] text-muted">
                   模型名随官方迭代更新，若测连报 404 可手动替换为最新模型 ID
                 </p>
               </div>
 
               {/* 折叠高级配置：自定义代理基址（不改动冻结设置类型，供 Capacitor 原生打包使用） */}
-              <details className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2">
-                <summary className="cursor-pointer select-none text-xs font-medium text-slate-600">
+              <details className="rounded-xl border border-ink/10 bg-surface/70 px-3 py-2">
+                <summary className="cursor-pointer select-none text-xs font-medium text-muted">
                   高级：自定义转发代理基址（Web/PWA 留空即可）
                 </summary>
                 <div className="mt-2 space-y-2">
@@ -504,18 +504,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       placeholder="留空走同源 /api/chat；APK 可填 https://your-domain.vercel.app"
                       autoComplete="off"
                       spellCheck={false}
-                      className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/15"
+                      className="min-w-0 flex-1 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15"
                     />
                     <button
                       type="button"
                       onClick={handleSaveProxyBaseUrl}
-                      className="shrink-0 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100"
+                      className="shrink-0 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-surface"
                     >
                       保存
                     </button>
                   </div>
                   {proxyBaseSavedTip && (
-                    <p className="text-[11px] text-slate-600">{proxyBaseSavedTip}</p>
+                    <p className="text-[11px] text-muted">{proxyBaseSavedTip}</p>
                   )}
                 </div>
               </details>
@@ -527,7 +527,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={handleTestConnection}
                 disabled={testing}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-65 sm:text-sm"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-3.5 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-65 sm:text-sm"
               >
                 {testing ? (
                   <>
@@ -544,22 +544,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   role="status"
                   className={`rounded-xl border px-3 py-2.5 text-xs leading-relaxed ${
                     testResult.ok
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                      : 'border-rose-200 bg-rose-50 text-rose-800'
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                      : 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200'
                   }`}
                 >
                   <div className="flex items-start gap-2">
                     {testResult.ok ? (
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                     ) : (
-                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
                     )}
                     <div className="min-w-0 flex-1">
                       <p className="font-medium break-words">{testResult.message}</p>
 
                       {testResult.ok && settings.modelConfig.demoMode && (
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200/70 pt-2">
-                          <span className="text-[11px] text-emerald-700">
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-500/20 pt-2">
+                          <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
                             当前仍处于免 Key 演示模式，可直接切换：
                           </span>
                           <button
@@ -573,7 +573,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )}
 
                       {testResult.ok && !settings.modelConfig.demoMode && (
-                        <p className="mt-1 text-[11px] text-emerald-700">
+                        <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-300">
                           已启用真实模型接口，可直接开始苏格拉底对话。
                         </p>
                       )}
@@ -585,12 +585,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* 区块 2：回答语气与防剧透边界 */}
-          <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+          <section className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
                 <MessageSquareHeart className="h-4 w-4" />
               </span>
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-sm font-semibold text-ink">
                 回答语气与防剧透边界
               </h3>
             </div>
@@ -605,18 +605,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => handleSelectTone(tone.id)}
                     className={`rounded-xl border p-2.5 text-left transition-all ${
                       isActive
-                        ? 'border-indigo-600 bg-indigo-50/70 text-indigo-900 ring-1 ring-indigo-600/20'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        ? 'border-accent bg-accent-soft/70 text-ink ring-1 ring-accent/25'
+                        : 'border-ink/15 bg-surface/55 text-ink/85 hover:bg-surface'
                     }`}
                   >
                     <p
                       className={`text-xs font-semibold ${
-                        isActive ? 'text-indigo-700' : 'text-slate-900'
+                        isActive ? 'text-accent' : 'text-ink'
                       }`}
                     >
                       {tone.label}
                     </p>
-                    <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
+                    <p className="mt-0.5 text-[11px] leading-snug text-muted">
                       {tone.description}
                     </p>
                   </button>
@@ -629,15 +629,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="mb-1 flex items-center justify-between gap-2">
                 <label
                   htmlFor="settings-custom-tone"
-                  className="text-xs font-medium text-slate-700"
+                  className="text-xs font-medium text-ink/85"
                 >
                   自定义语气补充（可选）
                 </label>
                 <span
                   className={`text-[11px] font-medium tabular-nums ${
                     customNoteLength >= MAX_CUSTOM_TONE_LENGTH
-                      ? 'text-amber-600'
-                      : 'text-slate-400'
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-muted'
                   }`}
                 >
                   {customNoteLength}/{MAX_CUSTOM_TONE_LENGTH}
@@ -652,12 +652,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onCompositionEnd={handleCompositionEnd}
                 onBlur={handleCustomNoteBlur}
                 placeholder="例如：多用生活类比，公式先说清楚变量含义"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+                className="w-full rounded-xl border border-ink/15 bg-surface/65 px-3 py-2 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
               />
             </div>
 
-            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-200/80 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
-              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
               <span>
                 <strong>防剧透铁律优先级高于语气设定</strong>
                 ：此处仅调整表达口吻；即使填写“直接给答案”，系统仍只分步引导而不越界剧透。
@@ -666,16 +666,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* 区块 3：运行与检索偏好 */}
-          <section className="divide-y divide-slate-100 rounded-2xl border border-slate-200/80 bg-white px-4 py-1 shadow-sm">
+          <section className="divide-y divide-ink/10 rounded-2xl border border-ink/10 bg-canvas px-4 py-1 shadow-sm">
             <div className="flex items-center justify-between gap-3 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                  <p className="text-xs font-semibold text-slate-900">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <p className="text-xs font-semibold text-ink">
                     免 Key 演示模式
                   </p>
                 </div>
-                <p className="mt-0.5 text-[11px] text-slate-500">
+                <p className="mt-0.5 text-[11px] text-muted">
                   与顶栏开关实时同步，开启后无需填 Key 即可演练全部流程
                 </p>
               </div>
@@ -693,7 +693,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                   settings.modelConfig.demoMode
                     ? 'justify-end bg-emerald-500'
-                    : 'justify-start bg-slate-300'
+                    : 'justify-start bg-ink/25'
                 }`}
               >
                 <span className="h-5 w-5 rounded-full bg-white shadow-sm" />
@@ -703,12 +703,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="flex items-center justify-between gap-3 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <BookMarked className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                  <p className="text-xs font-semibold text-slate-900">
+                  <BookMarked className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <p className="text-xs font-semibold text-ink">
                     对话时关联本地真题库（RAG）
                   </p>
                 </div>
-                <p className="mt-0.5 text-[11px] text-slate-500">
+                <p className="mt-0.5 text-[11px] text-muted">
                   自动检索高数/线代高频真题思路作为溯源提示（不剧透解答）
                 </p>
               </div>
@@ -725,8 +725,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                   settings.enableRag
-                    ? 'justify-end bg-indigo-600'
-                    : 'justify-start bg-slate-300'
+                    ? 'justify-end bg-accent'
+                    : 'justify-start bg-ink/25'
                 }`}
               >
                 <span className="h-5 w-5 rounded-full bg-white shadow-sm" />
@@ -735,16 +735,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* 区块 4：本地 IndexedDB 全量备份与恢复（强制排除 apiKey） */}
-          <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+          <section className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
                 <Database className="h-4 w-4" />
               </span>
               <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-slate-900">
+                <h3 className="text-sm font-semibold text-ink">
                   本地数据与全量备份（IndexedDB）
                 </h3>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-muted">
                   包含对话记录、题目图片、真题库与错题本；导出默认强制排除 API Key
                 </p>
               </div>
@@ -763,7 +763,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 disabled={backupBusy}
                 onClick={() => void handleExportBackup()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {backupBusy ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -777,7 +777,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 disabled={backupBusy}
                 onClick={() => backupFileInputRef.current?.click()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-ink/15 bg-surface/70 px-3 py-2 text-xs font-semibold text-ink transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Upload className="h-3.5 w-3.5" />
                 <span>导入备份恢复</span>
@@ -785,9 +785,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             {pendingRestore && (
-              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/90 p-3 text-xs text-amber-900">
+              <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
                 <p className="font-semibold">确认覆盖恢复以下备份数据？</p>
-                <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
+                <p className="mt-1 text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
                   备份时间：{pendingRestore.summary.exportedAt.slice(0, 19).replace('T', ' ')} · 版本 v{pendingRestore.summary.schemaVersion}
                   <br />
                   包含：{pendingRestore.summary.sessionCount} 个会话、{pendingRestore.summary.assetCount} 张图片、{pendingRestore.summary.examSetCount} 套整卷、{pendingRestore.summary.questionCount} 道切题、{pendingRestore.summary.ragDocCount} 份真题、{pendingRestore.summary.mistakeCount} 条错题（将保留本机当前 API Key）。
@@ -805,7 +805,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     disabled={backupBusy}
                     onClick={() => setPendingRestore(null)}
-                    className="rounded-lg border border-amber-200 bg-white px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100/60"
+                    className="rounded-lg border border-amber-500/30 bg-canvas px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-500/15 dark:text-amber-300"
                   >
                     取消
                   </button>
@@ -818,10 +818,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 role="status"
                 className={`mt-3 rounded-xl border px-3 py-2 text-xs leading-relaxed ${
                   backupNotice.tone === 'emerald'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
                     : backupNotice.tone === 'rose'
-                      ? 'border-rose-200 bg-rose-50 text-rose-800'
-                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                      ? 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200'
                 }`}
               >
                 {backupNotice.text}
@@ -831,14 +831,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* 弹窗底栏 */}
-        <div className="safe-bottom flex shrink-0 items-center justify-between gap-3 border-t border-slate-200/80 bg-white px-4 pt-3">
-          <span className="text-[11px] text-slate-500">
+        <div className="safe-bottom flex shrink-0 items-center justify-between gap-3 border-t border-ink/10 bg-canvas px-4 pt-3">
+          <span className="text-[11px] text-muted">
             修改已自动保存至本机浏览器
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 sm:text-sm"
+            className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover sm:text-sm"
           >
             完成
           </button>

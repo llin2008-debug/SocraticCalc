@@ -381,10 +381,10 @@ export const MathSymbolBar: React.FC<MathSymbolBarProps> = ({
     <div
       role="toolbar"
       aria-label="数学符号快捷输入条"
-      className="flex min-w-0 items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/90 px-2 py-1"
+      className="flex min-w-0 items-center gap-1.5 rounded-xl border border-ink/10 bg-surface/85 px-2 py-1"
     >
-      <span className="hidden shrink-0 items-center gap-1 text-[10px] font-semibold text-slate-500 sm:inline-flex">
-        <Sigma className="h-3 w-3 text-indigo-600" />
+      <span className="hidden shrink-0 items-center gap-1 text-[10px] font-semibold text-muted sm:inline-flex">
+        <Sigma className="h-3 w-3 text-accent" />
         公式
       </span>
 
@@ -395,10 +395,10 @@ export const MathSymbolBar: React.FC<MathSymbolBarProps> = ({
             {groupIdx > 0 && (
               <span
                 aria-hidden="true"
-                className="mx-0.5 h-4 w-px shrink-0 bg-slate-200"
+                className="mx-0.5 h-4 w-px shrink-0 bg-ink/15"
               />
             )}
-            <span className="hidden shrink-0 rounded bg-slate-200/70 px-1 py-0.5 text-[10px] font-medium text-slate-600 md:inline-block">
+            <span className="hidden shrink-0 rounded bg-ink/10 px-1 py-0.5 text-[10px] font-medium text-muted md:inline-block">
               {group.label}
             </span>
             {group.items.map((item) => (
@@ -416,7 +416,7 @@ export const MathSymbolBar: React.FC<MathSymbolBarProps> = ({
                   pointerOriginRef.current = null;
                 }}
                 onClick={(e) => handleClick(e, item)}
-                className="inline-flex h-7 shrink-0 select-none items-center justify-center rounded-lg border border-slate-200/90 bg-white px-2 font-mono text-xs font-medium text-slate-700 shadow-sm transition-colors hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700 active:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex h-7 shrink-0 select-none items-center justify-center rounded-lg border border-ink/15 bg-canvas px-2 font-mono text-xs font-medium text-ink shadow-sm transition-colors hover:border-accent/45 hover:bg-accent-soft/75 hover:text-accent active:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {item.label}
               </button>
@@ -433,7 +433,7 @@ export const MathSymbolBar: React.FC<MathSymbolBarProps> = ({
           title="收起符号条"
           onMouseDown={(e) => e.preventDefault()}
           onClick={onCollapse}
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700"
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/10 hover:text-ink"
         >
           <ChevronDown className="h-3.5 w-3.5" />
         </button>

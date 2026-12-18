@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
+import { APPEARANCE_CHANGE_EVENT } from '../../lib/theme/appearanceStorage';
 
 interface MathMarkdownProps {
   content: string;
@@ -633,11 +634,20 @@ const DisplayMathBlock: React.FC<React.HTMLAttributes<HTMLSpanElement>> = ({
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(measure);
       observer.observe(el);
+      if (el.firstElementChild) {
+        observer.observe(el.firstElementChild);
+      }
     }
+
+    const handleAppearanceChange = () => {
+      window.requestAnimationFrame(measure);
+    };
+    window.addEventListener(APPEARANCE_CHANGE_EVENT, handleAppearanceChange);
 
     return () => {
       window.cancelAnimationFrame(rafId);
       observer?.disconnect();
+      window.removeEventListener(APPEARANCE_CHANGE_EVENT, handleAppearanceChange);
     };
   }, [children]);
 
@@ -669,11 +679,11 @@ const DisplayMathBlock: React.FC<React.HTMLAttributes<HTMLSpanElement>> = ({
         <>
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-white via-white/85 to-transparent"
+            className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-canvas via-canvas/85 to-transparent"
           />
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute right-1 bottom-1 rounded-md border border-slate-200/80 bg-white/95 px-1.5 py-0.5 text-[10px] font-medium leading-none text-slate-500 shadow-sm select-none"
+            className="pointer-events-none absolute right-1 bottom-1 rounded-md border border-ink/15 bg-canvas/95 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted shadow-sm select-none"
           >
             ↔ 左右滑动
           </span>
@@ -730,7 +740,7 @@ const MathMarkdownInner: React.FC<MathMarkdownProps> = ({
       data-streaming={isStreaming ? 'true' : undefined}
     >
       <div
-        className={`min-w-0 max-w-full break-words text-[15px] leading-7 text-slate-800 [&_p+p]:mt-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[13px] [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:border [&_pre]:border-slate-200/80 [&_pre]:bg-slate-50 [&_pre]:px-3 [&_pre]:py-2 [&_pre]:text-xs [&_pre]:leading-6 [&_pre]:text-slate-600 [&_pre_code]:bg-transparent [&_pre_code]:p-0 ${className}`}
+        className={`math-prose min-w-0 max-w-full break-words leading-7 text-ink [&_p+p]:mt-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-surface [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[13px] [&_code]:text-ink [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:border [&_pre]:border-ink/10 [&_pre]:bg-surface [&_pre]:px-3 [&_pre]:py-2 [&_pre]:text-xs [&_pre]:leading-6 [&_pre]:text-ink/90 [&_pre_code]:bg-transparent [&_pre_code]:p-0 ${className}`}
       >
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}

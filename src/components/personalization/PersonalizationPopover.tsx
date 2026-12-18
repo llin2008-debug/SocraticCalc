@@ -1,0 +1,438 @@
+import React, { useEffect, useRef } from 'react';
+import {
+  Check,
+  Layers,
+  Palette,
+  Puzzle,
+  RotateCcw,
+  Type,
+  X
+} from 'lucide-react';
+import {
+  BUILTIN_THEME_PRESETS,
+  DEFAULT_APPEARANCE_CONFIG,
+  resolveAppearanceTheme
+} from '../../lib/theme/appearanceStorage';
+import type {
+  AppearanceConfig,
+  CustomThemeColors,
+  ProseFontWeight,
+  ThemePresetDefinition
+} from '../../types/personalization';
+
+export interface PersonalizationPopoverProps {
+  open: boolean;
+  appearance: AppearanceConfig;
+  customThemes?: ThemePresetDefinition[];
+  onChange: (next: AppearanceConfig) => void;
+  onClose: () => void;
+  onOpenPluginManager?: () => void;
+}
+
+const FONT_WEIGHT_OPTIONS: ReadonlyArray<{
+  value: ProseFontWeight;
+  label: string;
+}> = [
+  { value: 400, label: '常规 400' },
+  { value: 500, label: '适中 500' },
+  { value: 600, label: '偏粗 600' }
+];
+
+const COLOR_PICKER_FIELDS: ReadonlyArray<{
+  key: keyof CustomThemeColors;
+  label: string;
+}> = [
+  { key: 'frame', label: '外框底色' },
+  { key: 'canvas', label: '画布背景' },
+  { key: 'ink', label: '正文墨色' },
+  { key: 'accent', label: '主强调色' }
+];
+
+export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
+  open,
+  appearance,
+  customThemes = [],
+  onChange,
+  onClose,
+  onOpenPluginManager
+}) => {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('[data-personalization-trigger="true"]')) {
+        return;
+      }
+      if (panelRef.current && !panelRef.current.contains(target)) {
+        onClose();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const allThemes = [...BUILTIN_THEME_PRESETS, ...customThemes];
+  const resolved = resolveAppearanceTheme(appearance, customThemes);
+  const hasCustomColors = Object.keys(appearance.customColors ?? {}).length > 0;
+
+  const handleSelectTheme = (themeId: string) => {
+    onChange({
+      ...appearance,
+      themeId,
+      customColors: {}
+    });
+  };
+
+  const handleCustomColorChange = (
+    key: keyof CustomThemeColors,
+    hex: string
+  ) => {
+    onChange({
+      ...appearance,
+      customColors: {
+        ...appearance.customColors,
+        [key]: hex
+      }
+    });
+  };
+
+  return (
+    <>
+      {/* 移动端半透明遮罩 */}
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] sm:hidden"
+      />
+
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="个性化外观与插件设置"
+        className="fixed inset-x-3 bottom-3 z-50 flex max-h-[82dvh] flex-col overflow-hidden rounded-2xl border border-ink/15 bg-canvas text-ink shadow-2xl sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-[58px] sm:w-[376px]"
+      >
+        {/* 顶栏 */}
+        <div className="flex shrink-0 items-center justify-between border-b border-ink/10 bg-surface/65 px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <Palette className="h-4 w-4 text-accent" />
+            <h2 className="text-sm font-semibold text-ink">个性化与外观</h2>
+          </div>
+          <button
+            type="button"
+            aria-label="关闭个性化面板"
+            onClick={onClose}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-ink/5 hover:text-ink"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* 主体内容 */}
+        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3.5 text-xs">
+          {/* 1. 主题预设（4 套内置 + 自定义 theme 插件） */}
+          <section className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-ink">主题色板</span>
+              <span className="text-[11px] text-muted">
+                {resolved.mode === 'dark' ? '深色护眼' : '浅色书卷'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {allThemes.map((preset) => {
+                const isSelected = appearance.themeId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-theme-preset={preset.id}
+                    onClick={() => handleSelectTheme(preset.id)}
+                    className={`flex items-start gap-2 rounded-xl border p-2 text-left transition-all ${
+                      isSelected
+                        ? 'border-accent bg-accent-soft/65 ring-1 ring-accent/30'
+                        : 'border-ink/10 bg-surface/50 hover:border-ink/25 hover:bg-surface'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-black/15 shadow-inner"
+                      style={{ backgroundColor: preset.colors.canvas }}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: preset.colors.accent }}
+                      />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate font-semibold text-ink">
+                          {preset.name}
+                        </span>
+                        {isSelected && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-accent" />
+                        )}
+                      </div>
+                      <p className="mt-0.5 truncate text-[10px] text-muted">
+                        {preset.isCustomPlugin
+                          ? '自定义主题插件'
+                          : preset.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 自定义颜色微调 */}
+            <div className="rounded-xl border border-ink/10 bg-surface/45 p-2.5">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-medium text-muted">
+                  自定义调色（实时预览）
+                </span>
+                {hasCustomColors && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChange({ ...appearance, customColors: {} })
+                    }
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent-soft"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    <span>重置配色</span>
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {COLOR_PICKER_FIELDS.map((field) => {
+                  const currentVal = resolved.colors[field.key];
+                  return (
+                    <label
+                      key={field.key}
+                      className="flex cursor-pointer flex-col items-center gap-1"
+                    >
+                      <input
+                        type="color"
+                        aria-label={field.label}
+                        value={currentVal}
+                        onChange={(e) =>
+                          handleCustomColorChange(field.key, e.target.value)
+                        }
+                        className="h-7 w-full cursor-pointer rounded-lg border border-ink/15 bg-transparent p-0.5"
+                      />
+                      <span className="text-[10px] text-muted">
+                        {field.label}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* 2. 排版与数学公式缩放 */}
+          <section className="space-y-2.5 border-t border-ink/10 pt-3">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 font-semibold text-ink">
+                <Type className="h-3.5 w-3.5 text-accent" />
+                <span>数理阅读排版</span>
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({
+                    ...appearance,
+                    fontSize: DEFAULT_APPEARANCE_CONFIG.fontSize,
+                    fontWeight: DEFAULT_APPEARANCE_CONFIG.fontWeight,
+                    katexScale: DEFAULT_APPEARANCE_CONFIG.katexScale,
+                    fontStyle: DEFAULT_APPEARANCE_CONFIG.fontStyle
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-muted hover:bg-ink/5 hover:text-ink"
+              >
+                <RotateCcw className="h-2.5 w-2.5" />
+                <span>恢复默认</span>
+              </button>
+            </div>
+
+            {/* 正文字号 */}
+            <div>
+              <div className="mb-1 flex items-center justify-between text-[11px]">
+                <span className="text-muted">正文字号</span>
+                <span className="font-mono font-semibold tabular-nums text-ink">
+                  {appearance.fontSize}px
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="正文字号"
+                min={14}
+                max={20}
+                step={1}
+                value={appearance.fontSize}
+                onChange={(e) =>
+                  onChange({ ...appearance, fontSize: Number(e.target.value) })
+                }
+                className="w-full accent-[rgb(var(--color-accent))]"
+              />
+            </div>
+
+            {/* 正文字重 */}
+            <div>
+              <span className="mb-1 block text-[11px] text-muted">
+                正文字重
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {FONT_WEIGHT_OPTIONS.map((opt) => {
+                  const active = appearance.fontWeight === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      data-font-weight={opt.value}
+                      onClick={() =>
+                        onChange({ ...appearance, fontWeight: opt.value })
+                      }
+                      className={`rounded-xl border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'border-accent bg-accent-soft text-accent font-semibold'
+                          : 'border-ink/10 bg-surface/60 text-muted hover:text-ink'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* KaTeX 公式缩放 */}
+            <div>
+              <div className="mb-1 flex items-center justify-between text-[11px]">
+                <span className="text-muted">KaTeX 公式缩放</span>
+                <span className="font-mono font-semibold tabular-nums text-ink">
+                  {appearance.katexScale.toFixed(2)}×
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="KaTeX 公式缩放"
+                min={0.95}
+                max={1.25}
+                step={0.05}
+                value={appearance.katexScale}
+                onChange={(e) =>
+                  onChange({
+                    ...appearance,
+                    katexScale: Number(e.target.value)
+                  })
+                }
+                className="w-full accent-[rgb(var(--color-accent))]"
+              />
+            </div>
+
+            {/* 字体风格 */}
+            <div>
+              <span className="mb-1 block text-[11px] text-muted">
+                阅读字体风格
+              </span>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'sans', label: '清晰无衬线' },
+                    { id: 'serif', label: '书卷衬线' }
+                  ] as const
+                ).map((item) => {
+                  const active = appearance.fontStyle === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() =>
+                        onChange({ ...appearance, fontStyle: item.id })
+                      }
+                      className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'border-accent bg-accent-soft text-accent font-semibold'
+                          : 'border-ink/10 bg-surface/60 text-muted hover:text-ink'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* 3. 内置功能插件与声明式插件管理 */}
+          <section className="space-y-2 border-t border-ink/10 pt-3">
+            <span className="flex items-center gap-1.5 font-semibold text-ink">
+              <Puzzle className="h-3.5 w-3.5 text-accent" />
+              <span>内置插件与扩展</span>
+            </span>
+
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-ink/10 bg-surface/50 px-3 py-2">
+              <div className="min-w-0">
+                <p className="font-semibold text-ink">抽认卡（Flashcard）</p>
+                <p className="text-[10px] text-muted">
+                  间隔重复记忆卡片 · 对话气泡一键制卡
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={appearance.flashcardPluginEnabled}
+                aria-label="切换内置抽认卡插件"
+                onClick={() =>
+                  onChange({
+                    ...appearance,
+                    flashcardPluginEnabled: !appearance.flashcardPluginEnabled
+                  })
+                }
+                className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                  appearance.flashcardPluginEnabled
+                    ? 'justify-end bg-accent'
+                    : 'justify-start bg-ink/25'
+                }`}
+              >
+                <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
+              </button>
+            </div>
+
+            {onOpenPluginManager && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenPluginManager();
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-accent/30 bg-accent-soft/60 px-3 py-2 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>管理声明式插件（Gem / 主题 / 符号包）</span>
+              </button>
+            )}
+          </section>
+        </div>
+      </div>
+    </>
+  );
+};

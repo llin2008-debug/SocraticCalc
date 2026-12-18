@@ -135,13 +135,13 @@ function getSubjectMeta(subject: SubjectType): {
     return {
       short: '高数',
       full: '高等数学',
-      badgeClass: 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200/80'
+      badgeClass: 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
     };
   }
   return {
     short: '线代',
     full: '线性代数',
-    badgeClass: 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200/80'
+    badgeClass: 'bg-surface text-ink/85 ring-1 ring-inset ring-slate-200/80'
   };
 }
 
@@ -155,15 +155,15 @@ const QUESTION_STATUS_META: Record<
 > = {
   todo: {
     label: '未做',
-    badgeClass: 'bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-200/80'
+    badgeClass: 'bg-surface text-ink/85 ring-1 ring-inset ring-slate-200/80'
   },
   stuck: {
     label: '卡壳',
-    badgeClass: 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200/80'
+    badgeClass: 'bg-amber-500/10 text-amber-800 dark:text-amber-300 ring-1 ring-inset ring-amber-200/80'
   },
   done: {
     label: '已完成',
-    badgeClass: 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/80'
+    badgeClass: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-200/80'
   }
 };
 
@@ -186,13 +186,13 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
   const statusMeta = QUESTION_STATUS_META[question.status];
 
   return (
-    <article className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm">
+    <article className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-3.5 shadow-sm">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
         {thumbUrl ? (
           <button
             type="button"
             onClick={() => onOpenLightbox(thumbUrl, question.assetId)}
-            className="group relative h-28 w-full shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:h-24 sm:w-36"
+            className="group relative h-28 w-full shrink-0 overflow-hidden rounded-xl border border-ink/15 bg-surface sm:h-24 sm:w-36"
             title="点击放大查看题目原图"
           >
             <img
@@ -206,7 +206,7 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
             </span>
           </button>
         ) : (
-          <div className="flex h-24 w-full shrink-0 items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-xs text-slate-400 sm:w-36">
+          <div className="flex h-24 w-full shrink-0 items-center justify-center rounded-xl border border-dashed border-ink/15 bg-surface text-xs text-muted/80 sm:w-36">
             加载题图中…
           </div>
         )}
@@ -215,7 +215,7 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-muted">
                   #{question.order}
                 </span>
                 <span
@@ -223,7 +223,7 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
                 >
                   {statusMeta.label}
                 </span>
-                <h4 className="min-w-0 break-words text-sm font-semibold text-slate-900">
+                <h4 className="min-w-0 break-words text-sm font-semibold text-ink">
                   {question.label}
                 </h4>
               </div>
@@ -234,7 +234,7 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
                 type="button"
                 aria-label={`删除 ${question.label}`}
                 onClick={() => onDelete(question)}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted/80 transition-colors hover:bg-rose-500/100/10 hover:text-rose-600 dark:text-rose-400"
                 title="删除此题"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -243,7 +243,7 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
               <button
                 type="button"
                 onClick={() => onLaunch(question)}
-                className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+                className="inline-flex items-center gap-1 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
               >
                 <span>{question.sessionId ? '继续刷这道题' : '开始刷这道题'}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
@@ -252,10 +252,10 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
           </div>
 
           {question.extractedText?.trim() && (
-            <div className="mt-2 rounded-xl border border-slate-100 bg-slate-50/70 px-2.5 py-1.5">
+            <div className="mt-2 rounded-xl border border-ink/10 bg-surface/70 px-2.5 py-1.5">
               <MathMarkdown
                 content={question.extractedText}
-                className="text-xs leading-6 text-slate-700"
+                className="text-xs leading-6 text-ink/85"
               />
             </div>
           )}
@@ -270,8 +270,8 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
                   onClick={() => onStatusChange(question.id, statusId)}
                   className={`rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                     active
-                      ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      ? 'border-accent bg-accent-soft text-accent'
+                      : 'border-ink/15 bg-canvas text-muted hover:bg-surface'
                   }`}
                 >
                   {QUESTION_STATUS_META[statusId].label}
@@ -622,7 +622,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
       <div
         role="tablist"
         aria-label="真题库功能切换"
-        className="grid grid-cols-2 gap-1.5 rounded-2xl border border-slate-200/80 bg-white p-1.5 shadow-sm"
+        className="grid grid-cols-2 gap-1.5 rounded-2xl border border-ink/10 bg-canvas p-1.5 shadow-sm"
       >
         <button
           type="button"
@@ -631,8 +631,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           onClick={() => setSubTab('exam-sets')}
           className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
             subTab === 'exam-sets'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'bg-accent text-white shadow-sm'
+              : 'text-muted hover:bg-surface hover:text-ink'
           }`}
         >
           <Layers className="h-4 w-4 shrink-0" />
@@ -646,8 +646,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           onClick={() => setSubTab('rag-docs')}
           className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
             subTab === 'rag-docs'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'bg-accent text-white shadow-sm'
+              : 'text-muted hover:bg-surface hover:text-ink'
           }`}
         >
           <Library className="h-4 w-4 shrink-0" />
@@ -658,16 +658,16 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
       {subTab === 'exam-sets' ? (
         <>
           {!examSetsHydrated ? (
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-                <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+            <div className="rounded-2xl border border-ink/10 bg-canvas p-5 shadow-sm">
+              <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                <Loader2 className="h-4 w-4 animate-spin text-accent" />
                 <span>正在从本地 IndexedDB 加载我的试卷与切题列表…</span>
               </div>
             </div>
           ) : activeExamSet ? (
             /* 试卷详情页：进度条 + 状态筛选 + 逐题卡片 */
             <>
-              <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+              <section className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
                 <div className="flex flex-wrap items-start justify-between gap-2.5">
                   <div className="flex min-w-0 items-start gap-2.5">
                     <button
@@ -676,7 +676,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                         setActiveExamSetId(null);
                         setQuestionFilter('all');
                       }}
-                      className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                      className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-ink/15 bg-surface text-muted transition-colors hover:bg-surface hover:text-ink"
                       title="返回我的试卷列表"
                     >
                       <ArrowLeft className="h-4 w-4" />
@@ -691,21 +691,21 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           {getSubjectMeta(activeExamSet.course).short}
                         </span>
                         {activeExamSet.year && (
-                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                          <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted">
                             {activeExamSet.year}
                           </span>
                         )}
                         {activeExamSet.isDemo && (
-                          <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                          <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                             <Sparkles className="h-2.5 w-2.5" />
                             内置演示卷
                           </span>
                         )}
                       </div>
-                      <h2 className="mt-1 break-words text-sm font-bold text-slate-900 sm:text-base">
+                      <h2 className="mt-1 break-words text-sm font-bold text-ink sm:text-base">
                         {activeExamSet.title}
                       </h2>
-                      <p className="mt-0.5 text-xs text-slate-500">
+                      <p className="mt-0.5 text-xs text-muted">
                         已完成 {activeExamSet.doneCount} / {activeExamSet.totalCount} 题
                         {activeExamSet.stuckCount > 0
                           ? ` · 卡壳 ${activeExamSet.stuckCount} 题`
@@ -717,7 +717,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleOpenWorkbench(activeExamSet.id)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>追加切题</span>
@@ -725,9 +725,9 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 </div>
 
                 {/* 完成进度条 */}
-                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface">
                   <div
-                    className="h-full rounded-full bg-emerald-500 transition-all"
+                    className="h-full rounded-full bg-emerald-500/150 transition-all"
                     style={{
                       width: `${
                         activeExamSet.totalCount > 0
@@ -742,7 +742,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 </div>
 
                 {/* 状态筛选 */}
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-ink/10 pt-3">
                   {(
                     [
                       { id: 'all', label: `全部 (${activeQuestions.length})` },
@@ -766,8 +766,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                       onClick={() => setQuestionFilter(f.id)}
                       className={`rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors ${
                         questionFilter === f.id
-                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          ? 'border-accent bg-accent-soft text-accent'
+                          : 'border-ink/15 bg-canvas text-muted hover:bg-surface'
                       }`}
                     >
                       {f.label}
@@ -780,8 +780,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     role="status"
                     className={`mt-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                       examNotice.tone === 'emerald'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-amber-200 bg-amber-50 text-amber-800'
+                        ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                        : 'border-amber-200 bg-amber-500/10 text-amber-800 dark:text-amber-300'
                     }`}
                   >
                     <span>{examNotice.text}</span>
@@ -798,7 +798,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
               </section>
 
               {filteredQuestions.length === 0 ? (
-                <div className="rounded-2xl border border-slate-200/80 bg-white p-6 text-center text-xs text-slate-500 shadow-sm">
+                <div className="rounded-2xl border border-ink/10 bg-canvas p-6 text-center text-xs text-muted shadow-sm">
                   当前筛选条件下暂无题目，点击右上角「追加切题」可继续从 PDF 或图片裁入题目。
                 </div>
               ) : (
@@ -823,13 +823,13 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           ) : (
             /* 我的试卷列表页 */
             <>
-              <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+              <section className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="min-w-0">
-                    <h2 className="text-sm font-bold text-slate-900 sm:text-base">
+                    <h2 className="text-sm font-bold text-ink sm:text-base">
                       整卷导入与逐题刷题流
                     </h2>
-                    <p className="mt-0.5 text-xs text-slate-500">
+                    <p className="mt-0.5 text-xs text-muted">
                       导入 PDF 整卷、拍照或 Ctrl+V 截图，在画布框选切题并离线断点续刷
                     </p>
                   </div>
@@ -837,7 +837,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleOpenWorkbench(null)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
                   >
                     <Crop className="h-4 w-4" />
                     <span>导入试卷 / 切题</span>
@@ -849,8 +849,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     role="status"
                     className={`mt-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                       examNotice.tone === 'emerald'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-amber-200 bg-amber-50 text-amber-800'
+                        ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                        : 'border-amber-200 bg-amber-500/10 text-amber-800 dark:text-amber-300'
                     }`}
                   >
                     <span>{examNotice.text}</span>
@@ -867,12 +867,12 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
               </section>
 
               {examSets.length === 0 ? (
-                <div className="rounded-2xl border border-slate-200/80 bg-white p-6 text-center shadow-sm">
-                  <FolderOpen className="mx-auto h-8 w-8 text-slate-300" />
-                  <p className="mt-2 text-xs font-semibold text-slate-700 sm:text-sm">
+                <div className="rounded-2xl border border-ink/10 bg-canvas p-6 text-center shadow-sm">
+                  <FolderOpen className="mx-auto h-8 w-8 text-muted/50" />
+                  <p className="mt-2 text-xs font-semibold text-ink/85 sm:text-sm">
                     暂无已导入试卷
                   </p>
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="mt-1 text-xs text-muted">
                     点击上方「导入试卷 / 切题」导入期末 PDF 或照片，或开启「演示模式」体验内置示例卷。
                   </p>
                 </div>
@@ -890,7 +890,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     return (
                       <article
                         key={setItem.id}
-                        className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm transition-colors hover:border-indigo-200"
+                        className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm transition-colors hover:border-accent/30"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
@@ -901,19 +901,19 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                                 {subjectMeta.short}
                               </span>
                               {setItem.year && (
-                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted">
                                   {setItem.year}
                                 </span>
                               )}
                               {setItem.isDemo && (
-                                <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                                <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                                   <Sparkles className="h-2.5 w-2.5" />
                                   内置演示卷
                                 </span>
                               )}
                             </div>
 
-                            <h3 className="mt-1.5 break-words text-sm font-bold text-slate-900 sm:text-base">
+                            <h3 className="mt-1.5 break-words text-sm font-bold text-ink sm:text-base">
                               {setItem.title}
                             </h3>
 
@@ -922,7 +922,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                                 {setItem.tags.map((t) => (
                                   <span
                                     key={t}
-                                    className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600"
+                                    className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] text-muted"
                                   >
                                     #{t}
                                   </span>
@@ -936,7 +936,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                               type="button"
                               aria-label={`删除试卷 ${setItem.title}`}
                               onClick={() => void handleDeleteExamSet(setItem)}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-muted/80 transition-colors hover:bg-rose-500/100/10 hover:text-rose-600 dark:text-rose-400"
                               title="删除整套试卷"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -948,7 +948,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                                 setQuestionFilter('all');
                                 setActiveExamSetId(setItem.id);
                               }}
-                              className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+                              className="inline-flex items-center gap-1 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
                             >
                               <span>进入刷题</span>
                               <ArrowRight className="h-3.5 w-3.5" />
@@ -957,10 +957,10 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                         </div>
 
                         <div className="mt-3">
-                          <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
+                          <div className="mb-1 flex items-center justify-between text-[11px] text-muted">
                             <span>
                               已完成{' '}
-                              <strong className="font-semibold text-slate-800">
+                              <strong className="font-semibold text-ink">
                                 {setItem.doneCount} / {setItem.totalCount}
                               </strong>{' '}
                               题
@@ -969,9 +969,9 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                               未做 {setItem.todoCount} · 卡壳 {setItem.stuckCount}
                             </span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
                             <div
-                              className="h-full rounded-full bg-emerald-500 transition-all"
+                              className="h-full rounded-full bg-emerald-500/150 transition-all"
                               style={{ width: `${pct}%` }}
                             />
                           </div>
@@ -985,34 +985,34 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           )}
         </>
       ) : !isHydrated ? (
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+        <div className="rounded-2xl border border-ink/10 bg-canvas p-5 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted">
+            <Loader2 className="h-4 w-4 animate-spin text-accent" />
             <span>正在从本地 IndexedDB 加载真题库与切片索引…</span>
           </div>
-          <div className="mt-3 h-4 w-2/3 animate-pulse rounded bg-slate-100" />
-          <div className="mt-2 h-4 w-1/2 animate-pulse rounded bg-slate-100" />
+          <div className="mt-3 h-4 w-2/3 animate-pulse rounded bg-surface" />
+          <div className="mt-2 h-4 w-1/2 animate-pulse rounded bg-surface" />
         </div>
       ) : (
         <>
       {/* 1. 顶部真题库汇总与上传管理卡片 */}
-      <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+      <section className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
               <Library className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <h2 className="truncate text-sm font-bold text-slate-900 sm:text-base">
+              <h2 className="truncate text-sm font-bold text-ink sm:text-base">
                 本地期末真题库（伪向量 RAG）
               </h2>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-muted">
                 纯前端公式防截断切片 · 已启用{' '}
-                <strong className="font-semibold text-slate-700">
+                <strong className="font-semibold text-ink/85">
                   {stats.enabledDocsCount}/{stats.totalDocs}
                 </strong>{' '}
                 卷 · 可检索{' '}
-                <strong className="font-semibold text-indigo-600">
+                <strong className="font-semibold text-accent">
                   {stats.enabledChunks}
                 </strong>{' '}
                 / {stats.totalChunks} 题
@@ -1028,8 +1028,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
             onClick={() => onToggleEnableRag(!enableRag)}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
               enableRag
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-slate-200 bg-slate-100 text-slate-600'
+                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'border-ink/15 bg-surface text-muted'
             }`}
             title="控制解题对话时是否自动检索本地真题库"
           >
@@ -1039,11 +1039,11 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
         </div>
 
         {/* 上传 .md 学科选择与操作条 */}
-        <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+        <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-ink/10 pt-3">
           <div
             role="group"
             aria-label="上传试卷学科归属"
-            className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-medium"
+            className="inline-flex items-center rounded-xl border border-ink/15 bg-surface p-0.5 text-[11px] font-medium"
           >
             {(
               [
@@ -1058,8 +1058,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 onClick={() => setUploadSubjectMode(opt.id)}
                 className={`rounded-lg px-2 py-1 transition-colors ${
                   uploadSubjectMode === opt.id
-                    ? 'bg-white font-semibold text-indigo-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-canvas font-semibold text-accent shadow-sm'
+                    : 'text-muted hover:text-ink'
                 }`}
               >
                 {opt.label}
@@ -1079,7 +1079,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
           >
             <Upload className="h-3.5 w-3.5 shrink-0" />
             <span>上传 .md 真题</span>
@@ -1088,7 +1088,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           <button
             type="button"
             onClick={() => void handleRestorePresets()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" />
             <span>恢复默认样卷</span>
@@ -1100,19 +1100,19 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
             role="status"
             className={`mt-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs leading-relaxed ${
               notice.tone === 'emerald'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
                 : notice.tone === 'rose'
-                  ? 'border-rose-200 bg-rose-50 text-rose-800'
-                  : 'border-amber-200 bg-amber-50 text-amber-800'
+                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                  : 'border-amber-200 bg-amber-500/10 text-amber-800 dark:text-amber-300'
             }`}
           >
             <div className="flex min-w-0 items-start gap-1.5">
               {notice.tone === 'emerald' ? (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
               ) : (
                 <AlertCircle
                   className={`mt-0.5 h-4 w-4 shrink-0 ${
-                    notice.tone === 'rose' ? 'text-rose-600' : 'text-amber-600'
+                    notice.tone === 'rose' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600'
                   }`}
                 />
               )}
@@ -1131,15 +1131,15 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
       </section>
 
       {/* 2. 实时三通道伪向量检索调试台 */}
-      <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
+      <section className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <Search className="h-4 w-4 shrink-0 text-indigo-600" />
-            <h3 className="text-sm font-semibold text-slate-900">
+            <Search className="h-4 w-4 shrink-0 text-accent" />
+            <h3 className="text-sm font-semibold text-ink">
               模拟检索测试台（三路分数拆解）
             </h3>
           </div>
-          <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-medium">
+          <div className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-surface p-0.5 text-[11px] font-medium">
             {(
               [
                 { id: 'all', label: '全部' },
@@ -1153,8 +1153,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 onClick={() => setSearchScope(scope.id)}
                 className={`rounded-lg px-2 py-0.5 transition-colors ${
                   searchScope === scope.id
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-accent text-white shadow-sm'
+                    : 'text-muted hover:text-ink'
                 }`}
               >
                 {scope.label}
@@ -1165,20 +1165,20 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
 
         {/* 检索输入栏 */}
         <div className="relative mt-2.5">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted/80" />
           <input
             type="text"
             value={debugQuery}
             onChange={(e) => setDebugQuery(e.target.value)}
             placeholder="输入高数/线代题干、LaTeX 公式或考点关键词，实时查看三通道得分…"
-            className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2 pr-8 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/15 sm:text-sm"
+            className="w-full rounded-xl border border-ink/15 bg-surface/70 py-2 pr-8 pl-9 text-xs text-ink placeholder:text-muted/80 focus:border-accent focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
           />
           {debugQuery && (
             <button
               type="button"
               aria-label="清空检索输入"
               onClick={() => setDebugQuery('')}
-              className="absolute top-1/2 right-2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              className="absolute top-1/2 right-2 -translate-y-1/2 rounded-lg p-1 text-muted/80 hover:bg-surface hover:text-ink/85"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -1187,7 +1187,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
 
         {/* 课堂演示快捷测试词条 */}
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-slate-400">快捷测试：</span>
+          <span className="text-[11px] text-muted/80">快捷测试：</span>
           {QUICK_TEST_QUERIES.map((preset) => (
             <button
               key={preset.label}
@@ -1196,7 +1196,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 setSearchScope(preset.scope);
                 setDebugQuery(preset.query);
               }}
-              className="rounded-lg border border-slate-200/90 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 transition-colors hover:border-indigo-200 hover:bg-indigo-50/70 hover:text-indigo-700"
+              className="rounded-lg border border-ink/15 bg-surface px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:border-accent/30 hover:bg-accent-soft/70 hover:text-accent"
             >
               {preset.label}
             </button>
@@ -1205,19 +1205,19 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
 
         {/* 实时检索结果与三通道得分拆解 */}
         {debugRetrieval.hasQuery && (
-          <div className="mt-3 space-y-2.5 border-t border-slate-100 pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-slate-500">
+          <div className="mt-3 space-y-2.5 border-t border-ink/10 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted">
               <span>
                 命中{' '}
-                <strong className="font-semibold text-slate-800">
+                <strong className="font-semibold text-ink">
                   {debugRetrieval.results.length}
                 </strong>{' '}
                 条真题 · 耗时{' '}
-                <strong className="font-semibold text-emerald-700">
+                <strong className="font-semibold text-emerald-700 dark:text-emerald-300">
                   {debugRetrieval.elapsedMs} ms
                 </strong>
               </span>
-              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+              <span className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">
                 权重 词法 {debugRetrieval.weights.lexical.toFixed(2)} / 算子{' '}
                 {debugRetrieval.weights.math.toFixed(2)} / 标签{' '}
                 {debugRetrieval.weights.tag.toFixed(2)}
@@ -1225,7 +1225,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
             </div>
 
             {debugRetrieval.results.length === 0 ? (
-              <div className="rounded-xl border border-amber-200/80 bg-amber-50/80 px-3 py-2.5 text-xs text-amber-800">
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/100/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-300">
                 {stats.enabledChunks === 0
                   ? '当前没有已启用的真题卷，请在下方开启至少一份试卷后再检索。'
                   : `未达到最低相关度阈值（minScore = ${DEFAULT_MIN_SCORE}），防误命中保护已拦截无关短句，不会向对话误挂真题。`}
@@ -1239,12 +1239,12 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                   return (
                     <article
                       key={result.chunk.id}
-                      className="min-w-0 rounded-xl border border-slate-200/90 bg-slate-50/50 p-3"
+                      className="min-w-0 rounded-xl border border-ink/15 bg-surface/50 p-3"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-indigo-600 text-[11px] font-bold text-white">
+                            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-accent text-[11px] font-bold text-white">
                               {idx + 1}
                             </span>
                             <span
@@ -1252,24 +1252,24 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                             >
                               {subjectMeta.short}
                             </span>
-                            <h4 className="min-w-0 break-words text-xs font-semibold text-slate-900 sm:text-sm">
+                            <h4 className="min-w-0 break-words text-xs font-semibold text-ink sm:text-sm">
                               {result.chunk.title}
                             </h4>
                           </div>
-                          <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                          <p className="mt-0.5 truncate text-[11px] text-muted">
                             来源：{sourceDoc?.title ?? result.chunk.sourceFile}
                             {result.chunk.year ? ` · ${result.chunk.year}` : ''}
                           </p>
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="rounded-lg bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200/80">
+                          <span className="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 ring-1 ring-inset ring-emerald-200/80">
                             {formatPercent(result.score)} 匹配
                           </span>
                           <button
                             type="button"
                             onClick={() => handleLaunchProblem(result.chunk)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-indigo-700"
+                            className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-accent-hover"
                           >
                             <span>去解题</span>
                             <ArrowRight className="h-3 w-3" />
@@ -1279,16 +1279,16 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
 
                       {/* 三路混合打分拆解条 */}
                       <div className="mt-2.5 grid grid-cols-3 gap-2">
-                        <div className="rounded-lg border border-slate-200/80 bg-white px-2 py-1.5">
-                          <div className="flex items-center justify-between text-[10px] text-slate-500">
+                        <div className="rounded-lg border border-ink/10 bg-canvas px-2 py-1.5">
+                          <div className="flex items-center justify-between text-[10px] text-muted">
                             <span>词法 lexical</span>
-                            <span className="font-semibold text-indigo-700 tabular-nums">
+                            <span className="font-semibold text-accent tabular-nums">
                               {result.breakdown.lexicalScore.toFixed(2)}
                             </span>
                           </div>
-                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface">
                             <div
-                              className="h-full rounded-full bg-indigo-600"
+                              className="h-full rounded-full bg-accent"
                               style={{
                                 width: formatPercent(result.breakdown.lexicalScore)
                               }}
@@ -1296,16 +1296,16 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="rounded-lg border border-slate-200/80 bg-white px-2 py-1.5">
-                          <div className="flex items-center justify-between text-[10px] text-slate-500">
+                        <div className="rounded-lg border border-ink/10 bg-canvas px-2 py-1.5">
+                          <div className="flex items-center justify-between text-[10px] text-muted">
                             <span>算子 math</span>
-                            <span className="font-semibold text-emerald-700 tabular-nums">
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
                               {result.breakdown.mathScore.toFixed(2)}
                             </span>
                           </div>
-                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface">
                             <div
-                              className="h-full rounded-full bg-emerald-500"
+                              className="h-full rounded-full bg-emerald-500/150"
                               style={{
                                 width: formatPercent(result.breakdown.mathScore)
                               }}
@@ -1313,16 +1313,16 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="rounded-lg border border-slate-200/80 bg-white px-2 py-1.5">
-                          <div className="flex items-center justify-between text-[10px] text-slate-500">
+                        <div className="rounded-lg border border-ink/10 bg-canvas px-2 py-1.5">
+                          <div className="flex items-center justify-between text-[10px] text-muted">
                             <span>标签 tag</span>
-                            <span className="font-semibold text-amber-700 tabular-nums">
+                            <span className="font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
                               {result.breakdown.tagScore.toFixed(2)}
                             </span>
                           </div>
-                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface">
                             <div
-                              className="h-full rounded-full bg-amber-500"
+                              className="h-full rounded-full bg-amber-500/100"
                               style={{
                                 width: formatPercent(result.breakdown.tagScore)
                               }}
@@ -1339,7 +1339,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           {result.matchedOperators.map((op) => (
                             <span
                               key={`op_${op}`}
-                              className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-mono font-medium text-emerald-800 ring-1 ring-inset ring-emerald-200/70"
+                              className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 font-mono font-medium text-emerald-800 dark:text-emerald-200 ring-1 ring-inset ring-emerald-200/70"
                             >
                               算子 {op}
                             </span>
@@ -1347,7 +1347,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           {result.matchedTags.map((tag) => (
                             <span
                               key={`tag_${tag}`}
-                              className="rounded-md bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800 ring-1 ring-inset ring-amber-200/70"
+                              className="rounded-md bg-amber-500/10 px-1.5 py-0.5 font-medium text-amber-800 dark:text-amber-300 ring-1 ring-inset ring-amber-200/70"
                             >
                               #{tag}
                             </span>
@@ -1355,7 +1355,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           {result.matchedTerms.slice(0, 4).map((term) => (
                             <span
                               key={`term_${term}`}
-                              className="rounded-md bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-700 ring-1 ring-inset ring-indigo-200/70"
+                              className="rounded-md bg-accent-soft px-1.5 py-0.5 font-medium text-accent ring-1 ring-inset ring-accent/25"
                             >
                               词:{term}
                             </span>
@@ -1364,13 +1364,13 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                       )}
 
                       {/* 防剧透核心思路摘要 */}
-                      <div className="mt-2 rounded-lg border border-amber-200/70 bg-amber-50/50 px-2.5 py-1.5">
-                        <p className="mb-0.5 text-[10px] font-semibold text-amber-800">
+                      <div className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/100/10 px-2.5 py-1.5">
+                        <p className="mb-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
                           防剧透思路摘要（注入给助教的引导提示）：
                         </p>
                         <MathMarkdown
                           content={result.chunk.hintSummary}
-                          className="text-xs leading-6 text-slate-700"
+                          className="text-xs leading-6 text-ink/85"
                         />
                       </div>
                     </article>
@@ -1385,10 +1385,10 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
       {/* 3. 真题试卷列表与单题切片展开预览 */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between px-1">
-          <h3 className="text-xs font-semibold text-slate-600">
+          <h3 className="text-xs font-semibold text-muted">
             试卷目录（点击展开查看公式切片并一键「去解题」）
           </h3>
-          <span className="text-[11px] text-slate-400">
+          <span className="text-[11px] text-muted/80">
             共 {docs.length} 份试卷
           </span>
         </div>
@@ -1401,10 +1401,10 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           return (
             <article
               key={doc.id}
-              className={`min-w-0 overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors ${
+              className={`min-w-0 overflow-hidden rounded-2xl border bg-canvas shadow-sm transition-colors ${
                 doc.enabled
-                  ? 'border-slate-200/80'
-                  : 'border-slate-200/60 opacity-75'
+                  ? 'border-ink/10'
+                  : 'border-ink/10 opacity-75'
               }`}
             >
               {/* 试卷摘要顶栏 */}
@@ -1414,7 +1414,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                   onClick={() => toggleExpandDoc(doc.id)}
                   className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
                 >
-                  <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
+                  <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-surface text-muted">
                     <FileText className="h-4 w-4" />
                   </span>
                   <div className="min-w-0 flex-1">
@@ -1425,23 +1425,23 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                         {subjectMeta.short}
                       </span>
                       {doc.isPreset ? (
-                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                           <Sparkles className="h-2.5 w-2.5" />
                           内置样卷
                         </span>
                       ) : (
-                        <span className="inline-flex shrink-0 items-center rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
+                        <span className="inline-flex shrink-0 items-center rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
                           自传试卷
                         </span>
                       )}
-                      <span className="text-[11px] font-medium text-slate-500">
+                      <span className="text-[11px] font-medium text-muted">
                         {doc.chunkCount} 题
                       </span>
                     </div>
-                    <h4 className="mt-1 break-words text-sm font-semibold text-slate-900">
+                    <h4 className="mt-1 break-words text-sm font-semibold text-ink">
                       {doc.title}
                     </h4>
-                    <p className="mt-0.5 truncate text-[11px] text-slate-400">
+                    <p className="mt-0.5 truncate text-[11px] text-muted/80">
                       {doc.fileName}
                     </p>
                   </div>
@@ -1457,12 +1457,12 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     onClick={() => void handleToggleDoc(doc.id)}
                     className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                       doc.enabled
-                        ? 'justify-end bg-emerald-500'
-                        : 'justify-start bg-slate-300'
+                        ? 'justify-end bg-emerald-500/150'
+                        : 'justify-start bg-ink/25'
                     }`}
                     title={doc.enabled ? '已启用检索，点击停用' : '已停用，点击启用'}
                   >
-                    <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
+                    <span className="h-4 w-4 rounded-full bg-canvas shadow-sm" />
                   </button>
 
                   {!doc.isPreset && (
@@ -1470,7 +1470,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                       type="button"
                       aria-label={`删除试卷 ${doc.title}`}
                       onClick={() => void handleDeleteDoc(doc)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted/80 transition-colors hover:bg-rose-500/100/10 hover:text-rose-600 dark:text-rose-400"
                       title="删除自传试卷"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -1481,7 +1481,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     type="button"
                     aria-label={isExpanded ? '收起真题列表' : '展开真题列表'}
                     onClick={() => toggleExpandDoc(doc.id)}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink"
                   >
                     {isExpanded ? (
                       <ChevronUp className="h-4 w-4" />
@@ -1494,24 +1494,24 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
 
               {/* 展开后的真题切片列表 */}
               {isExpanded && (
-                <div className="space-y-2.5 border-t border-slate-100 bg-slate-50/60 p-3 sm:p-3.5">
+                <div className="space-y-2.5 border-t border-ink/10 bg-surface/60 p-3 sm:p-3.5">
                   {chunks.map((chunk, idx) => (
                     <div
                       key={chunk.id}
-                      className="min-w-0 rounded-xl border border-slate-200/80 bg-white p-3 shadow-sm"
+                      className="min-w-0 rounded-xl border border-ink/10 bg-canvas p-3 shadow-sm"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-muted">
                               第 {idx + 1} 题
                             </span>
                             {chunk.year && (
-                              <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                              <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted">
                                 {chunk.year}
                               </span>
                             )}
-                            <h5 className="min-w-0 break-words text-xs font-semibold text-slate-900 sm:text-sm">
+                            <h5 className="min-w-0 break-words text-xs font-semibold text-ink sm:text-sm">
                               {chunk.title}
                             </h5>
                           </div>
@@ -1520,7 +1520,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                         <button
                           type="button"
                           onClick={() => handleLaunchProblem(chunk)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-accent px-2.5 py-1 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
                           title="带着纯净题干前往解题对话（不剧透解析与答案）"
                         >
                           <span>去解题</span>
@@ -1532,7 +1532,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                       <div className="mt-2 min-w-0">
                         <MathMarkdown
                           content={chunk.questionText}
-                          className="text-[14px] leading-7 text-slate-800"
+                          className="text-[14px] leading-7 text-ink"
                         />
                       </div>
 
@@ -1541,7 +1541,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                         {chunk.tags.map((tag) => (
                           <span
                             key={tag}
-                            className="inline-flex items-center gap-0.5 rounded-md bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-700"
+                            className="inline-flex items-center gap-0.5 rounded-md bg-accent-soft px-1.5 py-0.5 font-medium text-accent"
                           >
                             <Tag className="h-2.5 w-2.5" />
                             {tag}
@@ -1550,7 +1550,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                         {chunk.mathOperators.slice(0, 6).map((op) => (
                           <code
                             key={op}
-                            className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600"
+                            className="rounded-md bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted"
                           >
                             {op}
                           </code>
@@ -1558,13 +1558,13 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                       </div>
 
                       {/* 防剧透核心思路摘要 */}
-                      <div className="mt-2 rounded-lg border border-amber-200/70 bg-amber-50/50 px-2.5 py-1.5">
-                        <p className="text-[10px] font-semibold text-amber-800">
+                      <div className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/100/10 px-2.5 py-1.5">
+                        <p className="text-[10px] font-semibold text-amber-800 dark:text-amber-300">
                           防剧透核心思路（绝不含最终答案）：
                         </p>
                         <MathMarkdown
                           content={chunk.hintSummary}
-                          className="mt-0.5 text-xs leading-6 text-slate-700"
+                          className="mt-0.5 text-xs leading-6 text-ink/85"
                         />
                       </div>
                     </div>
@@ -1581,8 +1581,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
       {workbenchOpen && (
         <React.Suspense
           fallback={
-            <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-50/90 text-xs font-medium text-slate-600">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin text-indigo-600" />
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-surface/90 text-xs font-medium text-muted">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent" />
               <span>正在加载整卷切题工作台…</span>
             </div>
           }

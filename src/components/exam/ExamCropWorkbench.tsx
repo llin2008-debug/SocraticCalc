@@ -999,19 +999,19 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="整卷导入与多题框选切题工作台"
-      className="fixed inset-0 z-40 flex flex-col bg-slate-50 text-slate-900"
+      className="fixed inset-0 z-40 flex flex-col bg-surface text-ink"
     >
       {/* 顶部栏 */}
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-3 py-2.5 sm:px-4">
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-ink/10 bg-canvas px-3 py-2.5 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
             <Crop className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <h2 className="truncate text-sm font-bold text-slate-900 sm:text-base">
+            <h2 className="truncate text-sm font-bold text-ink sm:text-base">
               整卷导入与画布切题工作台
             </h2>
-            <p className="hidden truncate text-[11px] text-slate-500 sm:block">
+            <p className="hidden truncate text-[11px] text-muted sm:block">
               支持 PDF 逐页渲染、多图、拍照与 Ctrl+V 贴图 · 框选后离线压缩归档
             </p>
           </div>
@@ -1020,7 +1020,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
         >
           <X className="h-4 w-4" />
           <span>关闭</span>
@@ -1031,16 +1031,16 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
       <div className="flex-1 overflow-y-auto px-3 py-3 sm:px-4">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
           {/* 1. 目标试卷配置 + 来源导入按钮 */}
-          <section className="rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm">
+          <section className="rounded-2xl border border-ink/10 bg-canvas p-3.5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium">
+              <div className="inline-flex rounded-xl border border-ink/15 bg-surface p-0.5 text-xs font-medium">
                 <button
                   type="button"
                   onClick={() => setTargetMode('create')}
                   className={`rounded-lg px-2.5 py-1 transition-colors ${
                     targetMode === 'create'
-                      ? 'bg-white font-semibold text-indigo-700 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-canvas font-semibold text-accent shadow-sm'
+                      : 'text-muted hover:text-ink'
                   }`}
                 >
                   新建试卷
@@ -1056,8 +1056,8 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                   }}
                   className={`rounded-lg px-2.5 py-1 transition-colors disabled:opacity-45 ${
                     targetMode === 'append'
-                      ? 'bg-white font-semibold text-indigo-700 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'bg-canvas font-semibold text-accent shadow-sm'
+                      : 'text-muted hover:text-ink'
                   }`}
                 >
                   追加到已有试卷
@@ -1068,7 +1068,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleLoadDemoPage()}
-                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 transition-colors hover:bg-emerald-100"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   <span>加载演示试卷页</span>
@@ -1083,7 +1083,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                   value={examTitle}
                   onChange={(e) => setExamTitle(e.target.value)}
                   placeholder="试卷名称（如：2025 高数上期末真题）"
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none sm:col-span-5"
+                  className="rounded-xl border border-ink/15 bg-surface/70 px-3 py-1.5 text-xs text-ink placeholder:text-muted/80 focus:border-accent focus:bg-canvas focus:outline-none sm:col-span-5"
                 />
                 <div className="grid grid-cols-2 gap-1.5 sm:col-span-3">
                   {(['calculus', 'linalg'] as const).map((courseId) => (
@@ -1093,8 +1093,8 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                       onClick={() => setExamCourse(courseId)}
                       className={`rounded-xl border px-2 py-1.5 text-xs font-semibold transition-colors ${
                         examCourse === courseId
-                          ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                          : 'border-slate-200 bg-white text-slate-600'
+                          ? 'border-accent bg-accent-soft text-accent'
+                          : 'border-ink/15 bg-canvas text-muted'
                       }`}
                     >
                       {courseId === 'calculus' ? '高等数学' : '线性代数'}
@@ -1106,14 +1106,14 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                   value={examYear}
                   onChange={(e) => setExamYear(e.target.value)}
                   placeholder="年份（选填）"
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none sm:col-span-2"
+                  className="rounded-xl border border-ink/15 bg-surface/70 px-2.5 py-1.5 text-xs text-ink placeholder:text-muted/80 focus:border-accent focus:bg-canvas focus:outline-none sm:col-span-2"
                 />
                 <input
                   type="text"
                   value={examTagsRaw}
                   onChange={(e) => setExamTagsRaw(e.target.value)}
                   placeholder="标签（空格/逗号分隔）"
-                  className="rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none sm:col-span-2"
+                  className="rounded-xl border border-ink/15 bg-surface/70 px-2.5 py-1.5 text-xs text-ink placeholder:text-muted/80 focus:border-accent focus:bg-canvas focus:outline-none sm:col-span-2"
                 />
               </div>
             ) : (
@@ -1121,7 +1121,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                 <select
                   value={selectedExamSetId}
                   onChange={(e) => setSelectedExamSetId(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs font-medium text-slate-900 focus:border-indigo-600 focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-ink/15 bg-surface/70 px-3 py-2 text-xs font-medium text-ink focus:border-accent focus:bg-canvas focus:outline-none"
                 >
                   {existingExamSets.map((setItem) => (
                     <option key={setItem.id} value={setItem.id}>
@@ -1133,7 +1133,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
             )}
 
             {/* 多来源导入按钮条 */}
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-ink/10 pt-3">
               <input
                 ref={pdfInputRef}
                 type="file"
@@ -1173,7 +1173,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
               <button
                 type="button"
                 onClick={() => pdfInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
               >
                 <FileUp className="h-3.5 w-3.5" />
                 <span>导入 PDF 整卷</span>
@@ -1182,23 +1182,23 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
               <button
                 type="button"
                 onClick={() => multiImageInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-ink/15 bg-canvas px-3 py-1.5 text-xs font-semibold text-ink/85 transition-colors hover:bg-surface"
               >
-                <ImagePlus className="h-3.5 w-3.5 text-indigo-600" />
+                <ImagePlus className="h-3.5 w-3.5 text-accent" />
                 <span>选择多张图片</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => cameraInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-ink/15 bg-canvas px-3 py-1.5 text-xs font-semibold text-ink/85 transition-colors hover:bg-surface"
               >
-                <Camera className="h-3.5 w-3.5 text-indigo-600" />
+                <Camera className="h-3.5 w-3.5 text-accent" />
                 <span>拍照切题</span>
               </button>
 
-              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                <ClipboardPaste className="h-3.5 w-3.5 text-slate-400" />
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted">
+                <ClipboardPaste className="h-3.5 w-3.5 text-muted/80" />
                 <span>支持 Ctrl+V 直接粘贴截图</span>
               </span>
             </div>
@@ -1206,37 +1206,37 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
             {statusError && (
               <div
                 role="alert"
-                className="mt-2.5 flex items-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+                className="mt-2.5 flex items-start gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200"
               >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
                 <span className="min-w-0 flex-1 break-words">{statusError}</span>
               </div>
             )}
 
             {statusTip && !statusError && (
-              <p className="mt-2 text-[11px] font-medium text-emerald-700">
+              <p className="mt-2 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
                 {statusTip}
               </p>
             )}
           </section>
 
           {/* 2. 画布框选交互区 */}
-          <section className="rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm sm:p-4">
+          <section className="rounded-2xl border border-ink/10 bg-canvas p-3 shadow-sm sm:p-4">
             {/* 模式切换 + 缩放 + 翻页工具栏 */}
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <div
                   role="group"
                   aria-label="画布交互模式"
-                  className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs font-semibold"
+                  className="inline-flex rounded-xl border border-ink/15 bg-surface p-0.5 text-xs font-semibold"
                 >
                   <button
                     type="button"
                     onClick={() => setMode('crop')}
                     className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition-colors ${
                       mode === 'crop'
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-accent text-white shadow-sm'
+                        : 'text-muted hover:text-ink'
                     }`}
                   >
                     <Crop className="h-3.5 w-3.5" />
@@ -1247,8 +1247,8 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                     onClick={() => setMode('pan')}
                     className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition-colors ${
                       mode === 'pan'
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-accent text-white shadow-sm'
+                        : 'text-muted hover:text-ink'
                     }`}
                   >
                     <Hand className="h-3.5 w-3.5" />
@@ -1256,14 +1256,14 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                   </button>
                 </div>
 
-                <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white text-xs">
+                <div className="inline-flex items-center rounded-xl border border-ink/15 bg-canvas text-xs">
                   <button
                     type="button"
                     aria-label="缩小画布"
                     onClick={() =>
                       setZoom((z) => clamp(Number((z - 0.25).toFixed(2)), 1, 3))
                     }
-                    className="p-1.5 text-slate-600 hover:bg-slate-50"
+                    className="p-1.5 text-muted hover:bg-surface"
                   >
                     <ZoomOut className="h-3.5 w-3.5" />
                   </button>
@@ -1273,7 +1273,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                       setZoom(1);
                       setPanOffset({ x: 0, y: 0 });
                     }}
-                    className="px-1.5 text-[11px] font-medium tabular-nums text-slate-700"
+                    className="px-1.5 text-[11px] font-medium tabular-nums text-ink/85"
                     title="点击重置缩放"
                   >
                     {Math.round(zoom * 100)}%
@@ -1284,7 +1284,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                     onClick={() =>
                       setZoom((z) => clamp(Number((z + 0.25).toFixed(2)), 1, 3))
                     }
-                    className="p-1.5 text-slate-600 hover:bg-slate-50"
+                    className="p-1.5 text-muted hover:bg-surface"
                   >
                     <ZoomIn className="h-3.5 w-3.5" />
                   </button>
@@ -1297,19 +1297,19 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                     type="button"
                     disabled={currentPage <= 1 || isRenderingPage}
                     onClick={() => void handleChangePage(currentPage - 1)}
-                    className="inline-flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-45"
+                    className="inline-flex items-center gap-0.5 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-surface disabled:opacity-45"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                     <span>上一页</span>
                   </button>
-                  <span className="px-1 text-xs font-semibold tabular-nums text-slate-700">
+                  <span className="px-1 text-xs font-semibold tabular-nums text-ink/85">
                     第 {currentPage} / {totalPages} 页
                   </span>
                   <button
                     type="button"
                     disabled={currentPage >= totalPages || isRenderingPage}
                     onClick={() => void handleChangePage(currentPage + 1)}
-                    className="inline-flex items-center gap-0.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-45"
+                    className="inline-flex items-center gap-0.5 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-surface disabled:opacity-45"
                   >
                     <span>下一页</span>
                     <ChevronRight className="h-3.5 w-3.5" />
@@ -1319,14 +1319,14 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
             </div>
 
             {/* Canvas 视口容器 */}
-            <div className="relative flex min-h-[280px] w-full items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100/80 p-2 sm:min-h-[380px]">
+            <div className="relative flex min-h-[280px] w-full items-center justify-center overflow-hidden rounded-xl border border-ink/15 bg-surface/80 p-2 sm:min-h-[380px]">
               {sourceKind === 'none' ? (
                 <div className="flex max-w-sm flex-col items-center gap-2 py-10 text-center">
-                  <Crop className="h-8 w-8 text-slate-400" />
-                  <p className="text-xs font-semibold text-slate-700 sm:text-sm">
+                  <Crop className="h-8 w-8 text-muted/80" />
+                  <p className="text-xs font-semibold text-ink/85 sm:text-sm">
                     请导入 PDF 整卷、图片或使用 Ctrl+V 粘贴试卷截图
                   </p>
-                  <p className="text-[11px] leading-relaxed text-slate-500">
+                  <p className="text-[11px] leading-relaxed text-muted">
                     导入后可在画布连续拖出多道题目的裁剪框，手机端可切换「缩放平移」放大看清公式后再切回「框选模式」。
                   </p>
                 </div>
@@ -1371,13 +1371,13 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                             }}
                             className={`absolute rounded border-2 transition-colors ${
                               isSelected
-                                ? 'border-indigo-600 bg-indigo-600/15 ring-2 ring-indigo-600/30'
-                                : 'border-emerald-600 bg-emerald-500/10 hover:border-indigo-500'
+                                ? 'border-accent bg-accent/15 ring-2 ring-accent/30'
+                                : 'border-emerald-600 bg-emerald-500/150/10 hover:border-indigo-500'
                             }`}
                           >
                             <span
                               className={`pointer-events-none absolute -top-5 left-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm ${
-                                isSelected ? 'bg-indigo-600' : 'bg-emerald-600'
+                                isSelected ? 'bg-accent' : 'bg-emerald-600'
                               }`}
                             >
                               {box.label}
@@ -1416,7 +1416,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                                   }
                                   className={`absolute z-10 flex h-11 w-11 items-center justify-center ${posClass}`}
                                 >
-                                  <span className="h-3.5 w-3.5 rounded-full border-2 border-white bg-indigo-600 shadow" />
+                                  <span className="h-3.5 w-3.5 rounded-full border-2 border-white bg-accent shadow" />
                                 </button>
                               ))}
                           </div>
@@ -1431,7 +1431,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                             width: `${draftBox.width * 100}%`,
                             height: `${draftBox.height * 100}%`
                           }}
-                          className="pointer-events-none absolute rounded border-2 border-dashed border-indigo-600 bg-indigo-500/15"
+                          className="pointer-events-none absolute rounded border-2 border-dashed border-accent bg-accent-soft0/15"
                         />
                       )}
                     </div>
@@ -1440,9 +1440,9 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
               )}
 
               {isRenderingPage && (
-                <div className="absolute inset-0 flex items-center justify-center bg-white/80 backdrop-blur-[1px]">
-                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-sm">
-                    <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+                <div className="absolute inset-0 flex items-center justify-center bg-canvas/85 backdrop-blur-[1px]">
+                  <div className="flex items-center gap-2 rounded-xl border border-ink/15 bg-canvas px-3.5 py-2 text-xs font-medium text-ink/85 shadow-sm">
+                    <Loader2 className="h-4 w-4 animate-spin text-accent" />
                     <span>正在渲染试卷页面…</span>
                   </div>
                 </div>
@@ -1450,22 +1450,22 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
             </div>
 
             {selectedBox && (
-              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/60 px-3 py-2 text-xs">
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/25 bg-accent-soft/60 px-3 py-2 text-xs">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <span className="shrink-0 font-semibold text-indigo-800">当前选中：</span>
+                  <span className="shrink-0 font-semibold text-accent">当前选中：</span>
                   <input
                     type="text"
                     value={selectedBox.label}
                     onChange={(e) =>
                       handleUpdateCropLabel(selectedBox.id, false, e.target.value)
                     }
-                    className="min-w-0 max-w-[180px] rounded-lg border border-indigo-200 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-indigo-600 focus:outline-none"
+                    className="min-w-0 max-w-[180px] rounded-lg border border-accent/30 bg-canvas px-2 py-1 text-xs font-medium text-ink focus:border-accent focus:outline-none"
                   />
                 </div>
                 <button
                   type="button"
                   onClick={() => handleDeleteCropItem(selectedBox.id, false)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-500/10 px-2.5 py-1 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   <span>删除此框</span>
@@ -1476,12 +1476,12 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
 
           {/* 3. 已框选题目列表 + 可选题干微调 & AI 识图提取 */}
           {totalSelectedCount > 0 && (
-            <section className="rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm">
+            <section className="rounded-2xl border border-ink/10 bg-canvas p-3.5 shadow-sm">
               <div className="mb-2.5 flex items-center justify-between">
-                <h3 className="text-xs font-bold text-slate-800 sm:text-sm">
+                <h3 className="text-xs font-bold text-ink sm:text-sm">
                   待归档题目清单（共 {totalSelectedCount} 道）
                 </h3>
-                <span className="text-[11px] text-slate-500">
+                <span className="text-[11px] text-muted">
                   翻页已自动暂存前页选框 · 可选提取题干文本
                 </span>
               </div>
@@ -1515,7 +1515,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                   return (
                     <div
                       key={entry.id}
-                      className="rounded-xl border border-slate-200/90 bg-slate-50/60 p-2.5"
+                      className="rounded-xl border border-ink/15 bg-surface/60 p-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -1523,7 +1523,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                             <img
                               src={entry.previewUrl}
                               alt={entry.label}
-                              className="h-10 w-14 shrink-0 rounded-lg border border-slate-200 bg-white object-cover"
+                              className="h-10 w-14 shrink-0 rounded-lg border border-ink/15 bg-canvas object-cover"
                             />
                           )}
                           <div className="min-w-0 flex-1">
@@ -1537,9 +1537,9 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                                   e.target.value
                                 )
                               }
-                              className="w-full max-w-[220px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-900 focus:border-indigo-600 focus:outline-none"
+                              className="w-full max-w-[220px] rounded-lg border border-ink/15 bg-canvas px-2 py-1 text-xs font-semibold text-ink focus:border-accent focus:outline-none"
                             />
-                            <p className="mt-0.5 text-[10px] text-slate-500">
+                            <p className="mt-0.5 text-[10px] text-muted">
                               {entry.meta}
                             </p>
                           </div>
@@ -1556,7 +1556,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                                 entry.idx
                               )
                             }
-                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 transition-colors hover:bg-indigo-100 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-lg border border-accent/30 bg-accent-soft px-2 py-1 text-[11px] font-semibold text-accent transition-colors hover:bg-accent-soft disabled:opacity-50"
                           >
                             {isOcrBusy ? (
                               <Loader2 className="h-3 w-3 animate-spin" />
@@ -1574,7 +1574,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                                 [entry.id]: !isExpanded
                               }))
                             }
-                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                            className="rounded-lg border border-ink/15 bg-canvas px-2 py-1 text-[11px] font-medium text-muted hover:bg-surface"
                           >
                             {isExpanded ? '收起文本' : '题干微调'}
                           </button>
@@ -1585,7 +1585,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                             onClick={() =>
                               handleDeleteCropItem(entry.id, entry.isStaged)
                             }
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted/80 hover:bg-rose-500/100/10 hover:text-rose-600 dark:text-rose-400"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -1604,7 +1604,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                             )
                           }
                           placeholder="可选：手动补充或修正题干 LaTeX（如 \\int \\frac{dx}{x\\sqrt{x^2-1}}）…"
-                          className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none"
+                          className="mt-2 w-full rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs leading-relaxed text-ink placeholder:text-muted/80 focus:border-accent focus:outline-none"
                         />
                       )}
                     </div>
@@ -1617,9 +1617,9 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
       </div>
 
       {/* 底部归档栏 */}
-      <footer className="safe-bottom shrink-0 border-t border-slate-200/80 bg-white px-3 pt-2.5 sm:px-4">
+      <footer className="safe-bottom shrink-0 border-t border-ink/10 bg-canvas px-3 pt-2.5 sm:px-4">
         <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2">
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-muted">
             {totalSelectedCount > 0
               ? `已选中 ${totalSelectedCount} 道题目（JPEG 压缩 ≤1400px）`
               : '请在上方画布拖动框选题目'}
@@ -1629,7 +1629,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              className="rounded-xl border border-ink/15 bg-canvas px-3 py-2 text-xs font-semibold text-muted hover:bg-surface"
             >
               取消
             </button>
@@ -1637,7 +1637,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
               type="button"
               disabled={totalSelectedCount === 0 || isArchiving}
               onClick={() => void handleArchiveAll()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
             >
               {isArchiving ? (
                 <>

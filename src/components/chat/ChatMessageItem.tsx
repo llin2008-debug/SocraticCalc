@@ -36,38 +36,38 @@ export const RagCitationsBar: React.FC<RagCitationsBarProps> = React.memo(
           type="button"
           aria-expanded={isExpanded}
           onClick={() => onToggleExpand(msgId)}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-indigo-200/80 bg-indigo-50/75 px-2.5 py-1 text-[11px] font-medium text-indigo-700 transition-colors hover:bg-indigo-100/75"
+          className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-accent/25 bg-accent-soft/75 px-2.5 py-1 text-[11px] font-medium text-accent transition-colors hover:bg-accent-soft"
         >
-          <BookMarked className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+          <BookMarked className="h-3.5 w-3.5 shrink-0 text-accent" />
           <span className="truncate">
             已关联本地真题（{ragCitations.length} 条）
           </span>
-          <span className="shrink-0 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+          <span className="shrink-0 rounded-md bg-canvas/90 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
             最高 {Math.round(ragCitations[0].score * 100)}%
           </span>
           {isExpanded ? (
-            <ChevronUp className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+            <ChevronUp className="h-3.5 w-3.5 shrink-0 text-accent" />
           ) : (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-accent" />
           )}
         </button>
 
         {isExpanded && (
-          <div className="mt-1.5 space-y-2 rounded-xl border border-slate-200/80 bg-white p-2.5 text-xs shadow-sm">
+          <div className="mt-1.5 space-y-2 rounded-xl border border-ink/10 bg-surface/70 p-2.5 text-xs shadow-sm">
             {ragCitations.map((citation) => (
               <div
                 key={citation.chunkId}
-                className="rounded-lg border border-slate-100 bg-slate-50/70 p-2"
+                className="rounded-lg border border-ink/10 bg-canvas/75 p-2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="min-w-0 break-words font-semibold text-slate-800">
+                  <span className="min-w-0 break-words font-semibold text-ink">
                     {citation.chunkTitle}
                   </span>
-                  <span className="shrink-0 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  <span className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                     匹配度 {Math.round(citation.score * 100)}%
                   </span>
                 </div>
-                <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                <p className="mt-0.5 truncate text-[10px] text-muted">
                   来源：{citation.docTitle}
                   {citation.year ? ` · ${citation.year}` : ''} · 词法{' '}
                   {citation.breakdown.lexicalScore.toFixed(2)} / 算子{' '}
@@ -80,7 +80,7 @@ export const RagCitationsBar: React.FC<RagCitationsBarProps> = React.memo(
                     {citation.matchedOperators.slice(0, 4).map((op) => (
                       <span
                         key={op}
-                        className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-emerald-800"
+                        className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-emerald-800 dark:text-emerald-300"
                       >
                         算子 {op}
                       </span>
@@ -88,7 +88,7 @@ export const RagCitationsBar: React.FC<RagCitationsBarProps> = React.memo(
                     {citation.matchedTags.slice(0, 4).map((tag) => (
                       <span
                         key={tag}
-                        className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800"
+                        className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-800 dark:text-amber-300"
                       >
                         #{tag}
                       </span>
@@ -96,13 +96,13 @@ export const RagCitationsBar: React.FC<RagCitationsBarProps> = React.memo(
                   </div>
                 )}
                 {citation.hintSummary && (
-                  <div className="mt-1.5 border-t border-slate-200/70 pt-1.5 text-[11px] text-slate-600">
-                    <span className="font-semibold text-amber-800">
+                  <div className="mt-1.5 border-t border-ink/10 pt-1.5 text-[11px] text-ink/80">
+                    <span className="font-semibold text-amber-800 dark:text-amber-300">
                       防剧透思路方向：
                     </span>
                     <MathMarkdown
                       content={citation.hintSummary}
-                      className="mt-0.5 text-[12px] leading-6 text-slate-700"
+                      className="mt-0.5 text-[12px] leading-6 text-ink/85"
                     />
                   </div>
                 )}
@@ -167,14 +167,14 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
 
       return (
         <div className="flex min-w-0 justify-end">
-          <div className="min-w-0 max-w-[90%] rounded-2xl rounded-tr-md border border-indigo-200/80 bg-indigo-50/85 px-3.5 py-2.5 text-slate-900 shadow-sm sm:max-w-[82%]">
+          <div className="min-w-0 max-w-[90%] rounded-2xl rounded-tr-md border border-accent/25 bg-accent-soft/80 px-3.5 py-2.5 text-ink shadow-sm sm:max-w-[82%]">
             {actionLabel && (
               <div className="mb-1.5 flex items-center gap-1.5">
                 <span
                   className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
                     msg.actionType === 'STRONG_HINT'
-                      ? 'bg-amber-100/90 text-amber-800'
-                      : 'bg-indigo-100 text-indigo-700'
+                      ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                      : 'bg-accent/15 text-accent'
                   }`}
                 >
                   {msg.actionType === 'STRONG_HINT' ? (
@@ -191,7 +191,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               <button
                 type="button"
                 onClick={() => onOpenLightbox(resolvedImageUrl, msg.assetId)}
-                className="group relative mb-2 block overflow-hidden rounded-xl border border-indigo-200/70 bg-white"
+                className="group relative mb-2 block overflow-hidden rounded-xl border border-ink/15 bg-white"
                 title="点击查看大图"
               >
                 <img
@@ -199,7 +199,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                   alt="用户上传的题目截图"
                   className="max-h-48 max-w-full object-contain"
                 />
-                <span className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-lg bg-slate-900/65 px-2 py-0.5 text-[10px] font-medium text-white opacity-90 transition-opacity group-hover:opacity-100">
+                <span className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-lg bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white opacity-90 transition-opacity group-hover:opacity-100">
                   <ZoomIn className="h-3 w-3" />
                   查看大图
                 </span>
@@ -207,7 +207,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
             )}
 
             {!resolvedImageUrl && msg.imageEvicted && (
-              <p className="mb-1.5 rounded-lg bg-white/70 px-2 py-1 text-[11px] text-slate-500">
+              <p className="mb-1.5 rounded-lg bg-canvas/70 px-2 py-1 text-[11px] text-muted">
                 [历史题目截图已为节省存储空间自动清理]
               </p>
             )}
@@ -215,14 +215,14 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
             {msg.text.trim() ? (
               <MathMarkdown
                 content={msg.text}
-                className="text-[14px] text-slate-900 sm:text-[15px]"
+                className="text-ink"
               />
             ) : resolvedImageUrl ? (
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-ink/80">
                 已发送题目图片，请按苏格拉底方式引导第一步思路。
               </p>
             ) : fallbackActionDesc ? (
-              <p className="text-xs leading-relaxed text-slate-700 sm:text-sm">
+              <p className="text-xs leading-relaxed text-ink/85 sm:text-sm">
                 {fallbackActionDesc}
               </p>
             ) : null}
@@ -245,28 +245,28 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
           onToggleExpand={onToggleRagExpand}
         />
 
-        <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-slate-200/80 bg-white px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
+        <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-ink/10 bg-surface/55 px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-indigo-600 text-[10px] font-bold text-white">
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-accent text-[10px] font-bold text-white">
                 SC
               </span>
-              <span className="text-xs font-semibold text-slate-700">
+              <span className="text-xs font-semibold text-ink/85">
                 苏格拉底助教
               </span>
               {msg.isRemedial && (
-                <span className="rounded-md bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-200/80">
+                <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300">
                   定向纠偏
                 </span>
               )}
               {msg.stopped && (
-                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                <span className="rounded-md bg-ink/10 px-1.5 py-0.5 text-[10px] font-medium text-muted">
                   已停止生成
                 </span>
               )}
             </div>
             {msg.isDemo && (
-              <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+              <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                 演示剧本
               </span>
             )}
@@ -275,16 +275,16 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
           <MathMarkdown content={stripped.cleanContent} />
 
           {isCompleted && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200/90 bg-emerald-50/90 px-3 py-2 text-xs text-emerald-800">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300">
               <div className="flex items-center gap-1.5 font-semibold">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <span>本题引导完成 · 核心思路已打通</span>
               </div>
               <button
                 type="button"
                 disabled={isQuizTriggerDisabled}
                 onClick={onTriggerVariantQuiz}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-55"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-55"
               >
                 {isQuizGenerating ? (
                   <>
@@ -306,20 +306,20 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
             </div>
           )}
 
-          <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-slate-100 pt-2">
+          <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-ink/10 pt-2">
             <button
               type="button"
               aria-label="复制含 LaTeX 的 Markdown 原文"
               onClick={() => onCopyMessage(msg)}
               className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
                 isCopied
-                  ? 'bg-emerald-50 text-emerald-700'
-                  : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'text-muted hover:bg-ink/5 hover:text-ink'
               }`}
             >
               {isCopied ? (
                 <>
-                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <span>已复制</span>
                 </>
               ) : (
@@ -336,13 +336,13 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               onClick={() => onManualCollectMessage(msg)}
               className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
                 msg.manualCollected
-                  ? 'cursor-default bg-emerald-50 text-emerald-700'
-                  : 'text-slate-500 hover:bg-indigo-50/70 hover:text-indigo-700'
+                  ? 'cursor-default bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : 'text-muted hover:bg-accent-soft/70 hover:text-accent'
               }`}
             >
               {msg.manualCollected ? (
                 <>
-                  <BookmarkCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <BookmarkCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <span>已收藏</span>
                 </>
               ) : (

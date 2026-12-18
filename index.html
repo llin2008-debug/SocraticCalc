@@ -6,14 +6,68 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#4f46e5" />
+    <meta name="theme-color" content="#efebe2" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/pwa-192x192.png" />
     <title>SocraticCalc · 数理防剧透解题助手</title>
+    <script>
+      (function () {
+        try {
+          var raw = window.localStorage.getItem('socraticcalc_appearance_v1');
+          if (!raw) return;
+          var cfg = JSON.parse(raw);
+          if (!cfg || typeof cfg !== 'object') return;
+          var presets = {
+            'light-warm': { mode: 'light', frame: '#efebe2', canvas: '#fbf9f5', surface: '#f5f1e8', ink: '#1c1a17', muted: '#6e675e', accent: '#a65d37', accentHover: '#8f4e2c', accentSoft: '#f3e6db' },
+            'light-clean': { mode: 'light', frame: '#f2f2f0', canvas: '#ffffff', surface: '#f6f6f4', ink: '#1c1a17', muted: '#6b6a65', accent: '#a65d37', accentHover: '#8f4e2c', accentSoft: '#f5eae1' },
+            'dark-warm': { mode: 'dark', frame: '#141311', canvas: '#1c1b18', surface: '#24221e', ink: '#e6e0d6', muted: '#a39b8f', accent: '#d0875b', accentHover: '#df996e', accentSoft: '#33251c' },
+            'dark-ink': { mode: 'dark', frame: '#0f1112', canvas: '#16191b', surface: '#1e2225', ink: '#dfe3e6', muted: '#949ea6', accent: '#c98055', accentHover: '#d89268', accentSoft: '#2e221b' }
+          };
+          var cache = cfg.resolvedThemeCache;
+          var base = presets[cfg.themeId] || presets['light-warm'];
+          var colors = cache && cache.colors ? cache.colors : base;
+          var mode = cache && (cache.mode === 'dark' || cache.mode === 'light') ? cache.mode : base.mode;
+          var hexRe = /^#[0-9a-fA-F]{6}$/;
+          var toTriplet = function (h) {
+            var c = h.slice(1);
+            return parseInt(c.slice(0, 2), 16) + ' ' + parseInt(c.slice(2, 4), 16) + ' ' + parseInt(c.slice(4, 6), 16);
+          };
+          var root = document.documentElement;
+          var keys = [['frame', '--color-frame'], ['canvas', '--color-canvas'], ['surface', '--color-surface'], ['ink', '--color-ink'], ['muted', '--color-muted'], ['accent', '--color-accent'], ['accentHover', '--color-accent-hover'], ['accentSoft', '--color-accent-soft']];
+          for (var i = 0; i < keys.length; i++) {
+            var v = colors[keys[i][0]] || base[keys[i][0]];
+            if (hexRe.test(v)) root.style.setProperty(keys[i][1], toTriplet(v));
+          }
+          if (typeof cfg.fontSize === 'number' && cfg.fontSize >= 14 && cfg.fontSize <= 20) {
+            root.style.setProperty('--prose-font-size', Math.round(cfg.fontSize) + 'px');
+          }
+          if (cfg.fontWeight === 400 || cfg.fontWeight === 500 || cfg.fontWeight === 600) {
+            root.style.setProperty('--prose-font-weight', String(cfg.fontWeight));
+          }
+          if (typeof cfg.katexScale === 'number' && cfg.katexScale >= 0.95 && cfg.katexScale <= 1.25) {
+            root.style.setProperty('--katex-scale', String(cfg.katexScale));
+          }
+          root.style.setProperty(
+            '--font-reading',
+            cfg.fontStyle === 'serif'
+              ? "'Songti SC', 'Noto Serif SC', 'STSong', 'Source Han Serif SC', Georgia, 'Times New Roman', serif"
+              : "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif"
+          );
+          if (mode === 'dark') root.classList.add('dark');
+          else root.classList.remove('dark');
+          root.setAttribute('data-theme-mode', mode);
+          root.style.colorScheme = mode;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta && hexRe.test(colors.frame || base.frame)) {
+            meta.setAttribute('content', colors.frame || base.frame);
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased">
+  <body class="bg-frame text-ink antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
