@@ -1,3 +1,5 @@
+import { db, type RagDocRecord } from '../db/database';
+import { ensureDexieReady } from '../db/migration';
 import type { ExamChunk, ExamDocument, SubjectType } from '../../types/rag';
 import {
   chunkExamMarkdown,
@@ -7,8 +9,6 @@ import {
 import { buildPresetExamDocuments } from './presetExams';
 
 export const EXAM_DOCS_STORAGE_KEY = 'socraticcalc_rag_docs_v1';
-
-const MAX_UPLOAD_BYTES = 512 * 1024; // 512 KB 单文件上限，保护浏览器 localStorage 配额
 
 interface CachedDocChunks {
   rawContent: string;
@@ -81,7 +81,7 @@ export function getAllExamChunks(
   return all;
 }
 
-function normalizeExamDocument(raw: unknown): ExamDocument | null {
+export function normalizeExamDocument(raw: unknown): ExamDocument | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
 
@@ -217,14 +217,6 @@ export function importMarkdownExam(
     };
   }
 
-  const byteLength = new TextEncoder().encode(params.rawContent).length;
-  if (byteLength > MAX_UPLOAD_BYTES) {
-    return {
-      ok: false,
-      error: `文件「${params.fileName}」超过 512 KB 限制，请拆分为精简真题卷后上传。`
-    };
-  }
-
   const subject: SubjectType =
     params.subjectMode === 'auto'
       ? inferSubjectFromContent(params.rawContent, params.fileName)
@@ -332,5 +324,202 @@ export function restorePresetExamDocuments(docs: ExamDocument[]): ExamDocument[]
 
   const nextDocs = [...customDocs, ...presets];
   saveExamDocuments(nextDocs);
+  return nextDocs;
+}
+
+function toRagDocRecord(doc: ExamDocument): RagDocRecord {
+  return {
+    ...doc,
+    updatedAt: doc.uploadedAt || new Date().toISOString()
+  };
+}
+
+/**
+ * 异步将真题文档同步至 Dexie（保留 chunkCache 联动，取消 512 KB 限制）
+ */
+export async function saveExamDocumentsAsync(
+  docs: ExamDocument[]
+): Promise<SaveExamDocsResult> {
+  if (typeof window === 'undefined') {
+    return { ok: true };
+  }
+
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    return saveExamDocuments(docs);
+  }
+
+  try {
+    const nextIds = new Set(docs.map((d) => d.id));
+    await db.transaction('rw', db.ragDocs, async () => {
+      const existingIds = await db.ragDocs.toCollection().primaryKeys();
+      const deletedIds = existingIds.filter((id) => !nextIds.has(id));
+      if (deletedIds.length > 0) {
+        await db.ragDocs.bulkDelete(deletedIds);
+      }
+      if (docs.length > 0) {
+        await db.ragDocs.bulkPut(docs.map(toRagDocRecord));
+      }
+    });
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      errorMessage: 'IndexedDB 写入真题库失败，请稍后重试。'
+    };
+  }
+}
+
+/**
+ * 异步从 Dexie 读取真题库（等待迁移完成；仅当库中真正空表时初始化 2 份预置样卷）
+ */
+export async function loadExamDocumentsAsync(): Promise<ExamDocument[]> {
+  if (typeof window === 'undefined') {
+    return buildPresetExamDocuments();
+  }
+
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    return loadExamDocuments();
+  }
+
+  try {
+    const records = await db.ragDocs.toArray();
+    const normalized = records
+      .map(normalizeExamDocument)
+      .filter((doc): doc is ExamDocument => doc !== null)
+      .sort(
+        (a, b) =>
+          new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
+      );
+
+    if (normalized.length === 0) {
+      const presets = buildPresetExamDocuments();
+      await saveExamDocumentsAsync(presets);
+      return presets;
+    }
+
+    return normalized;
+  } catch {
+    return loadExamDocuments();
+  }
+}
+
+export async function importMarkdownExamAsync(
+  docs: ExamDocument[],
+  params: {
+    fileName: string;
+    rawContent: string;
+    subjectMode: 'auto' | SubjectType;
+  }
+): Promise<ImportMarkdownExamResult> {
+  const trimmed = params.rawContent.trim();
+  if (!trimmed) {
+    return {
+      ok: false,
+      error: `文件「${params.fileName}」内容为空，请上传包含题目的 Markdown 文件。`
+    };
+  }
+
+  const subject: SubjectType =
+    params.subjectMode === 'auto'
+      ? inferSubjectFromContent(params.rawContent, params.fileName)
+      : params.subjectMode;
+
+  const id = generateDocId();
+  const title = extractExamTitle(params.rawContent, params.fileName);
+
+  const chunks = chunkExamMarkdown({
+    docId: id,
+    fileName: params.fileName,
+    subject,
+    rawContent: params.rawContent
+  });
+
+  if (chunks.length === 0) {
+    return {
+      ok: false,
+      error: `未能从「${params.fileName}」解析出有效题目，请确认使用 ## / ### 标题或题号分隔题目。`
+    };
+  }
+
+  const addedDoc: ExamDocument = {
+    id,
+    fileName: params.fileName,
+    title,
+    subject,
+    enabled: true,
+    rawContent: params.rawContent,
+    chunkCount: chunks.length,
+    isPreset: false,
+    uploadedAt: new Date().toISOString()
+  };
+
+  chunkCache.set(addedDoc.id, {
+    rawContent: addedDoc.rawContent,
+    subject: addedDoc.subject,
+    fileName: addedDoc.fileName,
+    chunks
+  });
+
+  const nextDocs = [addedDoc, ...docs];
+  const saved = await saveExamDocumentsAsync(nextDocs);
+  if (!saved.ok) {
+    chunkCache.delete(addedDoc.id);
+    return {
+      ok: false,
+      error: saved.errorMessage ?? '保存试卷失败，请稍后重试。'
+    };
+  }
+
+  return {
+    ok: true,
+    nextDocs,
+    addedDoc,
+    chunks,
+    inferredSubject: params.subjectMode === 'auto'
+  };
+}
+
+export async function toggleExamDocumentEnabledAsync(
+  docs: ExamDocument[],
+  docId: string
+): Promise<ExamDocument[]> {
+  const nextDocs = docs.map((doc) =>
+    doc.id === docId ? { ...doc, enabled: !doc.enabled } : doc
+  );
+  await saveExamDocumentsAsync(nextDocs);
+  return nextDocs;
+}
+
+export async function deleteExamDocumentAsync(
+  docs: ExamDocument[],
+  docId: string
+): Promise<ExamDocument[]> {
+  const target = docs.find((doc) => doc.id === docId);
+  if (!target || target.isPreset) {
+    return docs;
+  }
+
+  chunkCache.delete(docId);
+  const nextDocs = docs.filter((doc) => doc.id !== docId);
+  await saveExamDocumentsAsync(nextDocs);
+  return nextDocs;
+}
+
+export async function restorePresetExamDocumentsAsync(
+  docs: ExamDocument[]
+): Promise<ExamDocument[]> {
+  const presets = buildPresetExamDocuments();
+  const presetIdSet = new Set(presets.map((p) => p.id));
+  const customDocs = docs.filter((doc) => !doc.isPreset && !presetIdSet.has(doc.id));
+
+  for (const preset of presets) {
+    chunkCache.delete(preset.id);
+    getChunksForDocument(preset);
+  }
+
+  const nextDocs = [...customDocs, ...presets];
+  await saveExamDocumentsAsync(nextDocs);
   return nextDocs;
 }

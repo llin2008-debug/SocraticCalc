@@ -1,14 +1,22 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
+import { useAssetObjectUrl } from '../../lib/db/assets';
 
 export interface ImageLightboxProps {
   src: string | null;
+  assetId?: string | null;
   onClose: () => void;
 }
 
-export const ImageLightbox: React.FC<ImageLightboxProps> = ({ src, onClose }) => {
+export const ImageLightbox: React.FC<ImageLightboxProps> = ({
+  src,
+  assetId,
+  onClose
+}) => {
+  const resolvedSrc = useAssetObjectUrl(assetId, src);
+
   useEffect(() => {
-    if (!src) return;
+    if (!resolvedSrc) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose();
@@ -16,9 +24,9 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ src, onClose }) =>
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [src, onClose]);
+  }, [resolvedSrc, onClose]);
 
-  if (!src) {
+  if (!resolvedSrc) {
     return null;
   }
 
@@ -39,7 +47,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ src, onClose }) =>
         <X className="h-5 w-5" />
       </button>
       <img
-        src={src}
+        src={resolvedSrc}
         alt="题目截图放大预览"
         onClick={(e) => e.stopPropagation()}
         className="max-h-[86dvh] max-w-[94vw] rounded-2xl bg-white object-contain shadow-2xl"

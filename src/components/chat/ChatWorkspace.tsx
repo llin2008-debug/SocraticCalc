@@ -31,9 +31,10 @@ import {
   sanitizeStreamingAssistantText,
   stripReadyForQuizTag
 } from '../../lib/prompts/socratic';
+import { saveDataUrlAsAsset } from '../../lib/db/assets';
 import {
   getAllExamChunks,
-  loadExamDocuments
+  loadExamDocumentsAsync
 } from '../../lib/rag/examStorage';
 import {
   DEFAULT_MIN_SCORE,
@@ -58,11 +59,11 @@ import {
   createChatSession,
   formatRelatedExamTitle,
   generateChatId,
-  loadChatSessions,
-  saveChatSessions,
+  loadChatSessionsAsync,
+  saveChatSessionsAsync,
   sessionContainsImages,
   SUBJECT_LABELS,
-  toApiChatMessages,
+  toApiChatMessagesAsync,
   type ChatSession,
   type SocraticActionType,
   type StoredChatMessage,
@@ -91,6 +92,7 @@ export interface ChatWorkspaceProps {
   onOpenSettings: () => void;
   pendingExamProblem?: PendingExamProblem | null;
   onConsumePendingProblem?: () => void;
+  storageRevision?: number;
 }
 
 interface ScopedErrorState {
@@ -245,18 +247,18 @@ function toStoredRagCitation(
  * - 首轮题干优先检索，确保多轮短追问或点击逃生按钮时延续同一题干的真题上下文，不丢失溯源与 relatedExamTitle
  * - 若首轮为无关短句未达 minScore，则尝试检索当前最新用户文本（仍受防误命中阈值保护）
  */
-function resolveRagCitationsForTurn(params: {
+async function resolveRagCitationsForTurn(params: {
   enableRag: boolean;
   subject: SubjectType;
   historySnapshot: StoredChatMessage[];
   existingRagContext?: StoredRagCitation[];
-}): { citations: StoredRagCitation[]; relatedExamTitle?: string } {
+}): Promise<{ citations: StoredRagCitation[]; relatedExamTitle?: string }> {
   const { enableRag, subject, historySnapshot, existingRagContext } = params;
   if (!enableRag) {
     return { citations: [] };
   }
 
-  const docs = loadExamDocuments();
+  const docs = await loadExamDocumentsAsync();
   const enabledDocIds = new Set(docs.filter((d) => d.enabled).map((d) => d.id));
   if (enabledDocIds.size === 0) {
     return { citations: [] };
@@ -332,16 +334,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   settings,
   onOpenSettings,
   pendingExamProblem,
-  onConsumePendingProblem
+  onConsumePendingProblem,
+  storageRevision = 0
 }) => {
-  const initialData = useMemo(() => loadChatSessions(), []);
-  const [sessions, setSessions] = useState<ChatSession[]>(initialData.sessions);
-  const [activeSessionId, setActiveSessionId] = useState<string>(
-    initialData.activeSessionId
-  );
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string>('');
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [lightboxState, setLightboxState] = useState<{
+    src: string | null;
+    assetId?: string | null;
+  }>({ src: null, assetId: null });
 
   const [inputText, setInputText] = useState('');
   const [pendingImage, setPendingImage] = useState<CompressedImageResult | null>(null);
@@ -380,6 +384,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const touchStartYRef = useRef<number | null>(null);
   const quizCardRef = useRef<HTMLDivElement | null>(null);
   const isComposingRef = useRef(false);
+  const skipNextPersistRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -399,21 +404,53 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   );
 
   const activeSession = useMemo(() => {
+    if (sessions.length === 0) return null;
     return sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
   }, [sessions, activeSessionId]);
 
-  // 持久化至 localStorage，并响应 QuotaExceededError 降级提示
+  // 强制异步水合门控：在 Dexie 迁移与首次读取完成前绝不生成或覆盖写回空白默认会话
   useEffect(() => {
-    const result = saveChatSessions(sessions, activeSession.id);
-    if (result.evictedOldImages) {
-      setStorageWarning(
-        result.errorMessage ??
-          '本地存储空间接近上限，已自动清理早期历史附图以完整保留全部对话文字。'
-      );
-    } else if (!result.ok && result.errorMessage) {
-      setStorageWarning(result.errorMessage);
+    let cancelled = false;
+    setIsHydrated(false);
+
+    void loadChatSessionsAsync().then((loaded) => {
+      if (cancelled) return;
+      skipNextPersistRef.current = true;
+      setSessions(loaded.sessions);
+      setActiveSessionId(loaded.activeSessionId);
+      setIsHydrated(true);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [storageRevision]);
+
+  // 仅在 isHydrated 完成之后才允许将变更异步落盘至 Dexie
+  useEffect(() => {
+    if (!isHydrated || sessions.length === 0 || !activeSession) {
+      return;
     }
-  }, [sessions, activeSession.id]);
+    if (skipNextPersistRef.current) {
+      skipNextPersistRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    void saveChatSessionsAsync(sessions, activeSession.id).then((result) => {
+      if (cancelled) return;
+      if (result.evictedOldImages) {
+        setStorageWarning(
+          result.errorMessage ??
+            '本地存储空间接近上限，已自动清理早期历史附图以完整保留全部对话文字。'
+        );
+      } else if (!result.ok && result.errorMessage) {
+        setStorageWarning(result.errorMessage);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated, sessions, activeSession]);
 
   const clearStreamingDraft = useCallback(() => {
     if (streamingRafRef.current !== null) {
@@ -625,16 +662,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   // 切换会话时重置跟随状态并定位至底部
   useEffect(() => {
+    if (!activeSession) return;
     shouldAutoScrollRef.current = true;
     setShowScrollToBottom(false);
     const rafId = window.requestAnimationFrame(() => {
       scrollPageToBottom('auto');
     });
     return () => window.cancelAnimationFrame(rafId);
-  }, [activeSession.id, scrollPageToBottom]);
+  }, [activeSession?.id, scrollPageToBottom]);
 
   // 智能自动跟随：仅当用户位于底部附近时才跟随滚动，流式输出使用 auto 避免高频 smooth 抢屏
   useEffect(() => {
+    if (!activeSession) return;
     if (activeSession.messages.length === 0 && !streamingDraft) {
       setShowScrollToBottom(false);
       return;
@@ -654,10 +693,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setShowScrollToBottom(true);
     }
   }, [
-    activeSession.id,
-    activeSession.messages.length,
-    activeSession.quizState?.status,
-    activeSession.quizState?.selectedOption,
+    activeSession?.id,
+    activeSession?.messages.length,
+    activeSession?.quizState?.status,
+    activeSession?.quizState?.selectedOption,
     streamingDraft,
     scrollPageToBottom
   ]);
@@ -681,25 +720,33 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     '温和鼓励';
   const demoMode = settings.modelConfig.demoMode;
   const isSendingAny = sendingSessionId !== null;
-  const isActiveSessionSending = sendingSessionId === activeSession.id;
+  const isActiveSessionSending = Boolean(
+    activeSession && sendingSessionId === activeSession.id
+  );
   const activeStreamingDraft =
-    streamingDraft && streamingDraft.sessionId === activeSession.id
+    activeSession && streamingDraft && streamingDraft.sessionId === activeSession.id
       ? streamingDraft
       : null;
   const showStopButton =
     isActiveSessionSending &&
     (requestKind === 'chat' || requestKind === 'remedial');
   const activeError =
-    errorState && errorState.sessionId === activeSession.id ? errorState : null;
-  const hasAssistantReply = activeSession.messages.some(
-    (msg) => msg.role === 'assistant'
+    activeSession && errorState && errorState.sessionId === activeSession.id
+      ? errorState
+      : null;
+  const hasAssistantReply = Boolean(
+    activeSession?.messages.some((msg) => msg.role === 'assistant')
   );
-  const activeQuizState = activeSession.quizState;
+  const activeQuizState = activeSession?.quizState;
   const isQuizGeneratingForActive =
     isActiveSessionSending && requestKind === 'quiz';
   const escapeButtonsDisabled =
-    activeSession.messages.length === 0 || isSendingAny || isCompressingImage;
+    !activeSession ||
+    activeSession.messages.length === 0 ||
+    isSendingAny ||
+    isCompressingImage;
   const canSend =
+    Boolean(activeSession) &&
     (inputText.trim().length > 0 || Boolean(pendingImage)) &&
     !isSendingAny &&
     !isCompressingImage;
@@ -734,12 +781,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         prev?.sessionId === targetSessionId ? null : prev
       );
 
-      const ragOutcome = resolveRagCitationsForTurn({
+      const ragOutcome = await resolveRagCitationsForTurn({
         enableRag: settings.enableRag,
         subject,
         historySnapshot,
         existingRagContext
       });
+      if (controller.signal.aborted) {
+        if (requestAbortRef.current === controller) {
+          requestAbortRef.current = null;
+          abortReasonRef.current = null;
+          setSendingSessionId(null);
+          setRequestKind(null);
+        }
+        return;
+      }
       const activeCitations = ragOutcome.citations;
       const draftId = generateChatId('msg');
 
@@ -793,7 +849,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             toneConfig: settings.toneConfig,
             ragHints
           });
-          const apiMessages = toApiChatMessages(systemPrompt, historySnapshot);
+          const apiMessages = await toApiChatMessagesAsync(
+            systemPrompt,
+            historySnapshot
+          );
           const response = await sendChatCompletionStream(
             settings.modelConfig,
             apiMessages,
@@ -922,9 +981,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     ]
   );
 
-  // 响应真题库「去解题」一键跳转：新建对应学科与标题的会话，且仅带入纯净 questionText（严禁剧透解析/答案）
+  // 响应真题库「去解题」一键跳转：必须等待 isHydrated 完成，避免被首次水合状态覆盖
   useEffect(() => {
-    if (!pendingExamProblem) return;
+    if (!isHydrated || !pendingExamProblem) return;
     if (consumedProblemIdRef.current === pendingExamProblem.id) {
       return;
     }
@@ -976,6 +1035,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   }, [
     abortActiveRequest,
     executeAssistantRequest,
+    isHydrated,
     onConsumePendingProblem,
     pendingExamProblem
   ]);
@@ -1159,6 +1219,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
    */
   const handleTriggerVariantQuiz = useCallback(async () => {
     const targetSession = activeSession;
+    if (!targetSession) return;
     const hasAi = targetSession.messages.some((m) => m.role === 'assistant');
     if (!hasAi) return;
 
@@ -1332,6 +1393,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const handleSelectQuizOption = useCallback(
     (option: QuizOptionKey) => {
       const targetSession = activeSession;
+      if (!targetSession) return;
       const quizState = targetSession.quizState;
       if (
         !quizState ||
@@ -1417,6 +1479,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
    */
   const handleManualCollectQuiz = useCallback(() => {
     const targetSession = activeSession;
+    if (!targetSession) return;
     const quizState = targetSession.quizState;
     if (!quizState?.quiz || quizState.manualCollected) return;
 
@@ -1470,6 +1533,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       if (msg.role !== 'assistant' || msg.manualCollected) return;
 
       const targetSession = activeSession;
+      if (!targetSession) return;
       const firstUserTextMsg = targetSession.messages.find(
         (m) => m.role === 'user' && m.text.trim().length > 0
       );
@@ -1570,19 +1634,38 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     void handleImageFile(imageFile);
   };
 
-  const handleSendMessage = () => {
-    if (!canSend) return;
+  const handleSendMessage = async () => {
+    if (!canSend || !activeSession) return;
 
     const targetSession = activeSession;
     const trimmedText = inputText.trim();
-    const attachedImage = pendingImage?.dataUrl;
+    const pendingSnapshot = pendingImage;
+    const nowIso = new Date().toISOString();
+
+    let assetId: string | undefined;
+    let fallbackImageDataUrl: string | undefined;
+
+    if (pendingSnapshot) {
+      try {
+        const savedAsset = await saveDataUrlAsAsset(pendingSnapshot.dataUrl, {
+          sessionId: targetSession.id,
+          width: pendingSnapshot.width,
+          height: pendingSnapshot.height,
+          createdAt: nowIso
+        });
+        assetId = savedAsset.id;
+      } catch {
+        fallbackImageDataUrl = pendingSnapshot.dataUrl;
+      }
+    }
 
     const userMsg: StoredChatMessage = {
       id: generateChatId('msg'),
       role: 'user',
       text: trimmedText,
-      imageDataUrl: attachedImage,
-      createdAt: new Date().toISOString()
+      assetId,
+      imageDataUrl: fallbackImageDataUrl,
+      createdAt: nowIso
     };
 
     const nextMessages = [...targetSession.messages, userMsg];
@@ -1625,7 +1708,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   };
 
   const handleQuickAction = (actionType: SocraticActionType) => {
-    if (escapeButtonsDisabled) return;
+    if (escapeButtonsDisabled || !activeSession) return;
 
     const targetSession = activeSession;
     const extraText = inputText.trim();
@@ -1667,7 +1750,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   };
 
   const handlePickSampleProblem = (sample: WelcomeSampleProblem) => {
-    if (isSendingAny || isCompressingImage) return;
+    if (isSendingAny || isCompressingImage || !activeSession) return;
 
     const targetSession = activeSession;
     const userMsg: StoredChatMessage = {
@@ -1700,7 +1783,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   };
 
   const handleRetryLastTurn = () => {
-    if (isSendingAny) return;
+    if (isSendingAny || !activeSession) return;
     if (failedRemedial && failedRemedial.sessionId === activeSession.id) {
       void executeRemedialRequest(
         failedRemedial.sessionId,
@@ -1777,8 +1860,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }));
   }, []);
 
-  const handleOpenLightbox = useCallback((src: string) => {
-    setLightboxUrl(src);
+  const handleOpenLightbox = useCallback((src: string, assetId?: string) => {
+    setLightboxState({ src, assetId: assetId ?? null });
   }, []);
 
   const handleRetryVariantQuiz = useCallback(() => {
@@ -1802,8 +1885,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     if (event.key !== 'Enter' || event.shiftKey) return;
     if (isComposingRef.current || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    handleSendMessage();
+    void handleSendMessage();
   };
+
+  if (!isHydrated || !activeSession) {
+    return (
+      <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-4 sm:py-4">
+        <div className="h-11 animate-pulse rounded-2xl border border-slate-200/80 bg-white" />
+        <div className="flex flex-1 flex-col justify-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+            <span>正在从本地 IndexedDB 安全加载历史对话与题目资源…</span>
+          </div>
+          <div className="h-4 w-2/3 animate-pulse rounded bg-slate-100" />
+          <div className="h-4 w-1/2 animate-pulse rounded bg-slate-100" />
+        </div>
+      </main>
+    );
+  }
 
   return (
     <>
@@ -2281,7 +2380,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <>
                     <button
                       type="button"
-                      onClick={() => setLightboxUrl(pendingImage.dataUrl)}
+                      onClick={() =>
+                        setLightboxState({
+                          src: pendingImage.dataUrl,
+                          assetId: null
+                        })
+                      }
                       className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-white"
                       title="点击放大预览待发截图"
                     >
@@ -2366,7 +2470,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 type="button"
                 aria-label="发送消息"
                 disabled={!canSend}
-                onClick={handleSendMessage}
+                onClick={() => void handleSendMessage()}
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
               >
                 {isActiveSessionSending ? (
@@ -2398,7 +2502,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         onClose={() => setDrawerOpen(false)}
       />
 
-      <ImageLightbox src={lightboxUrl} onClose={() => setLightboxUrl(null)} />
+      <ImageLightbox
+        src={lightboxState.src}
+        assetId={lightboxState.assetId}
+        onClose={() => setLightboxState({ src: null, assetId: null })}
+      />
     </>
   );
 };

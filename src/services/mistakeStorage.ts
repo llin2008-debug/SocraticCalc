@@ -1,3 +1,5 @@
+import { db } from '../lib/db/database';
+import { ensureDexieReady } from '../lib/db/migration';
 import type { MistakeItem, MistakeSource } from '../types/mistake';
 import type { SubjectType } from '../types/rag';
 
@@ -57,7 +59,7 @@ function normalizeOptionalString(value: unknown): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-function normalizeMistakeItem(raw: unknown): MistakeItem | null {
+export function normalizeMistakeItem(raw: unknown): MistakeItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
 
@@ -192,11 +194,99 @@ export function addMistake(input: AddMistakeInput): AddMistakeResult {
   const nextList = [newItem, ...existingList];
   persistMistakes(nextList);
 
+  // 过渡期双写桥：同步增量对齐至 Dexie（同时保留成员 B 在 localStorage 的删改结果）
+  void syncMistakesFromLocalStorageToDexie();
+
   return {
     added: true,
     item: newItem,
     totalCount: nextList.length
   };
+}
+
+/**
+ * 过渡期反向对齐权威源：
+ * 以 localStorage['socraticcalc_mistakes_v1'] 为权威源，增量将成员 B 执行的删除与 mastered 状态切换同步回 Dexie。
+ * 在读取错题列表或执行全量 JSON 备份前必须先调用。
+ */
+export async function syncMistakesFromLocalStorageToDexie(): Promise<
+  MistakeItem[]
+> {
+  const localItems = loadMistakes();
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    return localItems;
+  }
+
+  try {
+    await db.transaction('rw', db.mistakes, async () => {
+      const dexieItems = await db.mistakes.toArray();
+      const localMap = new Map<string, MistakeItem>();
+      for (const item of localItems) {
+        localMap.set(item.id, item);
+      }
+
+      const idsToDelete: string[] = [];
+      const dexieMap = new Map<string, MistakeItem>();
+      for (const row of dexieItems) {
+        dexieMap.set(row.id, row);
+        if (!localMap.has(row.id)) {
+          idsToDelete.push(row.id);
+        }
+      }
+
+      if (idsToDelete.length > 0) {
+        await db.mistakes.bulkDelete(idsToDelete);
+      }
+
+      const itemsToUpsert: MistakeItem[] = [];
+      for (const localItem of localItems) {
+        const existing = dexieMap.get(localItem.id);
+        if (!existing || JSON.stringify(existing) !== JSON.stringify(localItem)) {
+          itemsToUpsert.push(localItem);
+        }
+      }
+
+      if (itemsToUpsert.length > 0) {
+        await db.mistakes.bulkPut(itemsToUpsert);
+      }
+    });
+  } catch {
+    // 忽略 Dexie 同步异常，保证 localStorage 权威源不崩溃
+  }
+
+  return localItems;
+}
+
+/**
+ * 异步读取错题列表（读取前先从 socraticcalc_mistakes_v1 反向对齐回 Dexie）
+ */
+export async function loadMistakesWithSync(): Promise<MistakeItem[]> {
+  return syncMistakesFromLocalStorageToDexie();
+}
+
+/**
+ * 全量备份恢复专用：将恢复后的错题列表同时写入 localStorage 与 Dexie
+ */
+export async function replaceAllMistakesFromBackup(
+  items: MistakeItem[]
+): Promise<MistakeItem[]> {
+  const normalized = items
+    .map(normalizeMistakeItem)
+    .filter((item): item is MistakeItem => item !== null);
+  persistMistakes(normalized);
+
+  const ready = await ensureDexieReady();
+  if (ready.ok && !ready.fallbackToLocalStorage) {
+    await db.transaction('rw', db.mistakes, async () => {
+      await db.mistakes.clear();
+      if (normalized.length > 0) {
+        await db.mistakes.bulkPut(normalized);
+      }
+    });
+  }
+
+  return normalized;
 }
 
 /**

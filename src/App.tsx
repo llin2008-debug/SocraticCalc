@@ -37,6 +37,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingExamProblem, setPendingExamProblem] =
     useState<PendingExamProblem | null>(null);
+  const [storageRevision, setStorageRevision] = useState(0);
 
   const demoMode = settings.modelConfig.demoMode;
 
@@ -166,6 +167,7 @@ export default function App() {
           onOpenSettings={() => setSettingsOpen(true)}
           pendingExamProblem={pendingExamProblem}
           onConsumePendingProblem={() => setPendingExamProblem(null)}
+          storageRevision={storageRevision}
         />
       ) : (
         <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-4 sm:py-4">
@@ -197,6 +199,7 @@ export default function App() {
               enableRag={settings.enableRag}
               onToggleEnableRag={handleToggleEnableRag}
               onStartProblemInChat={handleStartProblemInChat}
+              storageRevision={storageRevision}
             />
           )}
         </main>
@@ -207,6 +210,10 @@ export default function App() {
         settings={settings}
         onChange={setSettings}
         onClose={() => setSettingsOpen(false)}
+        onDataRestored={(restoredSettings) => {
+          setSettings(restoredSettings);
+          setStorageRevision((prev) => prev + 1);
+        }}
       />
     </div>
   );

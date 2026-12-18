@@ -336,8 +336,25 @@ export default defineConfig({
         ]
       },
       workbox: {
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         navigateFallbackDenylist: [/^\/api\//]
       }
     })
-  ]
+  ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, '/');
+          if (norm.includes('/node_modules/dexie/')) {
+            return 'vendor-dexie';
+          }
+          if (norm.includes('/node_modules/katex/')) {
+            return 'vendor-katex';
+          }
+          return undefined;
+        }
+      }
+    }
+  }
 });

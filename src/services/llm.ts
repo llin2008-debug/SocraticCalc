@@ -1,4 +1,5 @@
 import type { ModelConfig } from '../types/settings';
+import { getApiEndpoint, isCapacitorNative } from './apiEndpoint';
 
 /** OpenAI 兼容多模态文本片段 */
 export interface ChatTextContentPart {
@@ -113,15 +114,6 @@ interface RawOpenAIResponse {
 
 const DEFAULT_CHAT_TIMEOUT_MS = 30_000;
 const DEFAULT_PROBE_TIMEOUT_MS = 15_000;
-
-/** 检测是否运行在 Capacitor 原生壳环境中（预留双端切换口） */
-function isCapacitorNative(): boolean {
-  if (typeof window === 'undefined') return false;
-  const win = window as unknown as {
-    Capacitor?: { isNativePlatform?: () => boolean };
-  };
-  return Boolean(win.Capacitor?.isNativePlatform?.());
-}
 
 function extractTextContent(rawContent: unknown): string {
   if (typeof rawContent === 'string') return rawContent;
@@ -504,8 +496,9 @@ export async function sendChatCompletion(
   let response: Response;
   let rawText: string;
 
+  const endpoint = getApiEndpoint('/api/chat');
   try {
-    response = await fetch('/api/chat', {
+    response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
@@ -620,8 +613,9 @@ export async function sendChatCompletionStream(
     done: false
   };
 
+  const endpoint = getApiEndpoint('/api/chat');
   try {
-    const response = await fetch('/api/chat', {
+    const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

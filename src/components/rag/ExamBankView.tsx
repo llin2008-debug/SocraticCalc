@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   ChevronUp,
   FileText,
   Library,
+  Loader2,
   RotateCcw,
   Search,
   Sparkles,
@@ -17,13 +18,13 @@ import {
   X
 } from 'lucide-react';
 import {
-  deleteExamDocument,
+  deleteExamDocumentAsync,
   getAllExamChunks,
   getChunksForDocument,
-  importMarkdownExam,
-  loadExamDocuments,
-  restorePresetExamDocuments,
-  toggleExamDocumentEnabled
+  importMarkdownExamAsync,
+  loadExamDocumentsAsync,
+  restorePresetExamDocumentsAsync,
+  toggleExamDocumentEnabledAsync
 } from '../../lib/rag/examStorage';
 import {
   DEFAULT_MIN_SCORE,
@@ -45,6 +46,7 @@ export interface ExamBankViewProps {
   enableRag: boolean;
   onToggleEnableRag: (next: boolean) => void;
   onStartProblemInChat: (problem: PendingExamProblem) => void;
+  storageRevision?: number;
 }
 
 type UploadSubjectMode = 'auto' | SubjectType;
@@ -112,9 +114,11 @@ function makeProblemLaunchId(chunkId: string): string {
 export const ExamBankView: React.FC<ExamBankViewProps> = ({
   enableRag,
   onToggleEnableRag,
-  onStartProblemInChat
+  onStartProblemInChat,
+  storageRevision = 0
 }) => {
-  const [docs, setDocs] = useState<ExamDocument[]>(() => loadExamDocuments());
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [docs, setDocs] = useState<ExamDocument[]>([]);
   const [uploadSubjectMode, setUploadSubjectMode] =
     useState<UploadSubjectMode>('auto');
   const [notice, setNotice] = useState<NoticeState | null>(null);
@@ -124,6 +128,19 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   const [searchScope, setSearchScope] = useState<SearchScope>('all');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsHydrated(false);
+    void loadExamDocumentsAsync().then((loaded) => {
+      if (cancelled) return;
+      setDocs(loaded);
+      setIsHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [storageRevision]);
 
   const docMap = useMemo(() => {
     const map = new Map<string, ExamDocument>();
@@ -183,21 +200,26 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
     };
   }, [debugQuery, searchScope, enabledChunks]);
 
-  const handleToggleDoc = (docId: string) => {
-    setDocs((prev) => toggleExamDocumentEnabled(prev, docId));
+  const handleToggleDoc = async (docId: string) => {
+    if (!isHydrated) return;
+    const nextDocs = await toggleExamDocumentEnabledAsync(docs, docId);
+    setDocs(nextDocs);
   };
 
-  const handleDeleteDoc = (doc: ExamDocument) => {
-    if (doc.isPreset) return;
-    setDocs((prev) => deleteExamDocument(prev, doc.id));
+  const handleDeleteDoc = async (doc: ExamDocument) => {
+    if (!isHydrated || doc.isPreset) return;
+    const nextDocs = await deleteExamDocumentAsync(docs, doc.id);
+    setDocs(nextDocs);
     setNotice({
       tone: 'amber',
       text: `已删除自传真题卷「${doc.title}」。`
     });
   };
 
-  const handleRestorePresets = () => {
-    setDocs((prev) => restorePresetExamDocuments(prev));
+  const handleRestorePresets = async () => {
+    if (!isHydrated) return;
+    const nextDocs = await restorePresetExamDocumentsAsync(docs);
+    setDocs(nextDocs);
     setNotice({
       tone: 'emerald',
       text: '已恢复高数与线代 2 份默认期末样卷（您自传的真题卷已保留）。'
@@ -207,7 +229,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   const handleUploadFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     event.target.value = '';
-    if (files.length === 0) return;
+    if (files.length === 0 || !isHydrated) return;
 
     let currentDocs = docs;
     let importedCount = 0;
@@ -219,7 +241,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
     for (const file of files) {
       try {
         const rawContent = await file.text();
-        const result = importMarkdownExam(currentDocs, {
+        const result = await importMarkdownExamAsync(currentDocs, {
           fileName: file.name,
           rawContent,
           subjectMode: uploadSubjectMode
@@ -282,6 +304,21 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
       sourceDocTitle: sourceDoc?.title ?? chunk.sourceFile
     });
   };
+
+  if (!isHydrated) {
+    return (
+      <div className="flex min-w-0 flex-col gap-3 pb-4">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+            <span>正在从本地 IndexedDB 加载真题库与切片索引…</span>
+          </div>
+          <div className="mt-3 h-4 w-2/3 animate-pulse rounded bg-slate-100" />
+          <div className="mt-2 h-4 w-1/2 animate-pulse rounded bg-slate-100" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-3 pb-4">
@@ -377,7 +414,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
 
           <button
             type="button"
-            onClick={handleRestorePresets}
+            onClick={() => void handleRestorePresets()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" />
@@ -525,7 +562,22 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 {debugRetrieval.results.map((result, idx) => {
                   const sourceDoc = docMap.get(result.chunk.docId);
                   const subjectMeta = getSubjectMeta(result.chunk.subject);
-                  return (
+                  if (!isHydrated) {
+    return (
+      <div className="flex min-w-0 flex-col gap-3 pb-4">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+            <span>正在从本地 IndexedDB 加载真题库与切片索引…</span>
+          </div>
+          <div className="mt-3 h-4 w-2/3 animate-pulse rounded bg-slate-100" />
+          <div className="mt-2 h-4 w-1/2 animate-pulse rounded bg-slate-100" />
+        </div>
+      </div>
+    );
+  }
+
+  return (
                     <article
                       key={result.chunk.id}
                       className="min-w-0 rounded-xl border border-slate-200/90 bg-slate-50/50 p-3"
@@ -687,7 +739,22 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           const subjectMeta = getSubjectMeta(doc.subject);
           const chunks = isExpanded ? getChunksForDocument(doc) : [];
 
-          return (
+          if (!isHydrated) {
+    return (
+      <div className="flex min-w-0 flex-col gap-3 pb-4">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+            <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+            <span>正在从本地 IndexedDB 加载真题库与切片索引…</span>
+          </div>
+          <div className="mt-3 h-4 w-2/3 animate-pulse rounded bg-slate-100" />
+          <div className="mt-2 h-4 w-1/2 animate-pulse rounded bg-slate-100" />
+        </div>
+      </div>
+    );
+  }
+
+  return (
             <article
               key={doc.id}
               className={`min-w-0 overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors ${
@@ -743,7 +810,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     role="switch"
                     aria-checked={doc.enabled}
                     aria-label={`${doc.enabled ? '停用' : '启用'}试卷 ${doc.title}`}
-                    onClick={() => handleToggleDoc(doc.id)}
+                    onClick={() => void handleToggleDoc(doc.id)}
                     className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                       doc.enabled
                         ? 'justify-end bg-emerald-500'
@@ -758,7 +825,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     <button
                       type="button"
                       aria-label={`删除试卷 ${doc.title}`}
-                      onClick={() => handleDeleteDoc(doc)}
+                      onClick={() => void handleDeleteDoc(doc)}
                       className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
                       title="删除自传试卷"
                     >

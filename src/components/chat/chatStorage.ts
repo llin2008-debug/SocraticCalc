@@ -1,3 +1,6 @@
+import { getAssetAsDataUrl } from '../../lib/db/assets';
+import { db, type SessionRecord } from '../../lib/db/database';
+import { ensureDexieReady } from '../../lib/db/migration';
 import {
   QUIZ_OPTION_KEYS,
   type QuizOptionKey,
@@ -40,6 +43,7 @@ export interface StoredChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  assetId?: string;
   imageDataUrl?: string;
   imageEvicted?: boolean;
   actionType?: SocraticActionType;
@@ -237,6 +241,10 @@ function normalizeMessage(raw: unknown): StoredChatMessage | null {
     id: typeof item.id === 'string' && item.id ? item.id : generateChatId('msg'),
     role: item.role,
     text,
+    assetId:
+      typeof item.assetId === 'string' && item.assetId.trim()
+        ? item.assetId.trim()
+        : undefined,
     imageDataUrl:
       typeof item.imageDataUrl === 'string' && item.imageDataUrl.startsWith('data:image/')
         ? item.imageDataUrl
@@ -364,7 +372,7 @@ function normalizeQuizState(raw: unknown): StoredVariantQuizState | undefined {
   return undefined;
 }
 
-function normalizeSession(raw: unknown): ChatSession | null {
+export function normalizeSession(raw: unknown): ChatSession | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const subject: SubjectType = isValidSubject(obj.subject) ? obj.subject : 'calculus';
@@ -431,10 +439,11 @@ export function loadChatSessions(): LoadedChatState {
       return { sessions: [initial], activeSessionId: initial.id };
     }
 
-    const activeExists = savedActiveId && sessions.some((s) => s.id === savedActiveId);
+    const activeExists =
+      savedActiveId !== null && sessions.some((s) => s.id === savedActiveId);
     return {
       sessions,
-      activeSessionId: activeExists ? savedActiveId : sessions[0].id
+      activeSessionId: activeExists && savedActiveId ? savedActiveId : sessions[0].id
     };
   } catch {
     const initial = createChatSession({ subject: 'calculus' });
@@ -633,6 +642,130 @@ export function toApiChatMessages(
   return apiMessages;
 }
 
+/**
+ * 异步从 Dexie 加载全部会话（等待迁移与水合完成后才返回；仅当库中真正空表时才初始化 1 条默认会话）
+ */
+export async function loadChatSessionsAsync(): Promise<LoadedChatState> {
+  if (typeof window === 'undefined') {
+    const initial = createChatSession({ subject: 'calculus' });
+    return { sessions: [initial], activeSessionId: initial.id };
+  }
+
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    return loadChatSessions();
+  }
+
+  try {
+    const rawRecords = await db.sessions.orderBy('updatedAt').reverse().toArray();
+    const sessions = rawRecords
+      .map(normalizeSession)
+      .filter((s): s is ChatSession => s !== null);
+
+    if (sessions.length === 0) {
+      const initial = createChatSession({ subject: 'calculus' });
+      const record: SessionRecord = { ...initial };
+      await db.sessions.put(record);
+      try {
+        window.localStorage.setItem(CHAT_ACTIVE_SESSION_KEY, initial.id);
+      } catch {
+        // 忽略 localStorage 异常
+      }
+      return { sessions: [initial], activeSessionId: initial.id };
+    }
+
+    let savedActiveId: string | null = null;
+    try {
+      savedActiveId = window.localStorage.getItem(CHAT_ACTIVE_SESSION_KEY);
+    } catch {
+      savedActiveId = null;
+    }
+
+    const activeExists =
+      savedActiveId !== null && sessions.some((s) => s.id === savedActiveId);
+    return {
+      sessions,
+      activeSessionId: activeExists && savedActiveId ? savedActiveId : sessions[0].id
+    };
+  } catch {
+    return loadChatSessions();
+  }
+}
+
+/**
+ * 异步将当前会话列表落盘至 Dexie，并清理已删除会话的孤立图片 Blob
+ */
+export async function saveChatSessionsAsync(
+  sessions: ChatSession[],
+  activeSessionId: string
+): Promise<SaveSessionsResult> {
+  if (typeof window === 'undefined') {
+    return { ok: true, evictedOldImages: false };
+  }
+
+  try {
+    window.localStorage.setItem(CHAT_ACTIVE_SESSION_KEY, activeSessionId);
+  } catch {
+    // 忽略局部写入异常
+  }
+
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    return saveChatSessions(sessions, activeSessionId);
+  }
+
+  try {
+    const nextIds = new Set(sessions.map((s) => s.id));
+    await db.transaction('rw', [db.sessions, db.assets], async () => {
+      const existingIds = await db.sessions.toCollection().primaryKeys();
+      const deletedIds = existingIds.filter((id) => !nextIds.has(id));
+      if (deletedIds.length > 0) {
+        await db.sessions.bulkDelete(deletedIds);
+        for (const deletedId of deletedIds) {
+          await db.assets.where('sessionId').equals(deletedId).delete();
+        }
+      }
+      if (sessions.length > 0) {
+        await db.sessions.bulkPut(sessions as SessionRecord[]);
+      }
+    });
+    return { ok: true, evictedOldImages: false };
+  } catch {
+    return {
+      ok: false,
+      evictedOldImages: false,
+      errorMessage: 'IndexedDB 存储写入失败，当前对话将保留在本次会话内存中。'
+    };
+  }
+}
+
+/**
+ * 异步将本地会话消息转为 OpenAI 兼容多模态请求数组：
+ * 若消息仅存 assetId，则在发包前从 Dexie assets 表按需读取 Blob 转为 Base64 DataURL
+ */
+export async function toApiChatMessagesAsync(
+  systemPrompt: string,
+  messages: StoredChatMessage[]
+): Promise<ChatMessage[]> {
+  const resolvedMessages: StoredChatMessage[] = await Promise.all(
+    messages.map(async (msg) => {
+      if (msg.role !== 'user' || msg.imageDataUrl || !msg.assetId) {
+        return msg;
+      }
+      const dataUrl = await getAssetAsDataUrl(msg.assetId);
+      if (!dataUrl) {
+        return msg;
+      }
+      return {
+        ...msg,
+        imageDataUrl: dataUrl
+      };
+    })
+  );
+
+  return toApiChatMessages(systemPrompt, resolvedMessages);
+}
+
 export function sessionContainsImages(messages: StoredChatMessage[]): boolean {
-  return messages.some((msg) => Boolean(msg.imageDataUrl));
+  return messages.some((msg) => Boolean(msg.assetId || msg.imageDataUrl));
 }

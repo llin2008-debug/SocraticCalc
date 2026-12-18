@@ -15,6 +15,7 @@ import {
   ZoomIn
 } from 'lucide-react';
 import { stripReadyForQuizTag } from '../../lib/prompts/socratic';
+import { useAssetObjectUrl } from '../../lib/db/assets';
 import { MathMarkdown } from '../common/MathMarkdown';
 import type { StoredChatMessage, StoredRagCitation } from './chatStorage';
 
@@ -124,7 +125,7 @@ export interface ChatMessageItemProps {
   isQuizGenerating: boolean;
   isQuizTriggerDisabled: boolean;
   onToggleRagExpand: (msgId: string) => void;
-  onOpenLightbox: (src: string) => void;
+  onOpenLightbox: (src: string, assetId?: string) => void;
   onCopyMessage: (msg: StoredChatMessage) => void;
   onManualCollectMessage: (msg: StoredChatMessage) => void;
   onTriggerVariantQuiz: () => void;
@@ -144,6 +145,11 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     onManualCollectMessage,
     onTriggerVariantQuiz
   }) => {
+    const resolvedImageUrl = useAssetObjectUrl(
+      msg.role === 'user' ? msg.assetId : undefined,
+      msg.role === 'user' ? msg.imageDataUrl : undefined
+    );
+
     if (msg.role === 'user') {
       const actionLabel =
         msg.actionType === 'STRONG_HINT'
@@ -181,15 +187,15 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               </div>
             )}
 
-            {msg.imageDataUrl && (
+            {resolvedImageUrl && (
               <button
                 type="button"
-                onClick={() => onOpenLightbox(msg.imageDataUrl!)}
+                onClick={() => onOpenLightbox(resolvedImageUrl, msg.assetId)}
                 className="group relative mb-2 block overflow-hidden rounded-xl border border-indigo-200/70 bg-white"
                 title="点击查看大图"
               >
                 <img
-                  src={msg.imageDataUrl}
+                  src={resolvedImageUrl}
                   alt="用户上传的题目截图"
                   className="max-h-48 max-w-full object-contain"
                 />
@@ -200,7 +206,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               </button>
             )}
 
-            {!msg.imageDataUrl && msg.imageEvicted && (
+            {!resolvedImageUrl && msg.imageEvicted && (
               <p className="mb-1.5 rounded-lg bg-white/70 px-2 py-1 text-[11px] text-slate-500">
                 [历史题目截图已为节省存储空间自动清理]
               </p>
@@ -211,7 +217,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                 content={msg.text}
                 className="text-[14px] text-slate-900 sm:text-[15px]"
               />
-            ) : msg.imageDataUrl ? (
+            ) : resolvedImageUrl ? (
               <p className="text-xs text-slate-600">
                 已发送题目图片，请按苏格拉底方式引导第一步思路。
               </p>
