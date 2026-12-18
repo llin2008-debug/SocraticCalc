@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calculator,
+  Layers,
   Library,
   Loader2,
   MessageSquare,
@@ -21,6 +22,11 @@ import type {
 const LazyExamBankView = React.lazy(() =>
   import('./components/rag/ExamBankView').then((m) => ({
     default: m.ExamBankView
+  }))
+);
+const LazyFlashcardView = React.lazy(() =>
+  import('./components/plugins/FlashcardView').then((m) => ({
+    default: m.FlashcardView
   }))
 );
 import { SettingsModal } from './components/settings/SettingsModal';
@@ -50,9 +56,9 @@ import type {
 } from './types/plugin';
 import type { AppSettings } from './types/settings';
 
-type ActiveTab = 'chat' | 'notebook' | 'rag';
+type ActiveTab = 'chat' | 'notebook' | 'rag' | 'flashcards';
 
-const TABS: Array<{
+const BASE_TABS: Array<{
   id: ActiveTab;
   label: string;
   shortLabel: string;
@@ -60,7 +66,8 @@ const TABS: Array<{
 }> = [
   { id: 'chat', label: '解题对话', shortLabel: '解题', icon: MessageSquare },
   { id: 'notebook', label: '错题本', shortLabel: '错题本', icon: BookOpen },
-  { id: 'rag', label: '真题库', shortLabel: '真题库', icon: Library }
+  { id: 'rag', label: '真题库', shortLabel: '真题库', icon: Library },
+  { id: 'flashcards', label: '抽认卡', shortLabel: '抽认卡', icon: Layers }
 ];
 
 export default function App() {
@@ -79,6 +86,10 @@ export default function App() {
     useState<PendingExamQuestionLaunch | null>(null);
   const [examBankNav, setExamBankNav] =
     useState<ExamBankNavigationState | null>(null);
+  const [pendingSessionJump, setPendingSessionJump] = useState<{
+    sessionId: string;
+    nonce: number;
+  } | null>(null);
   const [storageRevision, setStorageRevision] = useState(0);
 
   const demoMode = settings.modelConfig.demoMode;
@@ -151,6 +162,21 @@ export default function App() {
     applyAppearanceToDocument(appearance, customThemes);
     saveAppearanceConfig(appearance, customThemes);
   }, [appearance, customThemes]);
+
+  // 关闭抽认卡插件时，若当前正停留在抽认卡 Tab 则自动切回解题对话
+  useEffect(() => {
+    if (!appearance.flashcardPluginEnabled && activeTab === 'flashcards') {
+      setActiveTab('chat');
+    }
+  }, [activeTab, appearance.flashcardPluginEnabled]);
+
+  const visibleTabs = useMemo(
+    () =>
+      appearance.flashcardPluginEnabled
+        ? BASE_TABS
+        : BASE_TABS.filter((t) => t.id !== 'flashcards'),
+    [appearance.flashcardPluginEnabled]
+  );
 
   const toggleDemoMode = () => {
     setSettings((prev) => ({
@@ -265,9 +291,11 @@ export default function App() {
           {/* 桌面端居中分段导航 / 移动端第二行等宽分段导航 */}
           <nav
             aria-label="主功能导航"
-            className="grid w-full grid-cols-3 gap-1 pb-1.5 sm:flex sm:w-auto sm:items-center sm:rounded-xl sm:border sm:border-ink/10 sm:bg-surface/80 sm:p-0.5 sm:pb-0.5"
+            className={`grid w-full ${
+              visibleTabs.length === 4 ? 'grid-cols-4' : 'grid-cols-3'
+            } gap-1 pb-1.5 sm:flex sm:w-auto sm:items-center sm:rounded-xl sm:border sm:border-ink/10 sm:bg-surface/80 sm:p-0.5 sm:pb-0.5`}
           >
-            {TABS.map((tab) => {
+            {visibleTabs.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;
               return (
@@ -362,6 +390,9 @@ export default function App() {
               }
               onOpenPluginManager={() => setPluginManagerOpen(true)}
               extraSymbolGroups={extraSymbolGroups}
+              flashcardEnabled={appearance.flashcardPluginEnabled}
+              pendingSessionJump={pendingSessionJump}
+              onConsumePendingSessionJump={() => setPendingSessionJump(null)}
               pendingExamProblem={pendingExamProblem}
               onConsumePendingProblem={() => setPendingExamProblem(null)}
               pendingExamQuestion={pendingExamQuestion}
@@ -416,6 +447,32 @@ export default function App() {
                     onStartExamQuestionInChat={handleStartExamQuestionInChat}
                     initialNavigation={examBankNav}
                     storageRevision={storageRevision}
+                  />
+                </React.Suspense>
+              )}
+
+              {activeTab === 'flashcards' && appearance.flashcardPluginEnabled && (
+                <React.Suspense
+                  fallback={
+                    <div className="rounded-2xl border border-ink/10 bg-surface/60 p-5 shadow-sm">
+                      <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                        <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                        <span>正在加载抽认卡插件…</span>
+                      </div>
+                    </div>
+                  }
+                >
+                  <LazyFlashcardView
+                    modelConfig={settings.modelConfig}
+                    extraSymbolGroups={extraSymbolGroups}
+                    storageRevision={storageRevision}
+                    onJumpToSession={(sessionId) => {
+                      setPendingSessionJump({
+                        sessionId,
+                        nonce: Date.now()
+                      });
+                      setActiveTab('chat');
+                    }}
                   />
                 </React.Suspense>
               )}

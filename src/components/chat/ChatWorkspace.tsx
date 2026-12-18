@@ -98,6 +98,7 @@ import {
   type WelcomeSampleProblem
 } from './demoScript';
 import { ImageLightbox } from './ImageLightbox';
+import { FlashcardCreateModal } from '../plugins/FlashcardCreateModal';
 import {
   compressImageFile,
   extractImageFileFromClipboard,
@@ -122,6 +123,9 @@ export interface ChatWorkspaceProps {
   onSelectGem?: (gemId: string) => void;
   onOpenPluginManager?: () => void;
   extraSymbolGroups?: MathSymbolGroup[];
+  flashcardEnabled?: boolean;
+  pendingSessionJump?: { sessionId: string; nonce: number } | null;
+  onConsumePendingSessionJump?: () => void;
   pendingExamProblem?: PendingExamProblem | null;
   onConsumePendingProblem?: () => void;
   pendingExamQuestion?: PendingExamQuestionLaunch | null;
@@ -398,6 +402,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onSelectGem,
   onOpenPluginManager,
   extraSymbolGroups = [],
+  flashcardEnabled = false,
+  pendingSessionJump,
+  onConsumePendingSessionJump,
   pendingExamProblem,
   onConsumePendingProblem,
   pendingExamQuestion,
@@ -437,6 +444,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     useState<FailedRemedialContext | null>(null);
   const [toastNotice, setToastNotice] = useState<ToastNoticeState | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [flashcardDraft, setFlashcardDraft] = useState<{
+    subject: SubjectType;
+    front: string;
+    back: string;
+    tags: string[];
+    sourceSessionId: string;
+    sourceSessionTitle: string;
+    sourceMessageId?: string;
+  } | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [gemMenuOpen, setGemMenuOpen] = useState(false);
@@ -463,6 +479,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const lockedQuizSessionsRef = useRef<Set<string>>(new Set());
   const consumedProblemIdRef = useRef<string | null>(null);
   const consumedQuestionLaunchIdRef = useRef<string | null>(null);
+  const consumedSessionJumpNonceRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const shouldAutoScrollRef = useRef(true);
@@ -1313,6 +1330,37 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     onConsumePendingExamQuestion,
     openExamQuestion,
     pendingExamQuestion
+  ]);
+
+  // 响应抽认卡「跳回原对话」请求（原会话已删除时温和提示不报错）
+  useEffect(() => {
+    if (!isHydrated || !pendingSessionJump) return;
+    if (consumedSessionJumpNonceRef.current === pendingSessionJump.nonce) {
+      return;
+    }
+    consumedSessionJumpNonceRef.current = pendingSessionJump.nonce;
+    onConsumePendingSessionJump?.();
+
+    const target = sessions.find((s) => s.id === pendingSessionJump.sessionId);
+    if (!target) {
+      showToast('原解题会话已被删除，暂无法跳回原对话。', 'amber');
+      return;
+    }
+
+    if (target.id !== activeSessionId && requestAbortRef.current) {
+      abortActiveRequest('session_switch');
+    }
+    setActiveSessionId(target.id);
+    setComposerNotice(null);
+    showToast(`已跳回原解题会话「${target.title}」`, 'emerald');
+  }, [
+    abortActiveRequest,
+    activeSessionId,
+    isHydrated,
+    onConsumePendingSessionJump,
+    pendingSessionJump,
+    sessions,
+    showToast
   ]);
 
   const handleUpdateExamQuestionStatus = useCallback(
@@ -2243,6 +2291,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     [handleCopyMessage]
   );
 
+  const handleCreateFlashcardFromMessage = useCallback(
+    (msg: StoredChatMessage) => {
+      if (!activeSession) return;
+      const firstUserTextMsg = activeSession.messages.find(
+        (m) => m.role === 'user' && m.text.trim().length > 0
+      );
+      const front = firstUserTextMsg
+        ? firstUserTextMsg.text.trim()
+        : activeSession.title;
+      const back = stripReadyForQuizTag(msg.text).cleanContent;
+      setFlashcardDraft({
+        subject: activeSession.subject,
+        front,
+        back,
+        tags: [SUBJECT_LABELS[activeSession.subject].full],
+        sourceSessionId: activeSession.id,
+        sourceSessionTitle: activeSession.title,
+        sourceMessageId: msg.id
+      });
+    },
+    [activeSession]
+  );
+
   const handleTriggerVariantQuizCb = useCallback(() => {
     void handleTriggerVariantQuiz();
   }, [handleTriggerVariantQuiz]);
@@ -2726,10 +2797,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         quizReady={activeQuizState?.status === 'ready'}
                         isQuizGenerating={isQuizGeneratingForActive}
                         isQuizTriggerDisabled={quizTriggerDisabled}
+                        flashcardEnabled={flashcardEnabled}
                         onToggleRagExpand={handleToggleRagExpand}
                         onOpenLightbox={handleOpenLightbox}
                         onCopyMessage={handleCopyMessageCb}
                         onManualCollectMessage={handleManualCollectMessage}
+                        onCreateFlashcard={handleCreateFlashcardFromMessage}
                         onTriggerVariantQuiz={handleTriggerVariantQuizCb}
                       />
                     );
@@ -3185,6 +3258,25 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         src={lightboxState.src}
         assetId={lightboxState.assetId}
         onClose={() => setLightboxState({ src: null, assetId: null })}
+      />
+
+      <FlashcardCreateModal
+        open={Boolean(flashcardDraft)}
+        modelConfig={settings.modelConfig}
+        initialSubject={flashcardDraft?.subject}
+        initialFront={flashcardDraft?.front}
+        initialBack={flashcardDraft?.back}
+        initialTags={flashcardDraft?.tags}
+        sourceSessionId={flashcardDraft?.sourceSessionId}
+        sourceSessionTitle={flashcardDraft?.sourceSessionTitle}
+        sourceMessageId={flashcardDraft?.sourceMessageId}
+        extraSymbolGroups={extraSymbolGroups}
+        onCreated={(created) => {
+          if (created.length > 0) {
+            showToast(`已制成 ${created.length} 张抽认卡，可在「抽认卡」页复习`, 'emerald');
+          }
+        }}
+        onClose={() => setFlashcardDraft(null)}
       />
     </>
   );

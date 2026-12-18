@@ -9,6 +9,7 @@ import {
   ChevronUp,
   ClipboardCheck,
   Copy,
+  Layers,
   Lightbulb,
   Loader2,
   StepForward,
@@ -124,10 +125,12 @@ export interface ChatMessageItemProps {
   quizReady: boolean;
   isQuizGenerating: boolean;
   isQuizTriggerDisabled: boolean;
+  flashcardEnabled?: boolean;
   onToggleRagExpand: (msgId: string) => void;
   onOpenLightbox: (src: string, assetId?: string) => void;
   onCopyMessage: (msg: StoredChatMessage) => void;
   onManualCollectMessage: (msg: StoredChatMessage) => void;
+  onCreateFlashcard?: (msg: StoredChatMessage) => void;
   onTriggerVariantQuiz: () => void;
 }
 
@@ -139,10 +142,12 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     quizReady,
     isQuizGenerating,
     isQuizTriggerDisabled,
+    flashcardEnabled = false,
     onToggleRagExpand,
     onOpenLightbox,
     onCopyMessage,
     onManualCollectMessage,
+    onCreateFlashcard,
     onTriggerVariantQuiz
   }) => {
     const resolvedImageUrl = useAssetObjectUrl(
@@ -329,6 +334,17 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                 </>
               )}
             </button>
+
+            {flashcardEnabled && onCreateFlashcard && (
+              <button
+                type="button"
+                onClick={() => onCreateFlashcard(msg)}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-accent-soft/70 hover:text-accent"
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                <span>制卡</span>
+              </button>
+            )}
 
             <button
               type="button"

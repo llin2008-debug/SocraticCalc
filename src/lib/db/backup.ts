@@ -92,6 +92,8 @@ export interface BackupSummary {
   questionCount: number;
   ragDocCount: number;
   mistakeCount: number;
+  pluginCount: number;
+  flashcardCount: number;
 }
 
 export type ParseBackupResult =
@@ -239,6 +241,10 @@ export async function exportFullBackupJson(): Promise<{
     shareTitle: 'SocraticCalc 全量备份'
   });
 
+  const flashcardCount = payload.tables.pluginData.filter(
+    (row) => row.pluginId === 'builtin-flashcards' && row.key.startsWith('card:')
+  ).length;
+
   return {
     fileName: result.fileName,
     bytes: result.bytes,
@@ -250,7 +256,9 @@ export async function exportFullBackupJson(): Promise<{
       examSetCount: payload.tables.examSets.length,
       questionCount: payload.tables.questions.length,
       ragDocCount: payload.tables.ragDocs.length,
-      mistakeCount: payload.tables.mistakes.length
+      mistakeCount: payload.tables.mistakes.length,
+      pluginCount: payload.tables.declarativePlugins.length,
+      flashcardCount
     }
   };
 }
@@ -375,6 +383,59 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
     .map(normalizeMistakeItem)
     .filter((m): m is MistakeItem => m !== null);
 
+  const declarativePlugins: DeclarativePluginRecord[] = [];
+  for (const item of rawPlugins) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const p = item as Record<string, unknown>;
+    if (
+      typeof p.id === 'string' &&
+      p.id.trim() &&
+      typeof p.type === 'string' &&
+      typeof p.name === 'string'
+    ) {
+      declarativePlugins.push({
+        id: p.id.trim(),
+        type: p.type,
+        name: p.name,
+        enabled: typeof p.enabled === 'boolean' ? p.enabled : true,
+        config:
+          p.config && typeof p.config === 'object' && !Array.isArray(p.config)
+            ? (p.config as Record<string, unknown>)
+            : undefined,
+        updatedAt:
+          typeof p.updatedAt === 'string' && p.updatedAt
+            ? p.updatedAt
+            : new Date().toISOString()
+      });
+    }
+  }
+
+  const pluginData: PluginDataRecord[] = [];
+  for (const item of rawPluginData) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const d = item as Record<string, unknown>;
+    if (
+      typeof d.pluginId === 'string' &&
+      d.pluginId.trim() &&
+      typeof d.key === 'string' &&
+      d.key.trim()
+    ) {
+      pluginData.push({
+        pluginId: d.pluginId.trim(),
+        key: d.key.trim(),
+        value: d.value,
+        updatedAt:
+          typeof d.updatedAt === 'string' && d.updatedAt
+            ? d.updatedAt
+            : new Date().toISOString()
+      });
+    }
+  }
+
+  const flashcardCount = pluginData.filter(
+    (row) => row.pluginId === 'builtin-flashcards' && row.key.startsWith('card:')
+  ).length;
+
   const exportedAt =
     typeof obj.exportedAt === 'string' && obj.exportedAt.trim()
       ? obj.exportedAt.trim()
@@ -398,8 +459,8 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
       ragDocs,
       mistakes,
       memories: rawMemories as MemoryRecord[],
-      declarativePlugins: rawPlugins as DeclarativePluginRecord[],
-      pluginData: rawPluginData as PluginDataRecord[]
+      declarativePlugins,
+      pluginData
     }
   };
 
@@ -414,7 +475,9 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
       examSetCount: examSets.length,
       questionCount: questions.length,
       ragDocCount: ragDocs.length,
-      mistakeCount: mistakes.length
+      mistakeCount: mistakes.length,
+      pluginCount: declarativePlugins.length,
+      flashcardCount
     }
   };
 }
