@@ -35,11 +35,15 @@ import {
   saveAppSettings
 } from './components/settings/settingsStorage';
 import {
+  ensureDemoFlashcards
+} from './lib/plugins/flashcardService';
+import {
   listDeclarativePlugins,
   themePluginToPresetDefinition
 } from './lib/plugins/pluginRepo';
 import {
   applyAppearanceToDocument,
+  BUILTIN_THEME_PRESETS,
   DEFAULT_ACTIVE_GEM_ID,
   loadAppearanceConfig,
   saveAppearanceConfig
@@ -80,6 +84,7 @@ export default function App() {
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
   const [plugins, setPlugins] = useState<DeclarativePlugin[]>([]);
+  const [pluginsHydrated, setPluginsHydrated] = useState(false);
   const [pendingExamProblem, setPendingExamProblem] =
     useState<PendingExamProblem | null>(null);
   const [pendingExamQuestion, setPendingExamQuestion] =
@@ -103,12 +108,19 @@ export default function App() {
     void listDeclarativePlugins().then((loaded) => {
       if (!cancelled) {
         setPlugins(loaded);
+        setPluginsHydrated(true);
       }
     });
     return () => {
       cancelled = true;
     };
   }, [storageRevision]);
+
+  useEffect(() => {
+    if (demoMode && appearance.flashcardPluginEnabled && storageRevision === 0) {
+      void ensureDemoFlashcards(true);
+    }
+  }, [demoMode, appearance.flashcardPluginEnabled, storageRevision]);
 
   const enabledGems = useMemo(
     () =>
@@ -159,9 +171,15 @@ export default function App() {
   );
 
   useEffect(() => {
+    const isBuiltinTheme = BUILTIN_THEME_PRESETS.some(
+      (t) => t.id === appearance.themeId
+    );
+    if (!pluginsHydrated && !isBuiltinTheme) {
+      return;
+    }
     applyAppearanceToDocument(appearance, customThemes);
     saveAppearanceConfig(appearance, customThemes);
-  }, [appearance, customThemes]);
+  }, [appearance, customThemes, pluginsHydrated]);
 
   // 关闭抽认卡插件时，若当前正停留在抽认卡 Tab 则自动切回解题对话
   useEffect(() => {

@@ -24,7 +24,7 @@ export interface PersonalizationPopoverProps {
   open: boolean;
   appearance: AppearanceConfig;
   customThemes?: ThemePresetDefinition[];
-  onChange: (next: AppearanceConfig) => void;
+  onChange: React.Dispatch<React.SetStateAction<AppearanceConfig>>;
   onClose: () => void;
   onOpenPluginManager?: () => void;
 }
@@ -93,24 +93,24 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
   const hasCustomColors = Object.keys(appearance.customColors ?? {}).length > 0;
 
   const handleSelectTheme = (themeId: string) => {
-    onChange({
-      ...appearance,
+    onChange((prev) => ({
+      ...prev,
       themeId,
       customColors: {}
-    });
+    }));
   };
 
   const handleCustomColorChange = (
     key: keyof CustomThemeColors,
     hex: string
   ) => {
-    onChange({
-      ...appearance,
+    onChange((prev) => ({
+      ...prev,
       customColors: {
-        ...appearance.customColors,
+        ...prev.customColors,
         [key]: hex
       }
-    });
+    }));
   };
 
   return (
@@ -211,7 +211,7 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
                   <button
                     type="button"
                     onClick={() =>
-                      onChange({ ...appearance, customColors: {} })
+                      onChange((prev) => ({ ...prev, customColors: {} }))
                     }
                     className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent-soft"
                   >
@@ -257,13 +257,13 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  onChange({
-                    ...appearance,
+                  onChange((prev) => ({
+                    ...prev,
                     fontSize: DEFAULT_APPEARANCE_CONFIG.fontSize,
                     fontWeight: DEFAULT_APPEARANCE_CONFIG.fontWeight,
                     katexScale: DEFAULT_APPEARANCE_CONFIG.katexScale,
                     fontStyle: DEFAULT_APPEARANCE_CONFIG.fontStyle
-                  })
+                  }))
                 }
                 className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-muted hover:bg-ink/5 hover:text-ink"
               >
@@ -287,9 +287,10 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
                 max={20}
                 step={1}
                 value={appearance.fontSize}
-                onChange={(e) =>
-                  onChange({ ...appearance, fontSize: Number(e.target.value) })
-                }
+                onChange={(e) => {
+                  const nextSize = Number(e.target.value);
+                  onChange((prev) => ({ ...prev, fontSize: nextSize }));
+                }}
                 className="w-full accent-[rgb(var(--color-accent))]"
               />
             </div>
@@ -308,7 +309,10 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
                       type="button"
                       data-font-weight={opt.value}
                       onClick={() =>
-                        onChange({ ...appearance, fontWeight: opt.value })
+                        onChange((prev) => ({
+                          ...prev,
+                          fontWeight: opt.value
+                        }))
                       }
                       className={`rounded-xl border px-2 py-1.5 text-[11px] font-medium transition-colors ${
                         active
@@ -338,12 +342,13 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
                 max={1.25}
                 step={0.05}
                 value={appearance.katexScale}
-                onChange={(e) =>
-                  onChange({
-                    ...appearance,
-                    katexScale: Number(e.target.value)
-                  })
-                }
+                onChange={(e) => {
+                  const nextScale = Number(e.target.value);
+                  onChange((prev) => ({
+                    ...prev,
+                    katexScale: nextScale
+                  }));
+                }}
                 className="w-full accent-[rgb(var(--color-accent))]"
               />
             </div>
@@ -366,7 +371,7 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() =>
-                        onChange({ ...appearance, fontStyle: item.id })
+                        onChange((prev) => ({ ...prev, fontStyle: item.id }))
                       }
                       className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
                         active
@@ -402,10 +407,10 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
                 aria-checked={appearance.flashcardPluginEnabled}
                 aria-label="切换内置抽认卡插件"
                 onClick={() =>
-                  onChange({
-                    ...appearance,
-                    flashcardPluginEnabled: !appearance.flashcardPluginEnabled
-                  })
+                  onChange((prev) => ({
+                    ...prev,
+                    flashcardPluginEnabled: !prev.flashcardPluginEnabled
+                  }))
                 }
                 className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                   appearance.flashcardPluginEnabled
