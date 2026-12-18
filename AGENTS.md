@@ -3,14 +3,14 @@
 你正在协助两位大一学生开发课程项目 **SocraticCalc（大一数理防剧透解题与真题复盘助手）**。修改任何代码前必须先阅读 `spec.md` 并严格遵守以下铁律。
 
 ## 1. 技术栈与架构铁律
-- **唯一技术栈**：Vite + React 18 + TypeScript + Tailwind CSS + `vite-plugin-pwa` + `react-markdown` + `remark-math` + `rehype-katex` + `katex` + `lucide-react`。
+- **唯一技术栈**：Vite + React 18 + TypeScript + Tailwind CSS + `vite-plugin-pwa` + `react-markdown` + `remark-math` + `rehype-katex` + `katex` + `lucide-react`（`v2-next` 分支额外允许引入 `dexie` 用于 IndexedDB 结构化本地存储与 Blob 托管；`pdfjs-dist` 留待后续 Phase 2 再引入）。
 - **禁止项**：严禁切换为 Next.js；严禁引入后端数据库、LangChain、向量数据库、Embedding SDK 或需 C++ 编译的本地分词包（如 `nodejieba`）。
 - **本地与云端统一接口中转**：
   - 部署到 Vercel 时使用根目录 `api/chat.ts` 无服务器函数转发 OpenAI 兼容请求。
   - 本地开发必须在 `vite.config.ts` 注册自定义中间件拦截 `/api/chat`，执行与 `api/chat.ts` 一致的转发逻辑，保证仅运行 `npm install && npm run dev` 即可完整工作。
 - **双端兼容隔离层（禁止在 UI 组件里直接写 fetch 调模型或写 `a.download` 导出）**：
-  - 大模型请求统一收口于 `src/services/llm.ts`（预留 Capacitor 原生 HTTP 切换口）。
-  - HTML 学案导出统一收口于 `src/services/exportHtml.ts`（当前用 Blob 下载，预留 `@capacitor/filesystem` + `@capacitor/share` 切换口）。
+  - 大模型请求统一收口于 `src/services/llm.ts`，API 地址解析收口于 `src/services/apiEndpoint.ts`（预留 Capacitor 原生 HTTP 与自定义代理基址切换口）。
+  - HTML 学案导出仍统一收口于成员 B 的 `src/services/exportHtml.ts`（当前用 Blob 下载，预留 `@capacitor/filesystem` + `@capacitor/share` 切换口）；`v2-next` 新增的通用文件下载与独立 Markdown 导出收口于 `src/services/fileExport.ts` 与 `src/services/exportMarkdown.ts`。
 
 ## 2. 双人目录边界（严禁越界重构）
 - **共享冻结契约（修改前必须先请示人类）**：
