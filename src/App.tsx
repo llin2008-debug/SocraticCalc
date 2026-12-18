@@ -3,16 +3,22 @@ import {
   BookOpen,
   Calculator,
   Library,
+  Loader2,
   MessageSquare,
   Settings,
   Sparkles
 } from 'lucide-react';
 import { ChatWorkspace } from './components/chat/ChatWorkspace';
-import {
-  ExamBankView,
-  type ExamBankNavigationState,
-  type PendingExamProblem
+import type {
+  ExamBankNavigationState,
+  PendingExamProblem
 } from './components/rag/ExamBankView';
+
+const LazyExamBankView = React.lazy(() =>
+  import('./components/rag/ExamBankView').then((m) => ({
+    default: m.ExamBankView
+  }))
+);
 import { SettingsModal } from './components/settings/SettingsModal';
 import {
   loadAppSettings,
@@ -218,15 +224,26 @@ export default function App() {
           )}
 
           {activeTab === 'rag' && (
-            <ExamBankView
-              enableRag={settings.enableRag}
-              modelConfig={settings.modelConfig}
-              onToggleEnableRag={handleToggleEnableRag}
-              onStartProblemInChat={handleStartProblemInChat}
-              onStartExamQuestionInChat={handleStartExamQuestionInChat}
-              initialNavigation={examBankNav}
-              storageRevision={storageRevision}
-            />
+            <React.Suspense
+              fallback={
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+                  <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+                    <span>正在加载真题库与整卷刷题模块…</span>
+                  </div>
+                </div>
+              }
+            >
+              <LazyExamBankView
+                enableRag={settings.enableRag}
+                modelConfig={settings.modelConfig}
+                onToggleEnableRag={handleToggleEnableRag}
+                onStartProblemInChat={handleStartProblemInChat}
+                onStartExamQuestionInChat={handleStartExamQuestionInChat}
+                initialNavigation={examBankNav}
+                storageRevision={storageRevision}
+              />
+            </React.Suspense>
           )}
         </main>
       )}

@@ -272,6 +272,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
     }
     clearCanvasMemory(canvasRef.current);
     revokeAllStagedPreviews(stagedCropsRef.current);
+    stagedCropsRef.current = [];
   }, [revokeAllStagedPreviews]);
 
   // 打开或关闭弹窗时初始化/清理状态与内存
@@ -332,6 +333,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
     renderAbortRef.current = controller;
 
     setIsRenderingPage(true);
+    setCanvasSize({ width: 0, height: 0 });
     setStatusError(null);
     clearCanvasMemory(canvas);
 
@@ -914,10 +916,38 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
     setStatusError(null);
 
     try {
-      const newlyStaged =
-        activeBoxes.length > 0 ? await stageCurrentPageBoxes() : [];
-      const allItems = [...stagedCrops, ...newlyStaged];
-      if (allItems.length === 0) {
+      const pendingItems: Array<{
+        label: string;
+        blob: Blob;
+        width: number;
+        height: number;
+        extractedText: string;
+      }> = stagedCrops.map((item) => ({
+        label: item.label,
+        blob: item.blob,
+        width: item.width,
+        height: item.height,
+        extractedText: item.extractedText
+      }));
+
+      if (activeBoxes.length > 0) {
+        const canvas = canvasRef.current;
+        if (!canvas) {
+          throw new Error('当前画布尚未就绪，无法归档当前页选框。');
+        }
+        for (const box of activeBoxes) {
+          const cropped = await cropCanvasBoxToBlob(canvas, box);
+          pendingItems.push({
+            label: box.label,
+            blob: cropped.blob,
+            width: cropped.width,
+            height: cropped.height,
+            extractedText: box.extractedText
+          });
+        }
+      }
+
+      if (pendingItems.length === 0) {
         throw new Error('请先在试卷画布上框选至少 1 道题目。');
       }
 
@@ -939,7 +969,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
 
       await addQuestionsBatch(
         targetSet.id,
-        allItems.map((item) => ({
+        pendingItems.map((item) => ({
           label: item.label,
           blob: item.blob,
           width: item.width,
@@ -949,8 +979,8 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
         }))
       );
 
-      resetWorkbenchResources();
-      onArchived({ examSet: targetSet, addedCount: allItems.length });
+      // 资源清理交由父组件关闭工作台后（open=false）统一释放，避免已卸载前撤回预览 ObjectURL 触发 ERR_FILE_NOT_FOUND
+      onArchived({ examSet: targetSet, addedCount: pendingItems.length });
     } catch (err) {
       setStatusError(
         err instanceof Error ? err.message : '归档题目失败，请稍后重试。'
@@ -1313,8 +1343,8 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                     className="block max-h-[60dvh] w-auto max-w-full rounded-lg bg-white shadow-sm"
                   />
 
-                  {/* Pointer Events 框选覆盖层（touch-action: none 防页面误滚动） */}
-                  {canvasSize.width > 0 && (
+                  {/* Pointer Events 框选覆盖层（touch-action: none 防页面误滚动；仅在页面渲染完成后挂载） */}
+                  {canvasSize.width > 0 && !isRenderingPage && (
                     <div
                       ref={overlayRef}
                       data-testid="crop-overlay"

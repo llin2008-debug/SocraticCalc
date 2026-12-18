@@ -56,7 +56,12 @@ import type { ExamChunk, ExamDocument, SubjectType } from '../../types/rag';
 import type { ModelConfig } from '../../types/settings';
 import { ImageLightbox } from '../chat/ImageLightbox';
 import { MathMarkdown } from '../common/MathMarkdown';
-import { ExamCropWorkbench } from '../exam/ExamCropWorkbench';
+
+const LazyExamCropWorkbench = React.lazy(() =>
+  import('../exam/ExamCropWorkbench').then((m) => ({
+    default: m.ExamCropWorkbench
+  }))
+);
 
 export interface PendingExamProblem {
   id: string;
@@ -1573,14 +1578,25 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
         </>
       )}
 
-      <ExamCropWorkbench
-        open={workbenchOpen}
-        modelConfig={modelConfig}
-        existingExamSets={examSets}
-        initialTargetExamSetId={workbenchTargetSetId}
-        onClose={() => setWorkbenchOpen(false)}
-        onArchived={(result) => void handleWorkbenchArchived(result)}
-      />
+      {workbenchOpen && (
+        <React.Suspense
+          fallback={
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-50/90 text-xs font-medium text-slate-600">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin text-indigo-600" />
+              <span>正在加载整卷切题工作台…</span>
+            </div>
+          }
+        >
+          <LazyExamCropWorkbench
+            open={workbenchOpen}
+            modelConfig={modelConfig}
+            existingExamSets={examSets}
+            initialTargetExamSetId={workbenchTargetSetId}
+            onClose={() => setWorkbenchOpen(false)}
+            onArchived={(result) => void handleWorkbenchArchived(result)}
+          />
+        </React.Suspense>
+      )}
 
       <ImageLightbox
         src={lightboxState.src}

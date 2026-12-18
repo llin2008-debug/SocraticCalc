@@ -1155,9 +1155,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         questionId: question.id
       });
 
+      await updateQuestion(question.id, { sessionId: created.id });
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
-      await updateQuestion(question.id, { sessionId: created.id });
     },
     [abortActiveRequest, sessions]
   );
