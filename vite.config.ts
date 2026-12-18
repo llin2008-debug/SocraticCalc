@@ -336,7 +336,8 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff2}'],
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallbackDenylist: [/^\/api\//]
       }
     })
@@ -351,6 +352,9 @@ export default defineConfig({
           }
           if (norm.includes('/node_modules/katex/')) {
             return 'vendor-katex';
+          }
+          if (norm.includes('/node_modules/pdfjs-dist/')) {
+            return 'vendor-pdfjs';
           }
           return undefined;
         }
