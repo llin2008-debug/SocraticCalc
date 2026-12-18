@@ -60,7 +60,7 @@ export async function exportFile(
   } finally {
     window.setTimeout(() => {
       URL.revokeObjectURL(url);
-    }, 1000);
+    }, 10_000);
   }
 
   return {

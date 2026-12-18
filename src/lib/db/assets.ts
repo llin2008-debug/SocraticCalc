@@ -201,8 +201,11 @@ export function useAssetObjectUrl(
     return () => {
       cancelled = true;
       if (createdUrl) {
-        URL.revokeObjectURL(createdUrl);
+        const urlToRevoke = createdUrl;
         createdUrl = null;
+        window.setTimeout(() => {
+          URL.revokeObjectURL(urlToRevoke);
+        }, 150);
       }
     };
   }, [assetId]);
