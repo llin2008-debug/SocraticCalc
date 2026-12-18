@@ -20,6 +20,10 @@ import type { AppSettings, TutorTonePreset } from '../../types/settings';
 import { normalizeExamDocument } from '../rag/examStorage';
 import { blobToDataUrl, dataUrlToBlob } from './assets';
 import {
+  normalizeExamSetRecord,
+  normalizeQuestionRecord
+} from './examSetRepo';
+import {
   db,
   SCHEMA_VERSION,
   type AssetRecord,
@@ -84,6 +88,8 @@ export interface BackupSummary {
   schemaVersion: number;
   sessionCount: number;
   assetCount: number;
+  examSetCount: number;
+  questionCount: number;
   ragDocCount: number;
   mistakeCount: number;
 }
@@ -241,6 +247,8 @@ export async function exportFullBackupJson(): Promise<{
       schemaVersion: payload.schemaVersion,
       sessionCount: payload.tables.sessions.length,
       assetCount: payload.tables.assets.length,
+      examSetCount: payload.tables.examSets.length,
+      questionCount: payload.tables.questions.length,
       ragDocCount: payload.tables.ragDocs.length,
       mistakeCount: payload.tables.mistakes.length
     }
@@ -345,6 +353,14 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
     }
   }
 
+  const examSets: ExamSetRecord[] = rawExamSets
+    .map(normalizeExamSetRecord)
+    .filter((item): item is ExamSetRecord => item !== null);
+
+  const questions: QuestionRecord[] = rawQuestions
+    .map(normalizeQuestionRecord)
+    .filter((item): item is QuestionRecord => item !== null);
+
   const ragDocs: RagDocRecord[] = [];
   for (const item of rawRagDocs) {
     const doc = normalizeExamDocument(item);
@@ -377,8 +393,8 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
     tables: {
       sessions,
       assets,
-      examSets: rawExamSets as ExamSetRecord[],
-      questions: rawQuestions as QuestionRecord[],
+      examSets,
+      questions,
       ragDocs,
       mistakes,
       memories: rawMemories as MemoryRecord[],
@@ -395,6 +411,8 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
       schemaVersion: payload.schemaVersion,
       sessionCount: sessions.length,
       assetCount: assets.length,
+      examSetCount: examSets.length,
+      questionCount: questions.length,
       ragDocCount: ragDocs.length,
       mistakeCount: mistakes.length
     }

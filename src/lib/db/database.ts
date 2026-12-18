@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { ChatSession } from '../../components/chat/chatStorage';
+import type { ExamSet, QuestionItem } from '../../types/examSet';
 import type { MistakeItem } from '../../types/mistake';
 import type { ExamDocument } from '../../types/rag';
 
@@ -23,24 +24,9 @@ export interface AssetRecord {
   createdAt: string;
 }
 
-export interface ExamSetRecord {
-  id: string;
-  course: string;
-  title: string;
-  sourceFile?: string;
-  createdAt: string;
-  updatedAt: string;
-}
+export type ExamSetRecord = ExamSet;
 
-export interface QuestionRecord {
-  id: string;
-  examSetId: string;
-  order: number;
-  status: 'todo' | 'in_progress' | 'done';
-  sessionId?: string;
-  prompt: string;
-  updatedAt: string;
-}
+export type QuestionRecord = QuestionItem;
 
 export interface RagDocRecord extends ExamDocument {
   updatedAt: string;

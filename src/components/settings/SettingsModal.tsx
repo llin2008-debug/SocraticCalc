@@ -249,7 +249,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const result = await exportFullBackupJson();
       setBackupNotice({
         tone: 'emerald',
-        text: `已导出全量备份 ${result.fileName}（含 ${result.summary.sessionCount} 个会话、${result.summary.assetCount} 张图片、${result.summary.ragDocCount} 份试卷、${result.summary.mistakeCount} 条错题，已强制排除 API Key）。`
+        text: `已导出全量备份 ${result.fileName}（含 ${result.summary.sessionCount} 个会话、${result.summary.assetCount} 张图片、${result.summary.examSetCount} 套整卷、${result.summary.questionCount} 道切题、${result.summary.ragDocCount} 份真题、${result.summary.mistakeCount} 条错题，已强制排除 API Key）。`
       });
     } catch (error) {
       setBackupNotice({
@@ -303,7 +303,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onDataRestored?.(restoredSettings);
       setBackupNotice({
         tone: 'emerald',
-        text: `已恢复备份数据（${restoredSummary.sessionCount} 个会话、${restoredSummary.assetCount} 张图片、${restoredSummary.ragDocCount} 份试卷、${restoredSummary.mistakeCount} 条错题），本机 API Key 已安全保留。`
+        text: `已恢复备份数据（${restoredSummary.sessionCount} 个会话、${restoredSummary.assetCount} 张图片、${restoredSummary.examSetCount} 套整卷、${restoredSummary.questionCount} 道切题、${restoredSummary.ragDocCount} 份真题、${restoredSummary.mistakeCount} 条错题），本机 API Key 已安全保留。`
       });
     } catch (error) {
       setBackupNotice({
@@ -790,7 +790,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
                   备份时间：{pendingRestore.summary.exportedAt.slice(0, 19).replace('T', ' ')} · 版本 v{pendingRestore.summary.schemaVersion}
                   <br />
-                  包含：{pendingRestore.summary.sessionCount} 个会话、{pendingRestore.summary.assetCount} 张图片、{pendingRestore.summary.ragDocCount} 份真题、{pendingRestore.summary.mistakeCount} 条错题（将保留本机当前 API Key）。
+                  包含：{pendingRestore.summary.sessionCount} 个会话、{pendingRestore.summary.assetCount} 张图片、{pendingRestore.summary.examSetCount} 套整卷、{pendingRestore.summary.questionCount} 道切题、{pendingRestore.summary.ragDocCount} 份真题、{pendingRestore.summary.mistakeCount} 条错题（将保留本机当前 API Key）。
                 </p>
                 <div className="mt-2.5 flex items-center gap-2">
                   <button

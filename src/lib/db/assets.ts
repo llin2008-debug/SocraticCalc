@@ -80,6 +80,33 @@ export async function saveDataUrlAsAsset(
   return record;
 }
 
+export async function saveBlobAsAsset(
+  blob: Blob,
+  meta: {
+    id?: string;
+    sessionId?: string;
+    questionId?: string;
+    width?: number;
+    height?: number;
+    createdAt?: string;
+  } = {}
+): Promise<AssetRecord> {
+  const record: AssetRecord = {
+    id: meta.id?.trim() || generateAssetId(),
+    sessionId: meta.sessionId,
+    questionId: meta.questionId,
+    mimeType: blob.type || 'image/jpeg',
+    size: blob.size,
+    width: meta.width,
+    height: meta.height,
+    blob,
+    createdAt: meta.createdAt || new Date().toISOString()
+  };
+
+  await db.assets.put(record);
+  return record;
+}
+
 export async function getAssetRecord(
   assetId: string
 ): Promise<AssetRecord | undefined> {
@@ -101,10 +128,36 @@ export async function getAssetAsDataUrl(assetId: string): Promise<string | null>
   }
 }
 
+export async function deleteAssetById(assetId: string): Promise<void> {
+  if (!assetId) return;
+  try {
+    await db.assets.delete(assetId);
+  } catch {
+    // 忽略局部清理异常
+  }
+}
+
+export async function deleteAssetsByQuestionIds(
+  questionIds: string[]
+): Promise<void> {
+  if (questionIds.length === 0) return;
+  try {
+    for (const qId of questionIds) {
+      await db.assets.where('questionId').equals(qId).delete();
+    }
+  } catch {
+    // 忽略局部清理异常
+  }
+}
+
 export async function deleteAssetsBySessionId(sessionId: string): Promise<void> {
   if (!sessionId) return;
   try {
-    await db.assets.where('sessionId').equals(sessionId).delete();
+    await db.assets
+      .where('sessionId')
+      .equals(sessionId)
+      .filter((asset) => !asset.questionId)
+      .delete();
   } catch {
     // 忽略局部清理异常
   }

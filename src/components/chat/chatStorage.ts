@@ -76,6 +76,8 @@ export interface ChatSession {
   quizState?: StoredVariantQuizState;
   ragContext?: StoredRagCitation[];
   relatedExamTitle?: string;
+  examSetId?: string;
+  questionId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -117,6 +119,8 @@ export function generateChatId(prefix: string): string {
 export function createChatSession(params?: {
   title?: string;
   subject?: SubjectType;
+  examSetId?: string;
+  questionId?: string;
 }): ChatSession {
   const subject: SubjectType = params?.subject === 'linalg' ? 'linalg' : 'calculus';
   const trimmedTitle = params?.title?.trim();
@@ -127,6 +131,8 @@ export function createChatSession(params?: {
     title: trimmedTitle || SUBJECT_LABELS[subject].defaultTitle,
     subject,
     messages: [],
+    examSetId: params?.examSetId?.trim() || undefined,
+    questionId: params?.questionId?.trim() || undefined,
     createdAt: now,
     updatedAt: now
   };
@@ -406,6 +412,14 @@ export function normalizeSession(raw: unknown): ChatSession | null {
     quizState,
     ragContext,
     relatedExamTitle,
+    examSetId:
+      typeof obj.examSetId === 'string' && obj.examSetId.trim()
+        ? obj.examSetId.trim()
+        : undefined,
+    questionId:
+      typeof obj.questionId === 'string' && obj.questionId.trim()
+        ? obj.questionId.trim()
+        : undefined,
     createdAt,
     updatedAt
   };
@@ -716,19 +730,36 @@ export async function saveChatSessionsAsync(
 
   try {
     const nextIds = new Set(sessions.map((s) => s.id));
-    await db.transaction('rw', [db.sessions, db.assets], async () => {
-      const existingIds = await db.sessions.toCollection().primaryKeys();
-      const deletedIds = existingIds.filter((id) => !nextIds.has(id));
-      if (deletedIds.length > 0) {
-        await db.sessions.bulkDelete(deletedIds);
-        for (const deletedId of deletedIds) {
-          await db.assets.where('sessionId').equals(deletedId).delete();
+    await db.transaction(
+      'rw',
+      [db.sessions, db.assets, db.questions],
+      async () => {
+        const existingIds = await db.sessions.toCollection().primaryKeys();
+        const deletedIds = existingIds.filter((id) => !nextIds.has(id));
+        if (deletedIds.length > 0) {
+          await db.sessions.bulkDelete(deletedIds);
+          for (const deletedId of deletedIds) {
+            await db.assets
+              .where('sessionId')
+              .equals(deletedId)
+              .filter((asset) => !asset.questionId)
+              .delete();
+            const linkedQuestions = await db.questions
+              .where('sessionId')
+              .equals(deletedId)
+              .toArray();
+            if (linkedQuestions.length > 0) {
+              await db.questions.bulkPut(
+                linkedQuestions.map((q) => ({ ...q, sessionId: undefined }))
+              );
+            }
+          }
+        }
+        if (sessions.length > 0) {
+          await db.sessions.bulkPut(sessions as SessionRecord[]);
         }
       }
-      if (sessions.length > 0) {
-        await db.sessions.bulkPut(sessions as SessionRecord[]);
-      }
-    });
+    );
     return { ok: true, evictedOldImages: false };
   } catch {
     return {
