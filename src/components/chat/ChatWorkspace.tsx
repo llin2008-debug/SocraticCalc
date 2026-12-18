@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ClipboardCheck,
+  Download,
   ImagePlus,
   Lightbulb,
   Loader2,
@@ -46,6 +47,7 @@ import {
   sendChatCompletion,
   sendChatCompletionStream
 } from '../../services/llm';
+import { exportSessionAsMarkdown } from '../../services/exportMarkdown';
 import {
   addMistake,
   formatVariantQuizQuestionForMistake
@@ -1821,6 +1823,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     );
   };
 
+  const handleExportMarkdown = useCallback(async () => {
+    if (!activeSession || activeSession.messages.length === 0) {
+      showToast('当前会话暂无对话内容，发送题目后再导出 Markdown。', 'amber');
+      return;
+    }
+    try {
+      const result = await exportSessionAsMarkdown(activeSession);
+      showToast(`已导出 Markdown 复盘笔记：${result.fileName}`, 'emerald');
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : 'Markdown 导出失败，请稍后重试。',
+        'amber'
+      );
+    }
+  }, [activeSession, showToast]);
+
   const handleCreateSession = (params: { title: string; subject: SubjectType }) => {
     if (requestAbortRef.current) {
       abortActiveRequest('session_switch');
@@ -2010,6 +2028,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </button>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleExportMarkdown()}
+              disabled={activeSession.messages.length === 0}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white px-2 py-1 text-xs font-medium text-slate-600 transition-colors hover:border-indigo-200 hover:bg-indigo-50/70 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
+              title="导出标准 Markdown（.md），适配 MDV 离线阅读"
+            >
+              <Download className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline whitespace-nowrap">导出 .md</span>
+              <span className="sm:hidden whitespace-nowrap">.md</span>
+            </button>
+
             <button
               type="button"
               onClick={onOpenSettings}
