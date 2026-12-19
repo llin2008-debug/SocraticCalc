@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -414,9 +416,66 @@ function socraticChatProxyPlugin(): Plugin {
   };
 }
 
+/**
+ * 零依赖 MathLive 字体静态资源插件：
+ * - dev 下拦截 /mathlive-fonts/*.woff2 直接读取 node_modules/mathlive/fonts（0 字体 404）
+ * - build 下仅复制 .woff2 到 dist/mathlive-fonts/，避免音效与非 woff2 字体膨胀 precache
+ */
+function mathliveFontsPlugin(): Plugin {
+  const fontsDir = path.resolve(process.cwd(), 'node_modules/mathlive/fonts');
+  const urlPrefix = '/mathlive-fonts/';
+  let outDir = 'dist';
+
+  return {
+    name: 'socratic-mathlive-fonts',
+    configResolved(config) {
+      outDir = config.build.outDir || 'dist';
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = (req.url || '').split('?')[0];
+        if (!pathname.startsWith(urlPrefix)) {
+          next();
+          return;
+        }
+        const fileName = path.basename(decodeURIComponent(pathname.slice(urlPrefix.length)));
+        if (!fileName || !fileName.endsWith('.woff2') || fileName.includes('..')) {
+          res.statusCode = 404;
+          res.end('Not found');
+          return;
+        }
+        const target = path.join(fontsDir, fileName);
+        if (!fs.existsSync(target)) {
+          res.statusCode = 404;
+          res.end('Font not found');
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'font/woff2');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        fs.createReadStream(target).pipe(res);
+      });
+    },
+    writeBundle() {
+      if (!fs.existsSync(fontsDir)) return;
+      const destDir = path.resolve(process.cwd(), outDir, 'mathlive-fonts');
+      fs.mkdirSync(destDir, { recursive: true });
+      const entries = fs.readdirSync(fontsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith('.woff2')) continue;
+        fs.copyFileSync(
+          path.join(fontsDir, entry.name),
+          path.join(destDir, entry.name)
+        );
+      }
+    }
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
+    mathliveFontsPlugin(),
     socraticChatProxyPlugin(),
     VitePWA({
       registerType: 'autoUpdate',
@@ -447,6 +506,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff2}'],
+        globIgnores: ['**/*.{ttf,otf,woff,wav,mp3,ogg}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallbackDenylist: [/^\/api\//]
       }
@@ -465,6 +525,9 @@ export default defineConfig({
           }
           if (norm.includes('/node_modules/pdfjs-dist/')) {
             return 'vendor-pdfjs';
+          }
+          if (norm.includes('/node_modules/mathlive/')) {
+            return 'vendor-mathlive';
           }
           return undefined;
         }

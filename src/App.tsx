@@ -8,7 +8,8 @@ import {
   Menu,
   MessageSquare,
   Palette,
-  Plus
+  Plus,
+  Wand2
 } from 'lucide-react';
 import {
   ChatWorkspace,
@@ -21,7 +22,6 @@ import {
   type AppSidebarTabId
 } from './components/layout/AppSidebar';
 import { PersonalizationPopover } from './components/personalization/PersonalizationPopover';
-import { PluginManagerModal } from './components/plugins/PluginManagerModal';
 import type {
   ExamBankNavigationState,
   PendingExamProblem
@@ -31,6 +31,8 @@ import {
   loadAppSettings,
   saveAppSettings
 } from './components/settings/settingsStorage';
+import type { StudioSubTab } from './components/studio/CreatorStudioView';
+import { NewSubjectModal } from './components/subjects/NewSubjectModal';
 import { useChatSessions } from './hooks/useChatSessions';
 import {
   ensureDemoExamSet,
@@ -46,6 +48,10 @@ import {
   expandActivePlugins,
   listDeclarativePlugins
 } from './lib/plugins/pluginRepo';
+import {
+  loadSubjects,
+  SUBJECTS_CHANGE_EVENT
+} from './lib/subjects/subjectStorage';
 import {
   applyAppearanceToDocument,
   BUILTIN_THEME_PRESETS,
@@ -63,6 +69,7 @@ import type { DeclarativePlugin } from './types/plugin';
 import type { SubjectType } from './types/rag';
 import type { SearchAndAgentConfig } from './types/search';
 import type { AppSettings } from './types/settings';
+import type { SubjectDefinition } from './types/subject';
 
 const LazyExamBankView = React.lazy(() =>
   import('./components/rag/ExamBankView').then((m) => ({
@@ -79,22 +86,27 @@ const LazyMemoryPanelView = React.lazy(() =>
     default: m.MemoryPanelView
   }))
 );
-const LazyWidgetLabModal = React.lazy(() =>
-  import('./components/widgets/WidgetLabModal').then((m) => ({
-    default: m.WidgetLabModal
+const LazyCreatorStudioView = React.lazy(() =>
+  import('./components/studio/CreatorStudioView').then((m) => ({
+    default: m.CreatorStudioView
   }))
 );
 
 const BASE_TABS: AppSidebarNavItem[] = [
-  { id: 'chat', label: '解题对话', shortLabel: '解题', icon: MessageSquare },
+  { id: 'chat', label: '对话', shortLabel: '对话', icon: MessageSquare },
   { id: 'notebook', label: '错题本', shortLabel: '错题本', icon: BookOpen },
   { id: 'rag', label: '真题库', shortLabel: '真题库', icon: Library },
   { id: 'flashcards', label: '抽认卡', shortLabel: '抽认卡', icon: Layers },
-  { id: 'memory', label: '长期记忆', shortLabel: '记忆', icon: Brain }
+  { id: 'memory', label: '长期记忆', shortLabel: '记忆', icon: Brain },
+  { id: 'studio', label: '创造工坊', shortLabel: '工坊', icon: Wand2 }
 ];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppSidebarTabId>('chat');
+  const [studioSubTab, setStudioSubTab] = useState<StudioSubTab>('create');
+  const [studioInitialWidgetId, setStudioInitialWidgetId] = useState<string | null>(
+    null
+  );
   const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
   const [searchConfig, setSearchConfig] = useState<SearchAndAgentConfig>(() =>
     loadSearchConfig()
@@ -102,13 +114,12 @@ export default function App() {
   const [appearance, setAppearance] = useState<AppearanceConfig>(() =>
     loadAppearanceConfig()
   );
+  const [subjects, setSubjects] = useState<SubjectDefinition[]>(() =>
+    loadSubjects()
+  );
+  const [newSubjectOpen, setNewSubjectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
-  const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
-  const [widgetLabState, setWidgetLabState] = useState<{
-    open: boolean;
-    widgetId: string | null;
-  }>({ open: false, widgetId: null });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [plugins, setPlugins] = useState<DeclarativePlugin[]>([]);
   const [pluginsHydrated, setPluginsHydrated] = useState(false);
@@ -141,6 +152,8 @@ export default function App() {
     setActiveSessionId,
     createSession,
     renameSession,
+    toggleArchiveSession,
+    updateSessionSubject,
     deleteSession,
     dismissStorageWarning
   } = useChatSessions(storageRevision);
@@ -155,6 +168,12 @@ export default function App() {
   useEffect(() => {
     saveSearchConfig(searchConfig);
   }, [searchConfig]);
+
+  useEffect(() => {
+    const syncSubjects = () => setSubjects(loadSubjects());
+    window.addEventListener(SUBJECTS_CHANGE_EVENT, syncSubjects);
+    return () => window.removeEventListener(SUBJECTS_CHANGE_EVENT, syncSubjects);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -227,7 +246,7 @@ export default function App() {
     );
   }, [appearance.activeGemId, enabledGems]);
 
-  // 停用或删除主题/组合包后，平滑回退至默认主题与默认 Gem（无孤儿残留）
+  // 停用或删除主题/组合包后，平滑回退至默认主题与默认 Gem
   useEffect(() => {
     if (!pluginsHydrated) return;
     const themeStillExists =
@@ -262,7 +281,7 @@ export default function App() {
     saveAppearanceConfig(appearance, customThemes);
   }, [appearance, customThemes, pluginsHydrated]);
 
-  // 关闭抽认卡插件时，若当前正停留在抽认卡 Tab 则自动切回解题对话
+  // 关闭抽认卡插件时，若当前正停留在抽认卡 Tab 则自动切回对话
   useEffect(() => {
     if (!appearance.flashcardPluginEnabled && activeTab === 'flashcards') {
       setActiveTab('chat');
@@ -294,8 +313,23 @@ export default function App() {
     }));
   };
 
+  const openStudio = useCallback(
+    (subTab: StudioSubTab = 'create', widgetId: string | null = null) => {
+      setStudioSubTab(subTab);
+      setStudioInitialWidgetId(widgetId);
+      setActiveTab('studio');
+      setMobileSidebarOpen(false);
+    },
+    []
+  );
+
   const handleCreateSession = useCallback(
-    (params?: { title?: string; subject?: SubjectType }) => {
+    (params?: {
+      title?: string;
+      subject?: SubjectType;
+      subjectId?: string;
+      sessionKind?: 'study' | 'creator';
+    }) => {
       if (chatControlRef.current?.getSendingSessionId()) {
         chatControlRef.current.abortActiveRequest('session_switch');
       }
@@ -304,6 +338,27 @@ export default function App() {
       setMobileSidebarOpen(false);
     },
     [createSession]
+  );
+
+  const handleStartCreatorChat = useCallback(
+    (starterPrompt: string, title: string) => {
+      if (chatControlRef.current?.getSendingSessionId()) {
+        chatControlRef.current.abortActiveRequest('session_switch');
+      }
+      setActiveTab('chat');
+      setMobileSidebarOpen(false);
+      // 交由 ChatWorkspace 统一创建单个 creator 会话并预填充输入，避免重复建会话
+      setPendingExamProblem({
+        id: `creator_${Date.now()}`,
+        subject: 'calculus',
+        title: `创造 · ${title}`,
+        questionText: starterPrompt,
+        sourceDocTitle: '创造工坊',
+        sessionKind: 'creator',
+        prefillOnly: true
+      });
+    },
+    []
   );
 
   const handleSelectSession = useCallback(
@@ -364,7 +419,7 @@ export default function App() {
 
   const mobileTopTitle = useMemo(() => {
     if (activeTab === 'chat') {
-      return activeSession?.title || '解题对话';
+      return activeSession?.title || '对话';
     }
     return BASE_TABS.find((t) => t.id === activeTab)?.label ?? 'SocraticCalc';
   }, [activeSession?.title, activeTab]);
@@ -395,8 +450,8 @@ export default function App() {
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            aria-label="新建解题"
-            title="新建解题"
+            aria-label="新建对话"
+            title="新建对话"
             onClick={() => handleCreateSession({ subject: 'calculus' })}
             className="inline-flex h-8 items-center gap-1 rounded-xl bg-accent px-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
           >
@@ -446,6 +501,7 @@ export default function App() {
               sessions={sessions}
               activeSessionId={activeSessionId}
               sendingSessionId={sendingSessionId}
+              subjects={subjects}
               examSets={examSets}
               demoMode={demoMode}
               personalizationOpen={personalizationOpen}
@@ -457,7 +513,12 @@ export default function App() {
               }}
               onCreateSession={() => handleCreateSession({ subject: 'calculus' })}
               onSelectSession={handleSelectSession}
+              onToggleArchiveSession={toggleArchiveSession}
               onDeleteSession={handleDeleteSession}
+              onOpenNewSubject={() => {
+                setMobileSidebarOpen(false);
+                setNewSubjectOpen(true);
+              }}
               onSelectExamSet={handleBackToExamSet}
               onToggleDemoMode={toggleDemoMode}
               onTogglePersonalization={() => {
@@ -488,6 +549,7 @@ export default function App() {
           sessions={sessions}
           activeSessionId={activeSessionId}
           sendingSessionId={sendingSessionId}
+          subjects={subjects}
           examSets={examSets}
           demoMode={demoMode}
           personalizationOpen={personalizationOpen}
@@ -495,7 +557,9 @@ export default function App() {
           onSelectTab={(tab) => setActiveTab(tab)}
           onCreateSession={() => handleCreateSession({ subject: 'calculus' })}
           onSelectSession={handleSelectSession}
+          onToggleArchiveSession={toggleArchiveSession}
           onDeleteSession={handleDeleteSession}
+          onOpenNewSubject={() => setNewSubjectOpen(true)}
           onSelectExamSet={handleBackToExamSet}
           onToggleDemoMode={toggleDemoMode}
           onTogglePersonalization={() => setPersonalizationOpen((prev) => !prev)}
@@ -518,7 +582,9 @@ export default function App() {
               onCreateSession={handleCreateSession}
               onSelectSession={handleSelectSession}
               onRenameSession={renameSession}
+              onUpdateSessionSubject={updateSessionSubject}
               onDeleteSession={handleDeleteSession}
+              subjects={subjects}
               controlRef={chatControlRef}
               onSendingSessionChange={setSendingSessionId}
               onExamSetsMutated={handleExamSetsMutated}
@@ -529,7 +595,8 @@ export default function App() {
               onSelectGem={(gemId) =>
                 setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
               }
-              onOpenPluginManager={() => setPluginManagerOpen(true)}
+              onOpenPluginManager={() => openStudio('manage')}
+              onOpenStudio={(sub) => openStudio(sub ?? 'create')}
               extraSymbolGroups={extraSymbolGroups}
               quickCommands={quickCommands}
               enabledWidgets={enabledWidgets}
@@ -553,7 +620,11 @@ export default function App() {
               storageRevision={storageRevision}
             />
           ) : (
-            <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
+            <main
+              className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4 ${
+                activeTab === 'studio' ? 'max-w-4xl' : 'max-w-3xl'
+              }`}
+            >
               {activeTab === 'notebook' && (
                 /* 成员 B notebook 语义变量与主题容器隔离区：深色模式下禁止出现纯白块 */
                 <section className="min-w-0 rounded-2xl border border-ink/10 bg-surface/65 p-5 shadow-sm">
@@ -594,6 +665,7 @@ export default function App() {
                   <LazyExamBankView
                     enableRag={settings.enableRag}
                     modelConfig={settings.modelConfig}
+                    subjects={subjects}
                     onToggleEnableRag={handleToggleEnableRag}
                     onStartProblemInChat={handleStartProblemInChat}
                     onStartExamQuestionInChat={handleStartExamQuestionInChat}
@@ -617,6 +689,7 @@ export default function App() {
                 >
                   <LazyFlashcardView
                     modelConfig={settings.modelConfig}
+                    subjects={subjects}
                     extraSymbolGroups={extraSymbolGroups}
                     storageRevision={combinedAuxRevision}
                     onJumpToSession={(sessionId) => {
@@ -645,6 +718,7 @@ export default function App() {
                     demoMode={demoMode}
                     quotaTier={searchConfig.quotaTier}
                     memoryInjectionEnabled={appearance.memoryInjectionEnabled}
+                    subjects={subjects}
                     storageRevision={combinedAuxRevision}
                     onToggleMemoryInjection={(next) =>
                       setAppearance((prev) => ({
@@ -655,6 +729,42 @@ export default function App() {
                     onMemoriesMutated={() =>
                       setAuxDataRevision((prev) => prev + 1)
                     }
+                  />
+                </React.Suspense>
+              )}
+
+              {activeTab === 'studio' && (
+                <React.Suspense
+                  fallback={
+                    <div className="rounded-2xl border border-ink/10 bg-surface/60 p-5 shadow-sm">
+                      <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                        <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                        <span>正在加载创造工坊…</span>
+                      </div>
+                    </div>
+                  }
+                >
+                  <LazyCreatorStudioView
+                    plugins={plugins}
+                    widgets={allWidgets}
+                    activeGemId={activeGem?.id ?? appearance.activeGemId}
+                    activeThemeId={appearance.themeId}
+                    quotaTier={searchConfig.quotaTier}
+                    initialSubTab={studioSubTab}
+                    initialWidgetId={studioInitialWidgetId}
+                    onSelectGem={(gemId) =>
+                      setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
+                    }
+                    onSelectTheme={(themeId) =>
+                      setAppearance((prev) => ({
+                        ...prev,
+                        themeId,
+                        customColors: {}
+                      }))
+                    }
+                    onPluginsChanged={setPlugins}
+                    onStartCreatorChat={handleStartCreatorChat}
+                    onOpenNewSubject={() => setNewSubjectOpen(true)}
                   />
                 </React.Suspense>
               )}
@@ -670,49 +780,21 @@ export default function App() {
         sidebarCollapsed={sidebarCollapsed}
         onChange={setAppearance}
         onClose={() => setPersonalizationOpen(false)}
-        onOpenPluginManager={() => setPluginManagerOpen(true)}
-        onOpenWidgetLab={() => setWidgetLabState({ open: true, widgetId: null })}
+        onOpenPluginManager={() => openStudio('manage')}
+        onOpenWidgetLab={() => openStudio('lab')}
       />
 
-      <PluginManagerModal
-        open={pluginManagerOpen}
-        plugins={plugins}
-        activeGemId={activeGem?.id ?? appearance.activeGemId}
-        activeThemeId={appearance.themeId}
-        quotaTier={searchConfig.quotaTier}
-        onSelectGem={(gemId) =>
-          setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
-        }
-        onSelectTheme={(themeId) =>
-          setAppearance((prev) => ({ ...prev, themeId, customColors: {} }))
-        }
-        onOpenWidgetLab={(widgetId) =>
-          setWidgetLabState({ open: true, widgetId: widgetId ?? null })
-        }
-        onPluginsChanged={setPlugins}
-        onClose={() => setPluginManagerOpen(false)}
-      />
-
-      {widgetLabState.open && (
-        <React.Suspense
-          fallback={
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
-              <div className="flex items-center gap-2 rounded-2xl border border-ink/15 bg-canvas px-4 py-3 text-xs font-medium text-muted shadow-xl">
-                <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                <span>正在加载交互实验台…</span>
-              </div>
-            </div>
+      <NewSubjectModal
+        open={newSubjectOpen}
+        onClose={() => setNewSubjectOpen(false)}
+        onCreated={(res) => {
+          setSubjects(res.subjects);
+          if (res.plugins) {
+            setPlugins(res.plugins);
           }
-        >
-          <LazyWidgetLabModal
-            open={widgetLabState.open}
-            widgets={allWidgets}
-            initialWidgetId={widgetLabState.widgetId}
-            onOpenPluginManager={() => setPluginManagerOpen(true)}
-            onClose={() => setWidgetLabState({ open: false, widgetId: null })}
-          />
-        </React.Suspense>
-      )}
+          setAuxDataRevision((prev) => prev + 1);
+        }}
+      />
 
       <SettingsModal
         open={settingsOpen}
@@ -724,6 +806,7 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         onDataRestored={(restoredSettings) => {
           setSettings(restoredSettings);
+          setSubjects(loadSubjects());
           setStorageRevision((prev) => prev + 1);
         }}
       />

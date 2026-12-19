@@ -1,7 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  Archive,
+  ArchiveRestore,
   Calculator,
-  FileSpreadsheet,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  FolderPlus,
   MessageSquare,
   Palette,
   PanelLeftClose,
@@ -13,9 +18,22 @@ import {
   X
 } from 'lucide-react';
 import type { ExamSetWithStats } from '../../types/examSet';
-import { SUBJECT_LABELS, type ChatSession } from '../chat/chatStorage';
+import type {
+  SessionGroupBy,
+  SessionSortBy,
+  SubjectDefinition
+} from '../../types/subject';
+import { resolveSubjectMeta } from '../../lib/subjects/subjectStorage';
+import type { ChatSession } from '../chat/chatStorage';
+import { FilterSortPopover } from '../common/FilterSortPopover';
 
-export type AppSidebarTabId = 'chat' | 'notebook' | 'rag' | 'flashcards' | 'memory';
+export type AppSidebarTabId =
+  | 'chat'
+  | 'notebook'
+  | 'rag'
+  | 'flashcards'
+  | 'memory'
+  | 'studio';
 
 export interface AppSidebarNavItem {
   id: AppSidebarTabId;
@@ -32,7 +50,8 @@ export interface AppSidebarProps {
   sessions: ChatSession[];
   activeSessionId: string;
   sendingSessionId: string | null;
-  examSets: ExamSetWithStats[];
+  subjects: ReadonlyArray<SubjectDefinition>;
+  examSets?: ExamSetWithStats[];
   demoMode: boolean;
   personalizationOpen: boolean;
   onToggleCollapse: () => void;
@@ -40,11 +59,36 @@ export interface AppSidebarProps {
   onSelectTab: (tab: AppSidebarTabId) => void;
   onCreateSession: () => void;
   onSelectSession: (sessionId: string) => void;
+  onToggleArchiveSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
-  onSelectExamSet: (examSetId: string) => void;
+  onOpenNewSubject: () => void;
+  onSelectExamSet?: (examSetId: string) => void;
   onToggleDemoMode: () => void;
   onTogglePersonalization: () => void;
   onOpenSettings: () => void;
+}
+
+function formatRelativeCompact(iso: string): string {
+  const ts = new Date(iso).getTime();
+  if (Number.isNaN(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return '刚刚';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 30) return `${diffDay}d`;
+  return `${Math.floor(diffDay / 30)}mo`;
+}
+
+function getTimeBucketLabel(iso: string): string {
+  const ts = new Date(iso).getTime();
+  if (Number.isNaN(ts)) return '更早';
+  const diffDays = (Date.now() - ts) / (24 * 60 * 60 * 1000);
+  if (diffDays < 1) return '今天';
+  if (diffDays < 7) return '近 7 天';
+  return '更早';
 }
 
 export const AppSidebar: React.FC<AppSidebarProps> = ({
@@ -55,7 +99,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   sessions,
   activeSessionId,
   sendingSessionId,
-  examSets,
+  subjects,
   demoMode,
   personalizationOpen,
   onToggleCollapse,
@@ -63,30 +107,190 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onSelectTab,
   onCreateSession,
   onSelectSession,
+  onToggleArchiveSession,
   onDeleteSession,
-  onSelectExamSet,
+  onOpenNewSubject,
   onToggleDemoMode,
   onTogglePersonalization,
   onOpenSettings
 }) => {
   const isCollapsed = variant === 'desktop' && collapsed;
 
-  const sortedSessions = useMemo(
-    () =>
-      [...sessions]
-        .sort(
-          (a, b) =>
-            new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-        )
-        .slice(0, 20),
+  const [groupBy, setGroupBy] = useState<SessionGroupBy>('subject');
+  const [sortBy, setSortBy] = useState<SessionSortBy>('updatedAt');
+  const [archivedOnly, setArchivedOnly] = useState(false);
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>('all');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
+    {}
+  );
+
+  const archivedCount = useMemo(
+    () => sessions.filter((s) => s.archived).length,
     [sessions]
   );
 
-  const recentExamSets = useMemo(() => examSets.slice(0, 6), [examSets]);
+  const filteredAndSortedSessions = useMemo(() => {
+    const filtered = sessions.filter((session) => {
+      if (archivedOnly ? !session.archived : Boolean(session.archived)) {
+        return false;
+      }
+      if (selectedSubjectId !== 'all') {
+        const meta = resolveSubjectMeta(
+          subjects,
+          session.subjectId,
+          session.subject
+        );
+        if (meta.id !== selectedSubjectId) return false;
+      }
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      const aTime = new Date(
+        sortBy === 'createdAt' ? a.createdAt : a.updatedAt
+      ).getTime();
+      const bTime = new Date(
+        sortBy === 'createdAt' ? b.createdAt : b.updatedAt
+      ).getTime();
+      return (Number.isNaN(bTime) ? 0 : bTime) - (Number.isNaN(aTime) ? 0 : aTime);
+    });
+  }, [archivedOnly, selectedSubjectId, sessions, sortBy, subjects]);
+
+  const groupedSessions = useMemo(() => {
+    if (groupBy === 'none') {
+      return [{ key: 'all', label: '全部会话', items: filteredAndSortedSessions }];
+    }
+
+    if (groupBy === 'time') {
+      const buckets: Record<string, ChatSession[]> = {
+        今天: [],
+        '近 7 天': [],
+        更早: []
+      };
+      for (const s of filteredAndSortedSessions) {
+        const key = getTimeBucketLabel(
+          sortBy === 'createdAt' ? s.createdAt : s.updatedAt
+        );
+        buckets[key].push(s);
+      }
+      return (['今天', '近 7 天', '更早'] as const)
+        .filter((k) => buckets[k].length > 0)
+        .map((k) => ({ key: k, label: k, items: buckets[k] }));
+    }
+
+    // 按学科目录分组（展示所有有会话的学科，或当前显式筛选的学科）
+    const bySubj = new Map<string, { label: string; items: ChatSession[] }>();
+    for (const s of filteredAndSortedSessions) {
+      const meta = resolveSubjectMeta(subjects, s.subjectId, s.subject);
+      const entry = bySubj.get(meta.id) ?? { label: meta.name, items: [] };
+      entry.items.push(s);
+      bySubj.set(meta.id, entry);
+    }
+
+    const ordered: Array<{ key: string; label: string; items: ChatSession[] }> = [];
+    for (const subj of subjects) {
+      const found = bySubj.get(subj.id);
+      if (found && found.items.length > 0) {
+        ordered.push({ key: subj.id, label: found.label, items: found.items });
+      }
+    }
+    return ordered;
+  }, [filteredAndSortedSessions, groupBy, sortBy, subjects]);
+
+  const renderSessionRow = (session: ChatSession) => {
+    const isSelected = activeTab === 'chat' && session.id === activeSessionId;
+    const isGenerating = session.id === sendingSessionId;
+    const timeStr = formatRelativeCompact(
+      sortBy === 'createdAt' ? session.createdAt : session.updatedAt
+    );
+
+    return (
+      <div
+        key={session.id}
+        data-session-row={session.id}
+        data-session-archived={session.archived ? 'true' : 'false'}
+        className={`group flex items-center gap-0.5 rounded-xl px-1.5 py-1 transition-colors ${
+          isSelected
+            ? 'bg-canvas/95 shadow-sm ring-1 ring-ink/10'
+            : 'hover:bg-canvas/65'
+        }`}
+      >
+        <button
+          type="button"
+          data-sidebar-session={session.id}
+          onClick={() => onSelectSession(session.id)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-0.5 text-left"
+          title={session.title}
+        >
+          <MessageSquare
+            className={`h-3 w-3 shrink-0 ${
+              isSelected ? 'text-accent' : 'text-muted'
+            }`}
+          />
+          <span
+            className={`min-w-0 flex-1 truncate text-[11px] ${
+              isSelected
+                ? 'font-semibold text-accent'
+                : 'font-medium text-ink/85'
+            }`}
+          >
+            {session.title}
+          </span>
+          {isGenerating ? (
+            <span
+              aria-label="生成中"
+              className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
+            />
+          ) : (
+            timeStr && (
+              <span className="shrink-0 font-mono text-[9px] text-muted/80 group-hover:hidden">
+                {timeStr}
+              </span>
+            )
+          )}
+        </button>
+
+        <button
+          type="button"
+          data-archive-session-btn={session.id}
+          aria-label={
+            session.archived
+              ? `取消归档：${session.title}`
+              : `归档会话：${session.title}`
+          }
+          title={session.archived ? '取消归档' : '归档'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleArchiveSession(session.id);
+          }}
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-muted opacity-65 transition-all hover:bg-accent-soft hover:text-accent focus:opacity-100 lg:opacity-0 lg:group-hover:opacity-100"
+        >
+          {session.archived ? (
+            <ArchiveRestore className="h-3 w-3" />
+          ) : (
+            <Archive className="h-3 w-3" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          aria-label={`删除会话：${session.title}`}
+          title="删除会话"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDeleteSession(session.id);
+          }}
+          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-muted opacity-65 transition-all hover:bg-rose-500/15 hover:text-rose-600 focus:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 dark:hover:text-rose-400"
+        >
+          <Trash2 className="h-3 w-3" />
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-frame text-ink select-none">
-      {/* 顶部区：Logo + 折叠/关闭 + 新建解题 + 主导航 */}
+      {/* 顶部区：极简品牌（无副标题）+ 全局唯一新建对话 + 6 项主导航 */}
       <div
         className={`shrink-0 space-y-2.5 ${
           isCollapsed ? 'px-2 pt-3 pb-2' : 'px-3 pt-3 pb-2.5'
@@ -96,7 +300,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           <div className="flex flex-col items-center gap-2">
             <div
               className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-white shadow-sm"
-              title="SocraticCalc · 高数 / 线代"
+              title="SocraticCalc"
             >
               <Calculator className="h-4 w-4" />
             </div>
@@ -117,14 +321,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-sm">
                 <Calculator className="h-4 w-4" />
               </div>
-              <div className="min-w-0">
-                <h1 className="truncate text-sm font-bold tracking-tight text-ink">
-                  SocraticCalc
-                </h1>
-                <p className="truncate text-[10px] font-medium text-muted">
-                  高数 · 线代防剧透助教
-                </p>
-              </div>
+              <h1
+                data-brand-title="true"
+                className="truncate text-sm font-bold tracking-tight text-ink"
+              >
+                SocraticCalc
+              </h1>
             </div>
 
             {variant === 'desktop' ? (
@@ -151,23 +353,23 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           </div>
         )}
 
-        {/* 暖赭石「+ 新建解题」主按钮 */}
+        {/* 全局唯一「+ 新建对话」主按钮 */}
         <button
           type="button"
           data-sidebar-new-chat="true"
           onClick={onCreateSession}
-          title="新建解题对话"
-          aria-label="新建解题"
+          title="新建对话"
+          aria-label="新建对话"
           className={`flex items-center justify-center gap-1.5 rounded-xl bg-accent font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover ${
             isCollapsed ? 'mx-auto h-9 w-9 p-0' : 'w-full px-3 py-2 text-xs'
           }`}
         >
           <Plus className="h-4 w-4 shrink-0" />
-          {!isCollapsed && <span>新建解题</span>}
+          {!isCollapsed && <span>新建对话</span>}
         </button>
 
-        {/* 主功能导航 */}
-        <nav aria-label="主功能导航" className="space-y-1">
+        {/* 主功能导航（6 项并列） */}
+        <nav aria-label="主功能导航" className="space-y-0.5">
           {visibleTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -198,150 +400,101 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         </nav>
       </div>
 
-      {/* 中部独立滚动区：我的试卷 + 近期会话 */}
+      {/* 中部独立滚动区：会话目录 + 单行右上 📁+ 与 🎛 */}
       {isCollapsed ? (
         <div className="flex-1" />
       ) : (
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-2">
-          {/* 我的试卷 */}
-          <section aria-label="我的试卷" className="space-y-1.5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+          <section aria-label="会话列表" className="space-y-1.5">
             <div className="flex items-center justify-between px-1">
-              <span className="text-[11px] font-semibold tracking-wide text-muted">
-                我的试卷
+              <span className="truncate text-[11px] font-semibold tracking-wide text-muted">
+                {archivedOnly ? '已归档会话' : '近期会话'}
               </span>
-              <button
-                type="button"
-                onClick={() => onSelectTab('rag')}
-                className="text-[10px] font-medium text-accent hover:underline"
-              >
-                全部
-              </button>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  data-new-subject-btn="true"
+                  aria-label="新增学习方向"
+                  title="新增学习方向"
+                  onClick={onOpenNewSubject}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-canvas/75 hover:text-accent"
+                >
+                  <FolderPlus className="h-3.5 w-3.5" />
+                </button>
+                <FilterSortPopover
+                  groupBy={groupBy}
+                  onChangeGroupBy={setGroupBy}
+                  sortBy={sortBy}
+                  onChangeSortBy={setSortBy}
+                  showArchivedToggle
+                  archivedOnly={archivedOnly}
+                  archivedCount={archivedCount}
+                  onToggleArchivedOnly={setArchivedOnly}
+                  subjects={subjects}
+                  selectedSubjectId={selectedSubjectId}
+                  onChangeSelectedSubjectId={setSelectedSubjectId}
+                  align="right"
+                  buttonLabel="分组与筛选"
+                  testId="sidebar"
+                />
+              </div>
             </div>
 
-            {recentExamSets.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => onSelectTab('rag')}
-                className="flex w-full items-center gap-2 rounded-xl border border-dashed border-ink/15 px-2.5 py-2 text-left text-[11px] text-muted transition-colors hover:border-accent/35 hover:text-ink"
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-muted" />
-                <span className="truncate">暂无试卷 · 去导入</span>
-              </button>
+            {filteredAndSortedSessions.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-ink/15 px-2.5 py-4 text-center text-[11px] text-muted">
+                {archivedOnly ? '暂无已归档会话' : '暂无匹配会话'}
+              </div>
+            ) : groupBy === 'none' ? (
+              <div className="space-y-0.5">
+                {filteredAndSortedSessions.map(renderSessionRow)}
+              </div>
             ) : (
-              <div className="space-y-1">
-                {recentExamSets.map((examSet) => {
-                  const allDone =
-                    examSet.totalCount > 0 &&
-                    examSet.doneCount === examSet.totalCount;
+              <div className="space-y-1.5">
+                {groupedSessions.map((group) => {
+                  const isGroupCollapsed = Boolean(collapsedGroups[group.key]);
                   return (
-                    <button
-                      key={examSet.id}
-                      type="button"
-                      data-sidebar-examset={examSet.id}
-                      onClick={() => onSelectExamSet(examSet.id)}
-                      className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left text-xs transition-colors hover:bg-canvas/70"
-                      title={examSet.title}
+                    <div
+                      key={group.key}
+                      data-session-group={group.key}
+                      className="space-y-0.5"
                     >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span
-                          className={`inline-flex shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold ${
-                            examSet.course === 'calculus'
-                              ? 'bg-accent-soft text-accent'
-                              : 'bg-surface text-ink/75 ring-1 ring-inset ring-ink/10'
-                          }`}
-                        >
-                          {SUBJECT_LABELS[examSet.course].short}
-                        </span>
-                        <span className="truncate text-[11px] font-medium text-ink/90">
-                          {examSet.title}
-                        </span>
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
-                          allDone
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-canvas/80 text-muted'
-                        }`}
+                      <button
+                        type="button"
+                        aria-expanded={!isGroupCollapsed}
+                        onClick={() =>
+                          setCollapsedGroups((prev) => ({
+                            ...prev,
+                            [group.key]: !prev[group.key]
+                          }))
+                        }
+                        className="flex w-full items-center justify-between gap-1 rounded-lg px-1.5 py-1 text-[11px] font-semibold text-muted transition-colors hover:bg-canvas/55 hover:text-ink"
                       >
-                        {examSet.doneCount}/{examSet.totalCount}
-                      </span>
-                    </button>
+                        <span className="flex min-w-0 items-center gap-1">
+                          {isGroupCollapsed ? (
+                            <ChevronRight className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3 shrink-0" />
+                          )}
+                          {groupBy === 'subject' && (
+                            <Folder className="h-3 w-3 shrink-0 text-accent/80" />
+                          )}
+                          <span className="truncate">{group.label}</span>
+                        </span>
+                        <span className="font-mono text-[10px] opacity-75">
+                          {group.items.length}
+                        </span>
+                      </button>
+
+                      {!isGroupCollapsed && (
+                        <div className="space-y-0.5 pl-1">
+                          {group.items.map(renderSessionRow)}
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
               </div>
             )}
-          </section>
-
-          {/* 近期会话 */}
-          <section aria-label="近期会话" className="space-y-1.5">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[11px] font-semibold tracking-wide text-muted">
-                近期会话
-              </span>
-              <span className="text-[10px] font-mono text-muted">
-                {sessions.length}
-              </span>
-            </div>
-
-            <div className="space-y-1">
-              {sortedSessions.map((session) => {
-                const isSelected =
-                  activeTab === 'chat' && session.id === activeSessionId;
-                const isGenerating = session.id === sendingSessionId;
-                return (
-                  <div
-                    key={session.id}
-                    className={`group flex items-center gap-1 rounded-xl px-1.5 py-1 transition-colors ${
-                      isSelected
-                        ? 'bg-canvas/95 shadow-sm ring-1 ring-ink/10'
-                        : 'hover:bg-canvas/65'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      data-sidebar-session={session.id}
-                      onClick={() => onSelectSession(session.id)}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-0.5 text-left"
-                      title={session.title}
-                    >
-                      <MessageSquare
-                        className={`h-3 w-3 shrink-0 ${
-                          isSelected ? 'text-accent' : 'text-muted'
-                        }`}
-                      />
-                      <span
-                        className={`min-w-0 flex-1 truncate text-[11px] ${
-                          isSelected
-                            ? 'font-semibold text-accent'
-                            : 'font-medium text-ink/85'
-                        }`}
-                      >
-                        {session.title}
-                      </span>
-                      {isGenerating && (
-                        <span
-                          aria-label="生成中"
-                          className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
-                        />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      aria-label={`删除会话：${session.title}`}
-                      title="删除会话"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteSession(session.id);
-                      }}
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-muted opacity-65 transition-all hover:bg-rose-500/15 hover:text-rose-600 focus:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 dark:hover:text-rose-400"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
           </section>
         </div>
       )}

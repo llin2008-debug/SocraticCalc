@@ -589,7 +589,7 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
                 className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-accent/30 bg-accent-soft/60 px-3 py-2 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft"
               >
                 <Layers className="h-3.5 w-3.5" />
-                <span>管理插件（Gem / 主题 / 符号 / 组合包 / 组件）</span>
+                <span>打开创造工坊（插件与 Skill 管理）</span>
               </button>
             )}
 
@@ -603,7 +603,7 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
                 className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-ink/15 bg-surface/70 px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-accent/35 hover:text-accent"
               >
                 <FlaskConical className="h-3.5 w-3.5 text-accent" />
-                <span>打开交互实验台（函数图像 / 矩阵沙盒）</span>
+                <span>打开创造工坊（交互实验台）</span>
               </button>
             )}
           </section>

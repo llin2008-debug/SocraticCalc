@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -6,14 +6,17 @@ import {
   Download,
   FileCode2,
   FlaskConical,
+  FolderPlus,
   Palette,
   Pencil,
   Play,
   Puzzle,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
+  Wand2,
   X
 } from 'lucide-react';
 import {
@@ -31,34 +34,92 @@ import { getQuotaLimits } from '../../lib/search/searchConfigStorage';
 import type {
   DeclarativePlugin,
   DeclarativePluginType,
-  GemPlugin
+  GemPlugin,
+  WidgetPlugin
 } from '../../types/plugin';
 import type { ExamDocument } from '../../types/rag';
 import type { QuotaTier } from '../../types/search';
+import { SandboxedWidgetHost } from '../widgets/SandboxedWidgetHost';
 
-export interface PluginManagerModalProps {
-  open: boolean;
+export type StudioSubTab = 'create' | 'lab' | 'manage';
+
+export interface CreatorStudioViewProps {
   plugins: DeclarativePlugin[];
+  widgets: WidgetPlugin[];
   activeGemId: string;
   activeThemeId?: string;
   quotaTier?: QuotaTier;
+  initialSubTab?: StudioSubTab;
+  initialWidgetId?: string | null;
   onSelectGem?: (gemId: string) => void;
   onSelectTheme?: (themeId: string) => void;
-  onOpenWidgetLab?: (widgetId?: string) => void;
   onPluginsChanged: (nextPlugins: DeclarativePlugin[]) => void;
-  onClose: () => void;
+  onStartCreatorChat: (starterPrompt: string, title: string) => void;
+  onOpenNewSubject: () => void;
 }
+
+const STUDIO_TABS: ReadonlyArray<{
+  id: StudioSubTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'create', label: 'AI 创造模式', icon: Wand2 },
+  { id: 'lab', label: '交互实验台', icon: FlaskConical },
+  { id: 'manage', label: '插件与 Skill 管理', icon: Puzzle }
+];
 
 const TYPE_TABS: ReadonlyArray<{
   id: 'all' | DeclarativePluginType;
   label: string;
 }> = [
-  { id: 'all', label: '全部插件' },
+  { id: 'all', label: '全部' },
+  { id: 'skill', label: 'Skill' },
   { id: 'gem', label: 'Gem 导师' },
-  { id: 'theme', label: '主题色板' },
-  { id: 'symbol-pack', label: '数学符号包' },
+  { id: 'theme', label: '主题' },
+  { id: 'symbol-pack', label: '符号包' },
   { id: 'widget', label: '沙箱组件' },
   { id: 'bundle', label: '组合包' }
+];
+
+const BUILDER_TEMPLATES: ReadonlyArray<{
+  id: string;
+  badge: string;
+  title: string;
+  desc: string;
+  prompt: string;
+}> = [
+  {
+    id: 'build-skill',
+    badge: 'Skill 技能',
+    title: '定制专属学习 Skill',
+    desc: '自然语言描述触发词与教学清单，生成可与多 Skill 并存的 type: "skill" 插件。',
+    prompt:
+      '【创造模式】请帮我创建一个自定义 Skill 插件：当我在对话中提到「概率论 / 分布 / 期望」时，先引导我识别随机变量类型与参数，再检查归一化与定义域边界（严守防剧透），并提交预览安装卡。'
+  },
+  {
+    id: 'build-canvas',
+    badge: '分屏 Canvas',
+    title: '创作交互数学 Canvas',
+    desc: '生成带滑块与主题自适应的 Canvas 2D / SVG 可视化演示（源码存本地 IndexedDB）。',
+    prompt:
+      '【创造模式】请调用数学几何可视化 Skill 生成一个交互式分屏 Canvas，帮助我直观对比「正交变换法 vs 配方法」对二次型网格的几何变形。'
+  },
+  {
+    id: 'build-symbol-pack',
+    badge: '符号包',
+    title: '制作学科符号快捷包',
+    desc: '把高频公式模板打包成纯 JSON 符号包，自动同步至 MathLive 公式编辑浮层。',
+    prompt:
+      '【创造模式】请帮我制作一个「概率论与数理统计」纯 JSON 符号包插件，包含期望 E[]、方差 D[]、协方差 Cov()、正态分布 N(μ,σ²)，并生成确认安装预览卡。'
+  },
+  {
+    id: 'build-bundle',
+    badge: '组合包',
+    title: '打包课程冲刺组合包',
+    desc: '一次打包导师 Gem + 护眼主题 + 符号包 + 快捷指令（不自动劫持当前主题）。',
+    prompt:
+      '【创造模式】请帮我设计一个「期末线代冲刺组合包」bundle 插件（含严谨导师 Gem、护眼主题、矩阵常用符号与 2 条快捷指令），并生成确认安装预览卡。'
+  }
 ];
 
 function getTypeBadge(type: DeclarativePluginType): string {
@@ -66,26 +127,30 @@ function getTypeBadge(type: DeclarativePluginType): string {
   if (type === 'theme') return 'Theme';
   if (type === 'widget') return 'Widget';
   if (type === 'bundle') return 'Bundle';
+  if (type === 'skill') return 'Skill';
   return 'Symbol';
 }
 
-export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
-  open,
+export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
   plugins,
+  widgets,
   activeGemId,
   activeThemeId,
   quotaTier = 'standard',
+  initialSubTab = 'create',
+  initialWidgetId,
   onSelectGem,
   onSelectTheme,
-  onOpenWidgetLab,
   onPluginsChanged,
-  onClose
+  onStartCreatorChat,
+  onOpenNewSubject
 }) => {
-  const quotaLimits = getQuotaLimits(quotaTier);
-  const maxPluginJsonBytes = quotaLimits.maxPluginJsonBytes;
-  const maxWidgetJsonBytes = quotaLimits.maxWidgetJsonBytes;
-  const maxPluginJsonKb = Math.round(maxPluginJsonBytes / 1024);
-  const maxWidgetJsonKb = Math.round(maxWidgetJsonBytes / 1024);
+  const [subTab, setSubTab] = useState<StudioSubTab>(initialSubTab);
+  const [selectedWidgetId, setSelectedWidgetId] = useState<string>(
+    () => initialWidgetId || widgets[0]?.id || ''
+  );
+  const [labNotice, setLabNotice] = useState<string | null>(null);
+
   const [filterType, setFilterType] = useState<'all' | DeclarativePluginType>('all');
   const [ragDocs, setRagDocs] = useState<ExamDocument[]>([]);
   const [importText, setImportText] = useState('');
@@ -107,37 +172,50 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!open) {
-      setEditingGem(null);
-      setNotice(null);
-      return;
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  useEffect(() => {
+    if (initialWidgetId && widgets.some((w) => w.id === initialWidgetId)) {
+      setSelectedWidgetId(initialWidgetId);
+    } else if (!widgets.some((w) => w.id === selectedWidgetId)) {
+      setSelectedWidgetId(widgets[0]?.id || '');
     }
+  }, [initialWidgetId, selectedWidgetId, widgets]);
+
+  useEffect(() => {
     void loadExamDocumentsAsync().then((docs) => {
       setRagDocs(docs);
     });
-  }, [open]);
+  }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (editingGem) {
-          setEditingGem(null);
-        } else {
-          onClose();
-        }
+  const handleInsertLatexInLab = useCallback(async (latex: string) => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(latex);
+        setLabNotice('已复制导出的 LaTeX/描述文本到剪贴板，可粘贴至对话。');
+        return;
       }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [editingGem, open, onClose]);
+    } catch {
+      // 回退提示
+    }
+    setLabNotice(`实验台已生成内容（请手动复制）：${latex.slice(0, 120)}`);
+  }, []);
 
-  if (!open) return null;
+  const quotaLimits = getQuotaLimits(quotaTier);
+  const maxPluginJsonBytes = quotaLimits.maxPluginJsonBytes;
+  const maxWidgetJsonBytes = quotaLimits.maxWidgetJsonBytes;
+  const maxPluginJsonKb = Math.round(maxPluginJsonBytes / 1024);
+  const maxWidgetJsonKb = Math.round(maxWidgetJsonBytes / 1024);
+  const maxAiWidgetJsonKb = Math.round(quotaLimits.maxAiWidgetJsonBytes / 1024);
 
   const filteredPlugins =
     filterType === 'all'
       ? plugins
       : plugins.filter((p) => p.type === filterType);
+
+  const activeWidget =
+    widgets.find((w) => w.id === selectedWidgetId) ?? widgets[0] ?? null;
 
   const handleToggle = async (plugin: DeclarativePlugin) => {
     try {
@@ -194,10 +272,7 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
     e.preventDefault();
     if (!editingGem) return;
     if (!editingGem.name.trim() || !editingGem.strategyPrompt.trim()) {
-      setNotice({
-        tone: 'rose',
-        text: 'Gem 名称与教学策略不能为空。'
-      });
+      setNotice({ tone: 'rose', text: 'Gem 名称与教学策略不能为空。' });
       return;
     }
 
@@ -308,63 +383,174 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
 
   return (
     <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="plugin-manager-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[1px] sm:items-center sm:p-4"
-      onClick={onClose}
+      data-creator-studio-view="true"
+      className="flex min-w-0 flex-col gap-3.5 pb-6"
     >
-      <div
-        className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-ink/15 bg-frame text-ink shadow-2xl sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* 顶栏 */}
-        <div className="flex shrink-0 items-center justify-between border-b border-ink/10 bg-canvas px-4 py-3">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-              <Puzzle className="h-4 w-4" />
+      {/* 顶部标题与 3 个子分区切换 */}
+      <section className="rounded-2xl border border-ink/10 bg-surface/65 p-4 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+              <Wand2 className="h-5 w-5" />
             </span>
             <div className="min-w-0">
-              <h2
-                id="plugin-manager-title"
-                className="truncate text-base font-semibold text-ink"
-              >
-                插件中心（声明式 / 组合包 / 沙箱组件）
+              <h2 className="text-sm font-bold text-ink sm:text-base">
+                创造工坊
               </h2>
-              <p className="truncate text-[11px] text-muted">
-                Gem / 主题 / 符号包 / 组合包（≤{maxPluginJsonKb} KB）· 无同源沙箱组件（≤{maxWidgetJsonKb} KB）
+              <p className="mt-0.5 text-[11px] text-muted">
+                配额（{quotaLimits.label}）：插件 ≤ {maxPluginJsonKb} KB · 组件 ≤ {maxWidgetJsonKb} KB · AI 生成/Canvas ≤ {maxAiWidgetJsonKb} KB
               </p>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {onOpenWidgetLab && (
-              <button
-                type="button"
-                data-open-widget-lab="true"
-                onClick={() => {
-                  onClose();
-                  onOpenWidgetLab();
-                }}
-                className="inline-flex items-center gap-1 rounded-xl border border-accent/35 bg-accent-soft px-2.5 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent hover:text-white"
-              >
-                <FlaskConical className="h-3.5 w-3.5" />
-                <span>交互实验台</span>
-              </button>
-            )}
-            <button
-              type="button"
-              aria-label="关闭插件中心"
-              onClick={onClose}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-ink"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+
+          <button
+            type="button"
+            onClick={onOpenNewSubject}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-accent/35 bg-accent-soft/75 px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft"
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+            <span>新增学习方向</span>
+          </button>
         </div>
 
-        {/* 主体 */}
-        <div className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3.5 sm:px-4 sm:py-4">
-          {/* 过滤标签 + 导入操作 */}
+        <div
+          role="tablist"
+          aria-label="创造工坊分区"
+          className="mt-3 grid grid-cols-3 gap-1 rounded-xl border border-ink/10 bg-canvas p-1 text-xs"
+        >
+          {STUDIO_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                data-studio-tab={tab.id}
+                aria-selected={active}
+                onClick={() => setSubTab(tab.id)}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 font-semibold transition-all ${
+                  active
+                    ? 'bg-accent text-white shadow-sm'
+                    : 'text-muted hover:bg-surface hover:text-ink'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 分区 1：AI 创造模式 */}
+      {subTab === 'create' && (
+        <section className="space-y-3">
+          <div className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
+            <h3 className="text-sm font-bold text-ink">
+              自然语言创造插件、Skill 与交互 Canvas
+            </h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              点击下方任意模板即可开启带专属 Builder 提示词的创造会话；所有第三方脚本均强制运行在无同源沙箱中，插件安装前须经你确认。
+            </p>
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {BUILDER_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  data-studio-template={tpl.id}
+                  onClick={() => onStartCreatorChat(tpl.prompt, tpl.title)}
+                  className="group flex flex-col justify-between rounded-2xl border border-ink/10 bg-surface/55 p-3.5 text-left transition-all hover:border-accent/45 hover:bg-surface"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent">
+                        {tpl.badge}
+                      </span>
+                      <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                        开启创造 →
+                      </span>
+                    </div>
+                    <h4 className="mt-2 text-xs font-bold text-ink sm:text-sm">
+                      {tpl.title}
+                    </h4>
+                    <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                      {tpl.desc}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 分区 2：交互实验台 */}
+      {subTab === 'lab' && (
+        <section className="space-y-3">
+          {widgets.length > 0 ? (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {widgets.map((w) => {
+                const active = activeWidget?.id === w.id;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    data-lab-widget-tab={w.id}
+                    onClick={() => {
+                      setSelectedWidgetId(w.id);
+                      setLabNotice(null);
+                    }}
+                    className={`shrink-0 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      active
+                        ? 'border-accent bg-accent text-white shadow-sm'
+                        : 'border-ink/15 bg-canvas text-ink/80 hover:border-accent/40 hover:text-accent'
+                    }`}
+                  >
+                    {w.name}
+                    {!w.enabled ? '（已停用）' : ''}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-ink/10 bg-canvas p-6 text-center text-xs text-muted">
+              当前暂无可用的交互组件，请前往「插件与 Skill 管理」导入或启用组件。
+            </div>
+          )}
+
+          {labNotice && (
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200"
+            >
+              {labNotice}
+            </div>
+          )}
+
+          {activeWidget && (
+            <SandboxedWidgetHost
+              key={`lab:${activeWidget.id}`}
+              widget={activeWidget}
+              instanceKey={`lab:${activeWidget.id}`}
+              mode="lab"
+              allowAutoRun={Boolean(activeWidget.builtin)}
+              onInsertLatex={(latex) => void handleInsertLatexInLab(latex)}
+            />
+          )}
+
+          <div className="flex items-start gap-2 rounded-xl border border-ink/10 bg-canvas/80 px-3 py-2 text-[11px] leading-relaxed text-muted">
+            <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>
+              安全说明：实验台已禁用 <code className="rounded bg-surface px-1 text-ink">SEND_PROMPT</code>，所有组件运行于 <code className="rounded bg-surface px-1 text-ink">sandbox=&quot;allow-scripts&quot;</code> 无同源隔离 iframe 并启用首行严格 CSP，无法访问宿主 localStorage、Dexie 或 API Key。
+            </span>
+          </div>
+        </section>
+      )}
+
+      {/* 分区 3：插件与 Skill 管理 */}
+      {subTab === 'manage' && (
+        <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-ink/10 bg-surface/80 p-0.5 text-xs">
               {TYPE_TABS.map((tab) => (
@@ -394,7 +580,7 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-surface"
+                className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface"
               >
                 <Upload className="h-3.5 w-3.5 text-accent" />
                 <span>导入 .json</span>
@@ -402,10 +588,10 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
               <button
                 type="button"
                 onClick={() => setImportOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1 rounded-xl bg-accent px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover"
+                className="inline-flex items-center gap-1 rounded-xl bg-accent px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover"
               >
                 <FileCode2 className="h-3.5 w-3.5" />
-                <span>{importOpen ? '收起粘贴区' : '粘贴 JSON 导入'}</span>
+                <span>{importOpen ? '收起粘贴区' : '粘贴 JSON'}</span>
               </button>
             </div>
           </div>
@@ -431,6 +617,7 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
               </div>
               <button
                 type="button"
+                aria-label="关闭提示"
                 onClick={() => setNotice(null)}
                 className="shrink-0 opacity-70 hover:opacity-100"
               >
@@ -439,17 +626,17 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
             </div>
           )}
 
-          {/* 粘贴 JSON 导入面板 */}
           {importOpen && (
-            <section className="rounded-2xl border border-accent/25 bg-canvas p-3.5 shadow-sm">
+            <div className="rounded-2xl border border-accent/25 bg-canvas p-3.5 shadow-sm">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-ink">
-                  粘贴插件 JSON（普通/组合包 ≤ {maxPluginJsonKb} KB · 沙箱组件 ≤ {maxWidgetJsonKb} KB）
+                  粘贴插件 JSON（普通/组合包/Skill ≤ {maxPluginJsonKb} KB · 组件 ≤ {maxWidgetJsonKb} KB）
                 </span>
                 <div className="flex flex-wrap items-center gap-1 text-[11px]">
-                  <span className="text-muted">填入示例：</span>
+                  <span className="text-muted">示例：</span>
                   {(
                     [
+                      { id: 'skill', label: 'Skill' },
                       { id: 'gem', label: 'Gem' },
                       { id: 'theme', label: 'Theme' },
                       { id: 'symbol-pack', label: 'Symbol' },
@@ -472,7 +659,7 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                 rows={7}
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
-                placeholder='{"id": "custom-...", "type": "gem|theme|symbol-pack|widget|bundle", ...}'
+                placeholder='{"id": "custom-...", "type": "skill|gem|theme|symbol-pack|widget|bundle", ...}'
                 className="w-full rounded-xl border border-ink/15 bg-surface/65 p-2.5 font-mono text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none"
               />
               <div className="mt-2 flex justify-end gap-2">
@@ -491,10 +678,9 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                   校验并导入
                 </button>
               </div>
-            </section>
+            </div>
           )}
 
-          {/* 复制/编辑 Gem 内联表单 */}
           {editingGem && (
             <form
               onSubmit={(e) => void handleSaveGemEditor(e)}
@@ -514,95 +700,64 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                   取消
                 </button>
               </div>
-
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-muted">
-                    导师名称
-                  </label>
-                  <input
-                    type="text"
-                    value={editingGem.name}
-                    onChange={(e) =>
-                      setEditingGem({ ...editingGem, name: e.target.value })
-                    }
-                    maxLength={40}
-                    className="w-full rounded-xl border border-ink/15 bg-surface/70 px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:bg-canvas focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-muted">
-                    简短说明（选填）
-                  </label>
-                  <input
-                    type="text"
-                    value={editingGem.description}
-                    onChange={(e) =>
-                      setEditingGem({
-                        ...editingGem,
-                        description: e.target.value
-                      })
-                    }
-                    maxLength={140}
-                    className="w-full rounded-xl border border-ink/15 bg-surface/70 px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:bg-canvas focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11px] font-medium text-muted">
-                  教学引导策略（严格服从顶层防剧透铁律）
-                </label>
-                <textarea
-                  rows={3}
-                  value={editingGem.strategyPrompt}
+                <input
+                  type="text"
+                  value={editingGem.name}
                   onChange={(e) =>
-                    setEditingGem({
-                      ...editingGem,
-                      strategyPrompt: e.target.value
-                    })
+                    setEditingGem({ ...editingGem, name: e.target.value })
                   }
-                  maxLength={1200}
-                  className="w-full rounded-xl border border-ink/15 bg-surface/70 p-2.5 text-xs leading-relaxed text-ink focus:border-accent focus:bg-canvas focus:outline-none"
+                  maxLength={40}
+                  placeholder="导师名称"
+                  className="w-full rounded-xl border border-ink/15 bg-surface/70 px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:bg-canvas focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={editingGem.description}
+                  onChange={(e) =>
+                    setEditingGem({ ...editingGem, description: e.target.value })
+                  }
+                  maxLength={140}
+                  placeholder="简短说明（选填）"
+                  className="w-full rounded-xl border border-ink/15 bg-surface/70 px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:bg-canvas focus:outline-none"
                 />
               </div>
-
+              <textarea
+                rows={3}
+                value={editingGem.strategyPrompt}
+                onChange={(e) =>
+                  setEditingGem({ ...editingGem, strategyPrompt: e.target.value })
+                }
+                maxLength={1200}
+                className="w-full rounded-xl border border-ink/15 bg-surface/70 p-2.5 text-xs leading-relaxed text-ink focus:border-accent focus:bg-canvas focus:outline-none"
+              />
               {ragDocs.length > 0 && (
-                <div>
-                  <span className="mb-1 block text-[11px] font-medium text-muted">
-                    优先绑定本地真题库（开启 RAG 时优先检索勾选试卷，未命中再回退全库）
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {ragDocs.map((doc) => {
-                      const checked = editingGem.boundRagDocIds.includes(doc.id);
-                      return (
-                        <button
-                          key={doc.id}
-                          type="button"
-                          onClick={() => {
-                            const nextIds = checked
-                              ? editingGem.boundRagDocIds.filter((id) => id !== doc.id)
-                              : [...editingGem.boundRagDocIds, doc.id];
-                            setEditingGem({
-                              ...editingGem,
-                              boundRagDocIds: nextIds
-                            });
-                          }}
-                          className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                            checked
-                              ? 'border-accent bg-accent-soft text-accent'
-                              : 'border-ink/15 bg-surface/60 text-muted hover:text-ink'
-                          }`}
-                        >
-                          {doc.title}
-                        </button>
-                      );
-                    })}
-                  </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ragDocs.map((doc) => {
+                    const checked = editingGem.boundRagDocIds.includes(doc.id);
+                    return (
+                      <button
+                        key={doc.id}
+                        type="button"
+                        onClick={() => {
+                          const nextIds = checked
+                            ? editingGem.boundRagDocIds.filter((id) => id !== doc.id)
+                            : [...editingGem.boundRagDocIds, doc.id];
+                          setEditingGem({ ...editingGem, boundRagDocIds: nextIds });
+                        }}
+                        className={`rounded-lg border px-2 py-1 text-[11px] font-medium ${
+                          checked
+                            ? 'border-accent bg-accent-soft text-accent'
+                            : 'border-ink/15 bg-surface/60 text-muted hover:text-ink'
+                        }`}
+                      >
+                        {doc.title}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
-
-              <div className="flex justify-end gap-2 pt-1">
+              <div className="flex justify-end">
                 <button
                   type="submit"
                   className="rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover"
@@ -613,11 +768,9 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
             </form>
           )}
 
-          {/* 插件列表 */}
           <div className="space-y-2">
             {filteredPlugins.map((plugin) => {
-              const isActiveGem =
-                plugin.type === 'gem' && plugin.id === activeGemId;
+              const isActiveGem = plugin.type === 'gem' && plugin.id === activeGemId;
               const isActiveTheme =
                 (plugin.type === 'theme' && plugin.id === activeThemeId) ||
                 (plugin.type === 'bundle' &&
@@ -671,59 +824,39 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                           {plugin.description}
                         </p>
                       )}
-                      {plugin.type === 'gem' &&
-                        plugin.config.boundRagDocIds &&
-                        plugin.config.boundRagDocIds.length > 0 && (
-                          <p className="mt-1 text-[11px] text-accent">
-                            已绑定 {plugin.config.boundRagDocIds.length} 份优先真题卷
-                          </p>
-                        )}
-                      {plugin.type === 'bundle' && (
-                        <div className="mt-1.5 space-y-1">
-                          <div className="flex flex-wrap gap-1 text-[10px]">
-                            {plugin.config.gem && (
-                              <span className="rounded bg-surface px-1.5 py-0.5 font-medium text-ink/80">
-                                导师策略
-                              </span>
-                            )}
-                            {plugin.config.theme && (
-                              <span className="rounded bg-surface px-1.5 py-0.5 font-medium text-ink/80">
-                                主题色板（不自动切换）
-                              </span>
-                            )}
-                            {plugin.config['symbol-pack'] && (
-                              <span className="rounded bg-surface px-1.5 py-0.5 font-medium text-ink/80">
-                                符号包（{plugin.config['symbol-pack'].items.length}）
-                              </span>
-                            )}
-                            {plugin.config.quickCommands &&
-                              plugin.config.quickCommands.length > 0 && (
-                                <span className="rounded bg-surface px-1.5 py-0.5 font-medium text-ink/80">
-                                  快捷指令（{plugin.config.quickCommands.length}）
-                                </span>
-                              )}
-                          </div>
-                          {bundleWidgetStatuses.length > 0 && (
-                            <div className="flex flex-wrap gap-1 text-[10px]">
-                              {bundleWidgetStatuses.map((ref) => (
-                                <span
-                                  key={ref.widgetId}
-                                  className={`rounded px-1.5 py-0.5 font-medium ${
-                                    ref.status === 'enabled'
-                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                      : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                                  }`}
-                                >
-                                  组件 {ref.widgetName || ref.widgetId}：
-                                  {ref.status === 'enabled'
-                                    ? '可用'
-                                    : ref.status === 'disabled'
-                                      ? '已停用（已降级）'
-                                      : '未安装（已降级）'}
-                                </span>
-                              ))}
-                            </div>
-                          )}
+                      {plugin.type === 'skill' && plugin.config.triggers.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+                          {plugin.config.triggers.slice(0, 6).map((tr) => (
+                            <span
+                              key={tr}
+                              className="rounded bg-surface px-1.5 py-0.5 text-muted"
+                            >
+                              触发词：{tr}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {plugin.type === 'bundle' && bundleWidgetStatuses.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+                          {bundleWidgetStatuses.map((ref) => (
+                            <span
+                              key={ref.widgetId}
+                              className={`rounded px-1.5 py-0.5 font-medium ${
+                                ref.status === 'enabled'
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              组件 {ref.widgetName || ref.widgetId}：
+                              {ref.status === 'enabled'
+                                ? '可用'
+                                : ref.status === 'retired'
+                                  ? '已下线（已降级）'
+                                  : ref.status === 'disabled'
+                                    ? '已停用（已降级）'
+                                    : '未安装（已降级）'}
+                            </span>
+                          ))}
                         </div>
                       )}
                     </div>
@@ -744,17 +877,17 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                         <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
                       </button>
 
-                      {plugin.type === 'widget' && onOpenWidgetLab && (
+                      {plugin.type === 'widget' && (
                         <button
                           type="button"
                           onClick={() => {
-                            onClose();
-                            onOpenWidgetLab(plugin.id);
+                            setSelectedWidgetId(plugin.id);
+                            setSubTab('lab');
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-accent/35 bg-accent-soft px-2 py-1 text-[11px] font-semibold text-accent hover:bg-accent hover:text-white"
                         >
                           <Play className="h-3 w-3" />
-                          <span>打开运行</span>
+                          <span>实验台</span>
                         </button>
                       )}
 
@@ -795,8 +928,8 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                       {plugin.type === 'gem' && !plugin.builtin && (
                         <button
                           type="button"
+                          aria-label={`编辑自定义 Gem ${plugin.name}`}
                           onClick={() => handleOpenEditGem(plugin)}
-                          title="编辑自定义 Gem"
                           className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-ink"
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -805,8 +938,9 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
 
                       <button
                         type="button"
+                        aria-label={`导出插件 ${plugin.name}`}
+                        title="导出 JSON"
                         onClick={() => void exportDeclarativePluginJson(plugin)}
-                        title="导出为纯 JSON 插件文件"
                         className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-ink"
                       >
                         <Download className="h-3.5 w-3.5" />
@@ -816,8 +950,8 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                         <button
                           type="button"
                           aria-label={`删除插件 ${plugin.name}`}
+                          title="删除插件"
                           onClick={() => void handleDelete(plugin)}
-                          title="删除自定义插件"
                           className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-rose-500/15 hover:text-rose-600"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -829,8 +963,8 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
               );
             })}
           </div>
-        </div>
-      </div>
+        </section>
+      )}
     </div>
   );
 };

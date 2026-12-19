@@ -41,10 +41,13 @@ import {
   listDeclarativePlugins
 } from '../../lib/plugins/pluginRepo';
 import {
-  AI_MAX_WIDGET_JSON_BYTES,
   DEFAULT_SEARCH_CONFIG,
   getQuotaLimits
 } from '../../lib/search/searchConfigStorage';
+import {
+  classifySubjectFromText,
+  loadSubjects
+} from '../../lib/subjects/subjectStorage';
 import { saveDataUrlAsAsset } from '../../lib/db/assets';
 import {
   getExamSet,
@@ -76,7 +79,7 @@ import type {
   QuestionItem,
   QuestionStatus
 } from '../../types/examSet';
-import type { AgentToolTraceEntry } from '../../types/agent';
+import type { AgentToolTraceEntry, CanvasArtifactMeta } from '../../types/agent';
 import type { RetrievalResult, SubjectType } from '../../types/rag';
 import type {
   ActiveQuickCommand,
@@ -86,7 +89,9 @@ import type {
 } from '../../types/plugin';
 import type { SearchAndAgentConfig } from '../../types/search';
 import type { AppSettings } from '../../types/settings';
+import type { SubjectDefinition } from '../../types/subject';
 import { MathMarkdown } from '../common/MathMarkdown';
+import { SubjectBadgePicker } from '../common/SubjectBadgePicker';
 import type { PendingExamProblem } from '../rag/ExamBankView';
 import { TUTOR_TONE_PRESETS } from '../settings/settingsStorage';
 import { AgentToolTraceCard } from './AgentToolTraceCard';
@@ -131,12 +136,53 @@ import {
 import { SessionDrawer } from './SessionDrawer';
 import {
   computeMathTemplateInsertion,
-  MathSymbolBar,
-  SYMBOL_BAR_DESKTOP_STORAGE_KEY,
   type MathSymbolGroup,
   type MathSymbolTemplate
 } from './MathSymbolBar';
 import { VariantQuizCard } from './VariantQuizCard';
+
+const LazyMathLivePopover = React.lazy(() =>
+  import('./MathLivePopover').then((m) => ({ default: m.MathLivePopover }))
+);
+const LazyCanvasSplitPane = React.lazy(() =>
+  import('../widgets/CanvasSplitPane').then((m) => ({
+    default: m.CanvasSplitPane
+  }))
+);
+
+interface SlashCommandItem {
+  id: 'create' | 'canvas' | 'mistakes' | 'search';
+  command: string;
+  label: string;
+  description: string;
+}
+
+const SLASH_COMMANDS: ReadonlyArray<SlashCommandItem> = [
+  {
+    id: 'create',
+    command: '/create',
+    label: '创造插件 / Skill / Canvas',
+    description: '跳转到「创造工坊」开始定制专属学习工具'
+  },
+  {
+    id: 'canvas',
+    command: '/canvas',
+    label: '打开分屏数学 Canvas 演示',
+    description: '演示「正交变换法 vs 配方法」几何变形对比'
+  },
+  {
+    id: 'mistakes',
+    command: '/mistakes',
+    label: '联动错题本与抽认卡复盘',
+    description: '让助教查阅本地错题并生成复习卡片与长期记忆'
+  },
+  {
+    id: 'search',
+    command: '/search',
+    label: '联网检索公开资料',
+    description: '填入联网检索草稿，通过受控 /api/search 查证定理'
+  }
+];
 
 export interface ChatWorkspaceControlHandle {
   abortActiveRequest: (reason: 'session_switch' | 'session_delete') => void;
@@ -152,10 +198,21 @@ export interface ChatWorkspaceProps {
   onDismissStorageWarning: () => void;
   setSessions: React.Dispatch<React.SetStateAction<ChatSession[]>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string>>;
-  onCreateSession: (params: { title: string; subject: SubjectType }) => void;
+  onCreateSession: (params: {
+    title?: string;
+    subject?: SubjectType;
+    subjectId?: string;
+    sessionKind?: 'study' | 'creator';
+  }) => void;
   onSelectSession: (sessionId: string) => void;
   onRenameSession: (sessionId: string, newTitle: string) => void;
+  onUpdateSessionSubject?: (
+    sessionId: string,
+    subjectId: string,
+    baseSubject: SubjectType
+  ) => void;
   onDeleteSession: (sessionId: string) => void;
+  subjects?: ReadonlyArray<SubjectDefinition>;
   controlRef?: React.MutableRefObject<ChatWorkspaceControlHandle | null>;
   onSendingSessionChange?: (sessionId: string | null) => void;
   onExamSetsMutated?: () => void;
@@ -165,6 +222,7 @@ export interface ChatWorkspaceProps {
   activeGem?: GemPlugin | null;
   onSelectGem?: (gemId: string) => void;
   onOpenPluginManager?: () => void;
+  onOpenStudio?: (subTab?: 'create' | 'lab' | 'manage') => void;
   extraSymbolGroups?: MathSymbolGroup[];
   quickCommands?: ActiveQuickCommand[];
   enabledWidgets?: WidgetPlugin[];
@@ -172,7 +230,7 @@ export interface ChatWorkspaceProps {
   searchConfig?: SearchAndAgentConfig;
   memoryInjectionEnabled?: boolean;
   onChangeSearchConfig?: (next: SearchAndAgentConfig) => void;
-  onNavigateTab?: (tab: 'rag' | 'flashcards' | 'memory' | 'notebook') => void;
+  onNavigateTab?: (tab: 'rag' | 'flashcards' | 'memory' | 'notebook' | 'studio') => void;
   onStorageMutated?: () => void;
   onPluginsChanged?: (nextPlugins: DeclarativePlugin[]) => void;
   pendingSessionJump?: { sessionId: string; nonce: number } | null;
@@ -457,7 +515,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onCreateSession,
   onSelectSession,
   onRenameSession,
+  onUpdateSessionSubject,
   onDeleteSession,
+  subjects: subjectsProp,
   controlRef,
   onSendingSessionChange,
   onExamSetsMutated,
@@ -467,6 +527,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   activeGem = null,
   onSelectGem,
   onOpenPluginManager,
+  onOpenStudio,
   extraSymbolGroups = [],
   quickCommands = [],
   enabledWidgets = [],
@@ -534,17 +595,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [expandedRagMsgIds, setExpandedRagMsgIds] = useState<
     Record<string, boolean>
   >({});
-  const [symbolBarOpen, setSymbolBarOpen] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    // 手机视口 (< 640px) 默认收起；桌面端读取 localStorage 折叠记忆（默认展开）
-    if (window.innerWidth < 640) return false;
-    try {
-      const saved = window.localStorage.getItem(SYMBOL_BAR_DESKTOP_STORAGE_KEY);
-      return saved === null ? true : saved === '1';
-    } catch {
-      return true;
-    }
-  });
+  const [symbolBarOpen, setSymbolBarOpen] = useState<boolean>(false);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
+  const [activeCanvas, setActiveCanvas] = useState<CanvasArtifactMeta | null>(null);
+  const [canvasFullscreen, setCanvasFullscreen] = useState(false);
+  const subjects = useMemo(
+    () => subjectsProp ?? loadSubjects(),
+    [subjectsProp]
+  );
 
   const requestAbortRef = useRef<AbortController | null>(null);
   const abortReasonRef = useRef<AbortReason | null>(null);
@@ -711,6 +770,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       prevActiveSessionIdRef.current = activeSessionId;
       setPendingImage(null);
       setComposerNotice(null);
+      setActiveCanvas(null);
+      setCanvasFullscreen(false);
     }
   }, [activeSessionId]);
 
@@ -1230,6 +1291,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   strategyPrompt: activeGem.config.strategyPrompt
                 }
               : undefined,
+            sessionKind: targetSessionObj?.sessionKind,
             boundRagDocIds: activeGem?.config.boundRagDocIds,
             ragHints,
             memoryInjectionEnabled,
@@ -1398,8 +1460,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const cleanQuestion = pendingExamProblem.questionText.trim();
     const created = createChatSession({
       subject: pendingExamProblem.subject,
-      title: pendingExamProblem.title
+      title: pendingExamProblem.title,
+      sessionKind: pendingExamProblem.sessionKind
     });
+
+    if (pendingExamProblem.prefillOnly) {
+      if (requestAbortRef.current) {
+        abortActiveRequest('session_switch');
+      }
+      setSessions((prev) => [created, ...prev]);
+      setActiveSessionId(created.id);
+      setActiveCanvas(null);
+      setCanvasFullscreen(false);
+      setInputText(cleanQuestion);
+      setPendingImage(null);
+      setComposerNotice('已进入创造模式会话，可补充需求后发送。');
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus({ preventScroll: true });
+      });
+      return;
+    }
 
     if (!cleanQuestion) {
       setSessions((prev) => [created, ...prev]);
@@ -2251,6 +2331,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         : `${SUBJECT_LABELS[targetSession.subject].short}截图题引导`
       : targetSession.title;
 
+    const autoClassified =
+      targetSession.messages.length === 0 &&
+      shouldAutoName &&
+      trimmedText &&
+      targetSession.sessionKind !== 'creator'
+        ? classifySubjectFromText(trimmedText, subjects)
+        : null;
+    const effectiveSubject = autoClassified?.subject ?? targetSession.subject;
+    const effectiveSubjectId =
+      autoClassified?.subjectId ?? targetSession.subjectId ?? effectiveSubject;
+
     shouldAutoScrollRef.current = true;
     setShowScrollToBottom(false);
 
@@ -2260,6 +2351,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           ? {
               ...session,
               title: nextTitle,
+              subject: effectiveSubject,
+              subjectId: effectiveSubjectId,
               messages: nextMessages,
               updatedAt: userMsg.createdAt
             }
@@ -2273,7 +2366,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
     void executeAssistantRequest(
       targetSession.id,
-      targetSession.subject,
+      effectiveSubject,
       nextMessages,
       targetSession.ragContext
     );
@@ -2424,10 +2517,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const handleConfirmPluginInstall = useCallback(
     async (msgId: string, entry: AgentToolTraceEntry) => {
       if (!entry.pendingInstall || !activeSession) return;
-      const maxBytes = getQuotaLimits(searchConfig.quotaTier).maxPluginJsonBytes;
+      const limits = getQuotaLimits(searchConfig.quotaTier);
       const res = await importDeclarativePluginJson(entry.pendingInstall.rawJson, {
-        maxBytes,
-        maxWidgetBytes: AI_MAX_WIDGET_JSON_BYTES,
+        maxBytes: limits.maxPluginJsonBytes,
+        maxWidgetBytes: limits.maxAiWidgetJsonBytes,
         source: 'ai'
       });
       if (!res.ok) {
@@ -2700,20 +2793,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   );
 
   const handleToggleSymbolBar = useCallback(() => {
-    setSymbolBarOpen((prev) => {
-      const next = !prev;
-      if (typeof window !== 'undefined' && window.innerWidth >= 640) {
-        try {
-          window.localStorage.setItem(
-            SYMBOL_BAR_DESKTOP_STORAGE_KEY,
-            next ? '1' : '0'
-          );
-        } catch {
-          // 忽略存储异常
-        }
-      }
-      return next;
-    });
+    setSymbolBarOpen((prev) => !prev);
   }, []);
 
   const applySymbolTemplate = useCallback(
@@ -2759,11 +2839,94 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     [applySymbolTemplate]
   );
 
+  const slashMatches = useMemo(() => {
+    if (slashDismissed || isComposingRef.current) return [];
+    if (!inputText.startsWith('/')) return [];
+    if (/\s/.test(inputText)) return [];
+    const needle = inputText.toLowerCase();
+    return SLASH_COMMANDS.filter(
+      (item) =>
+        item.command.toLowerCase().startsWith(needle) ||
+        item.label.toLowerCase().includes(needle.slice(1))
+    );
+  }, [inputText, slashDismissed]);
+
+  const slashMenuOpen = slashMatches.length > 0;
+
+  const handleSelectSlashCommand = useCallback(
+    (cmd: SlashCommandItem) => {
+      setSlashDismissed(false);
+      setSlashSelectedIndex(0);
+      if (cmd.id === 'create') {
+        setInputText('');
+        if (onOpenStudio) onOpenStudio('create');
+        else onOpenPluginManager?.();
+        return;
+      }
+      if (cmd.id === 'canvas') {
+        setInputText('');
+        const target = WELCOME_AGENT_DEMOS.find(
+          (d) => d.id === 'agent-canvas-quadratic'
+        );
+        if (target) {
+          handlePickAgentDemo(target);
+        }
+        return;
+      }
+      if (cmd.id === 'mistakes') {
+        setInputText('');
+        const target = WELCOME_AGENT_DEMOS.find(
+          (d) => d.id === 'agent-review-taylor'
+        );
+        if (target) {
+          handlePickAgentDemo(target);
+        }
+        return;
+      }
+      // /search 仅填入草稿由用户补充关键词发送
+      setInputText('请联网检索关于 ');
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus({ preventScroll: true });
+      });
+    },
+    [handlePickAgentDemo, onOpenPluginManager, onOpenStudio]
+  );
+
+  const handleOpenCanvas = useCallback((artifact: CanvasArtifactMeta) => {
+    setActiveCanvas(artifact);
+    setCanvasFullscreen(false);
+  }, []);
+
   const handleTextareaKeyDown = (
     event: React.KeyboardEvent<HTMLTextAreaElement>
   ) => {
-    if (event.key !== 'Enter' || event.shiftKey) return;
     if (isComposingRef.current || event.nativeEvent.isComposing) return;
+    if (slashMenuOpen) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setSlashSelectedIndex((prev) => (prev + 1) % slashMatches.length);
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setSlashSelectedIndex(
+          (prev) => (prev - 1 + slashMatches.length) % slashMatches.length
+        );
+        return;
+      }
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        const picked = slashMatches[slashSelectedIndex] ?? slashMatches[0];
+        if (picked) handleSelectSlashCommand(picked);
+        return;
+      }
+    }
+    if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     void handleSendMessage();
   };
@@ -2790,7 +2953,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     (Boolean(examContext) || firstImageScrolledOut);
 
   return (
-    <>
+    <div className="flex min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
       {/* 合并进 Inset Canvas 顶部的吸顶轻页眉 + 24px 指针穿透渐变遮罩（保留 window 滚动） */}
       <div
         data-chat-sticky-header="true"
@@ -2798,26 +2962,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       >
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 border-b border-ink/10 px-3 py-2 sm:px-5">
           <div className="flex min-w-0 items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              className="flex min-w-0 flex-1 items-center gap-2 rounded-xl py-0.5 text-left transition-colors hover:text-accent"
-              title="点击展开会话列表与新建主题"
-            >
-              <span
-                className={`inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
-                  activeSession.subject === 'calculus'
-                    ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
-                    : 'bg-surface text-ink/80 ring-1 ring-inset ring-ink/15'
-                }`}
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <SubjectBadgePicker
+                subjects={subjects}
+                subjectId={activeSession.subjectId}
+                fallbackSubject={activeSession.subject}
+                size="sm"
+                onSelect={(nextSubjectId, nextBase) => {
+                  onUpdateSessionSubject?.(
+                    activeSession.id,
+                    nextSubjectId,
+                    nextBase
+                  );
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(true)}
+                className="flex min-w-0 flex-1 items-center gap-1 rounded-xl py-0.5 text-left transition-colors hover:text-accent"
+                title="点击管理或切换历史会话"
               >
-                {SUBJECT_LABELS[activeSession.subject].short}
-              </span>
-              <span className="truncate text-xs font-semibold text-ink sm:text-sm">
-                {activeSession.title}
-              </span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
-            </button>
+                <span className="truncate text-xs font-semibold text-ink sm:text-sm">
+                  {activeSession.title}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
+              </button>
+            </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
               {showHeaderQuestionImageButton && firstQuestionImageTarget && (
@@ -2928,16 +3098,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                className="hidden items-center gap-1 rounded-xl border border-accent/25 bg-accent-soft/70 px-2.5 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft md:inline-flex"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span className="whitespace-nowrap">会话</span>
-              </button>
+              {onChangeSearchConfig && (
+                <button
+                  type="button"
+                  role="switch"
+                  data-agent-tools-toggle="true"
+                  aria-checked={searchConfig.agentToolsEnabled}
+                  aria-label="切换 Agent 工具开关"
+                  onClick={() =>
+                    onChangeSearchConfig({
+                      ...searchConfig,
+                      agentToolsEnabled: !searchConfig.agentToolsEnabled
+                    })
+                  }
+                  title="开启后 AI 可按需调用 10 个受控工具（检索真题/查错题/制卡/写笔记/记记忆/提议插件/交互组件/分屏 Canvas）"
+                  className={`hidden items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-semibold transition-colors md:inline-flex ${
+                    searchConfig.agentToolsEnabled
+                      ? 'border-accent/35 bg-accent-soft/80 text-accent'
+                      : 'border-ink/15 bg-surface/65 text-muted hover:text-ink'
+                  }`}
+                >
+                  <Wrench className="h-3 w-3 shrink-0" />
+                  <span>工具</span>
+                </button>
+              )}
 
-              {/* <768px 移动端轻菜单折叠（确保 375px 无挤压溢出） */}
+              {/* <768px 移动端轻菜单折叠（确保 375px 无挤压溢出，已移除重复 + 会话） */}
               <div ref={headerMenuRef} className="relative md:hidden">
                 <button
                   type="button"
@@ -3076,127 +3262,138 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               )}
             </div>
           ) : (
-          <section className="flex min-w-0 flex-1 flex-col justify-center gap-3.5 py-2">
-            <div className="rounded-2xl border border-ink/10 bg-surface/65 p-4 shadow-sm sm:p-5">
-              <div className="flex items-start gap-3">
-                <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-                  <BookOpen className="h-5 w-5" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-sm font-bold text-ink sm:text-base">
-                      苏格拉底防剧透解题引导
-                    </h2>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        demoMode
-                          ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-inset ring-emerald-500/25 dark:text-emerald-300'
-                          : 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
-                      }`}
-                    >
-                      <Sparkles className="h-3 w-3" />
-                      {demoMode
-                        ? '免 Key 演示中'
-                        : settings.modelConfig.model.trim() || '真实模型'}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-ink/80 sm:text-sm">
-                    每次只拆解 1 个关键观察点，不直接剧透答案。支持直接粘贴题目截图（
-                    <code className="rounded bg-canvas px-1 py-0.5 text-[11px] text-ink">
-                      Ctrl+V
-                    </code>
-                    ）或上传照片；当前语气：
-                    <button
-                      type="button"
-                      onClick={onOpenSettings}
-                      className="font-semibold text-accent underline decoration-accent/40 underline-offset-2 hover:text-accent-hover"
-                    >
-                      {activeToneLabel}
-                    </button>
-                    {settings.toneConfig.customNote.trim()
-                      ? `（${settings.toneConfig.customNote.trim()}）`
-                      : ''}
-                    。
-                  </p>
-                </div>
-              </div>
+          <section className="flex min-w-0 flex-1 flex-col justify-center gap-4 py-4">
+            <div className="space-y-1 px-1 text-center">
+              <h2 className="text-base font-bold text-ink sm:text-lg">
+                今天想探索什么？
+              </h2>
+              <p className="text-xs text-muted">
+                {demoMode ? '免 Key 演示已开启 · ' : ''}
+                直接发题将严守防剧透分步引导；纯概念对比则直讲原理并按需展开分屏 Canvas。
+              </p>
             </div>
 
-            <div className="space-y-2">
-              <p className="px-1 text-xs font-semibold text-muted">
-                一键体验双学科经典题（点击即发起首轮防剧透引导）：
-              </p>
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {/* 空白页 4 张场景启动卡 */}
+            <div
+              data-starter-grid="true"
+              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+            >
+              <button
+                type="button"
+                data-starter-card="solve"
+                disabled={isSendingAny || isCompressingImage}
+                onClick={() => handlePickSampleProblem(WELCOME_SAMPLE_PROBLEMS[0])}
+                className="group flex min-w-0 flex-col gap-1.5 rounded-2xl border border-ink/10 bg-surface/60 p-4 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface disabled:opacity-60"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    <BookOpen className="h-4 w-4" />
+                  </span>
+                  <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                    开始 →
+                  </span>
+                </div>
+                <h3 className="text-sm font-bold text-ink">苏格拉底解题引导</h3>
+                <p className="text-xs leading-relaxed text-muted">
+                  发题或传图，每次只拆解 1 个关键观察点，严守防剧透与变式检测。
+                </p>
+              </button>
+
+              <button
+                type="button"
+                data-starter-card="canvas"
+                disabled={isSendingAny || isCompressingImage}
+                onClick={() => {
+                  const target = WELCOME_AGENT_DEMOS.find(
+                    (d) => d.id === 'agent-canvas-quadratic'
+                  );
+                  if (target) handlePickAgentDemo(target);
+                }}
+                className="group flex min-w-0 flex-col gap-1.5 rounded-2xl border border-accent/25 bg-accent-soft/35 p-4 text-left shadow-sm transition-all hover:border-accent/55 hover:bg-accent-soft/55 disabled:opacity-60"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-canvas text-accent ring-1 ring-inset ring-accent/20">
+                    <Sparkles className="h-4 w-4" />
+                  </span>
+                  <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                    体验 →
+                  </span>
+                </div>
+                <h3 className="text-sm font-bold text-ink">
+                  联网探索与分屏 Canvas
+                </h3>
+                <p className="text-xs leading-relaxed text-muted">
+                  概念直讲与可视化对比（示范：正交变换法 vs 配方法几何变形）。
+                </p>
+              </button>
+
+              <button
+                type="button"
+                data-starter-card="review"
+                disabled={isSendingAny || isCompressingImage}
+                onClick={() => {
+                  const target = WELCOME_AGENT_DEMOS.find(
+                    (d) => d.id === 'agent-review-taylor'
+                  );
+                  if (target) handlePickAgentDemo(target);
+                }}
+                className="group flex min-w-0 flex-col gap-1.5 rounded-2xl border border-ink/10 bg-surface/60 p-4 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface disabled:opacity-60"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    <ClipboardCheck className="h-4 w-4" />
+                  </span>
+                  <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                    复盘 →
+                  </span>
+                </div>
+                <h3 className="text-sm font-bold text-ink">
+                  联动错题与抽认卡复盘
+                </h3>
+                <p className="text-xs leading-relaxed text-muted">
+                  查本地错题、批量制卡、记录长期记忆，并沉淀为可检索笔记。
+                </p>
+              </button>
+
+              <button
+                type="button"
+                data-starter-card="studio"
+                onClick={() => {
+                  if (onOpenStudio) onOpenStudio('create');
+                  else onOpenPluginManager?.();
+                }}
+                className="group flex min-w-0 flex-col gap-1.5 rounded-2xl border border-ink/10 bg-surface/60 p-4 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                    <Puzzle className="h-4 w-4" />
+                  </span>
+                  <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                    前往 →
+                  </span>
+                </div>
+                <h3 className="text-sm font-bold text-ink">
+                  进入创造工坊
+                </h3>
+                <p className="text-xs leading-relaxed text-muted">
+                  定制专属 Skill、符号包、主题组合包与沙箱交互 Canvas。
+                </p>
+              </button>
+            </div>
+
+            {demoMode && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
                 {WELCOME_SAMPLE_PROBLEMS.map((sample) => (
                   <button
                     key={sample.id}
                     type="button"
                     disabled={isSendingAny || isCompressingImage}
                     onClick={() => handlePickSampleProblem(sample)}
-                    className="group flex min-w-0 flex-col justify-between rounded-2xl border border-ink/10 bg-surface/55 p-3.5 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface disabled:cursor-not-allowed disabled:opacity-60"
+                    className="rounded-full border border-ink/10 bg-canvas px-3 py-1 text-[11px] font-medium text-ink/80 transition-colors hover:border-accent/40 hover:text-accent"
                   >
-                    <div className="min-w-0 w-full">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`inline-flex items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
-                            sample.subject === 'calculus'
-                              ? 'bg-accent-soft text-accent'
-                              : 'bg-canvas text-ink/80 ring-1 ring-inset ring-ink/10'
-                          }`}
-                        >
-                          {sample.badge}
-                        </span>
-                        <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
-                          开始引导 →
-                        </span>
-                      </div>
-                      <h3 className="mt-2 text-xs font-semibold text-ink sm:text-sm">
-                        {sample.title}
-                      </h3>
-                      <div className="mt-1.5 min-w-0 text-ink/90">
-                        <MathMarkdown
-                          content={sample.previewMarkdown}
-                          className="text-[13px] leading-6"
-                        />
-                      </div>
-                    </div>
+                    示例：{sample.title}
                   </button>
                 ))}
-              </div>
-            </div>
-            {demoMode && (
-              <div className="space-y-2 pt-1">
-                <p className="px-1 text-xs font-semibold text-muted">
-                  一键体验免 Key 多步 Agent 工具流（真实写库，可刷新保留与一键撤销）：
-                </p>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {WELCOME_AGENT_DEMOS.map((demo) => (
-                    <button
-                      key={demo.id}
-                      type="button"
-                      data-agent-demo-btn={demo.id}
-                      disabled={isSendingAny || isCompressingImage}
-                      onClick={() => handlePickAgentDemo(demo)}
-                      className="group flex min-w-0 flex-col justify-between rounded-2xl border border-accent/25 bg-accent-soft/35 p-3 text-left shadow-sm transition-all hover:border-accent/55 hover:bg-accent-soft/55 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-1.5 py-0.5 text-[10px] font-semibold text-accent ring-1 ring-inset ring-accent/20">
-                          <Wrench className="h-2.5 w-2.5" />
-                          {demo.badge}
-                        </span>
-                        <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
-                          体验 →
-                        </span>
-                      </div>
-                      <h3 className="mt-1.5 text-xs font-semibold text-ink">
-                        {demo.title}
-                      </h3>
-                      <p className="mt-1 text-[11px] leading-snug text-muted">
-                        {demo.description}
-                      </p>
-                    </button>
-                  ))}
-                </div>
               </div>
             )}
           </section>
@@ -3252,6 +3449,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         enabledWidgets={enabledWidgets}
                         onInsertLatexFromWidget={handleInsertLatexFromWidget}
                         onSendPromptFromWidget={handleSendPromptFromWidget}
+                        onOpenCanvas={handleOpenCanvas}
                         onToggleRagExpand={handleToggleRagExpand}
                         onOpenLightbox={handleOpenLightbox}
                         onCopyMessage={handleCopyMessageCb}
@@ -3481,92 +3679,62 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
           )}
 
-          {/* 防卡死快捷逃生栏 + 手动触发变式检测兜底入口 */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                disabled={escapeButtonsDisabled}
-                onClick={() => handleQuickAction('STRONG_HINT')}
-                title={
-                  activeSession.messages.length === 0
-                    ? '先发出一道题目后可使用强提示'
-                    : '获取当前步骤方法名与起手变形（不剧透答案）'
-                }
-                className="inline-flex items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-45 dark:text-amber-300"
-              >
-                <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                <span>给个强提示</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={escapeButtonsDisabled}
-                onClick={() => handleQuickAction('SHOW_STEP')}
-                title={
-                  activeSession.messages.length === 0
-                    ? '先发出一道题目后可查看当前步解析'
-                    : '仅演示当前卡住的这一步，随后把下一步交给你'
-                }
-                className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-surface/80 px-2.5 py-1 text-xs font-semibold text-ink/85 transition-colors hover:border-accent/35 hover:bg-accent-soft/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <StepForward className="h-3.5 w-3.5 shrink-0 text-accent" />
-                <span>看当前步解析</span>
-              </button>
-
-              {onChangeSearchConfig && (
+          {/* 按需浮现的解题动作排：仅当前会话已有消息且非创造会话时显示，空态保持冷静 */}
+          {activeSession.messages.length > 0 &&
+            activeSession.sessionKind !== 'creator' && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  role="switch"
-                  data-agent-tools-toggle="true"
-                  aria-checked={searchConfig.agentToolsEnabled}
-                  aria-label="切换 Agent 工具开关"
-                  onClick={() =>
-                    onChangeSearchConfig({
-                      ...searchConfig,
-                      agentToolsEnabled: !searchConfig.agentToolsEnabled
-                    })
-                  }
-                  title="开启后 AI 可按需调用 9 个受控工具（检索真题/查错题/制卡/写笔记/记记忆/提议插件/交互组件）"
-                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                    searchConfig.agentToolsEnabled
-                      ? 'border-accent/35 bg-accent-soft/80 text-accent'
-                      : 'border-ink/15 bg-surface/65 text-muted hover:text-ink'
-                  }`}
+                  disabled={escapeButtonsDisabled}
+                  onClick={() => handleQuickAction('STRONG_HINT')}
+                  title="获取当前步骤方法名与起手变形（不剧透答案）"
+                  className="inline-flex items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-45 dark:text-amber-300"
                 >
-                  <Wrench className="h-3.5 w-3.5 shrink-0" />
-                  <span>Agent 工具</span>
+                  <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>给个强提示</span>
                 </button>
-              )}
 
-              {hasAssistantReply && (
                 <button
                   type="button"
-                  disabled={
-                    isQuizGeneratingForActive ||
-                    isCompressingImage ||
-                    (isSendingAny && activeQuizState?.status !== 'ready')
-                  }
-                  onClick={() => void handleTriggerVariantQuiz()}
-                  title="主动结束本题引导，生成一道同考点变式单选题检验掌握情况"
-                  className="inline-flex items-center gap-1 rounded-xl border border-accent/30 bg-accent-soft/75 px-2.5 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-45"
+                  disabled={escapeButtonsDisabled}
+                  onClick={() => handleQuickAction('SHOW_STEP')}
+                  title="仅演示当前卡住的这一步，随后把下一步交给你"
+                  className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-surface/80 px-2.5 py-1 text-xs font-semibold text-ink/85 transition-colors hover:border-accent/35 hover:bg-accent-soft/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  {isQuizGeneratingForActive ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
-                  ) : (
-                    <ClipboardCheck className="h-3.5 w-3.5 shrink-0 text-accent" />
-                  )}
-                  <span>完成本题 · 变式检测</span>
+                  <StepForward className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <span>看当前步解析</span>
                 </button>
+
+                {hasAssistantReply && (
+                  <button
+                    type="button"
+                    disabled={
+                      isQuizGeneratingForActive ||
+                      isCompressingImage ||
+                      (isSendingAny && activeQuizState?.status !== 'ready')
+                    }
+                    onClick={() => void handleTriggerVariantQuiz()}
+                    title="主动结束本题引导，生成一道同考点变式单选题检验掌握情况"
+                    className="inline-flex items-center gap-1 rounded-xl border border-accent/30 bg-accent-soft/75 px-2.5 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {isQuizGeneratingForActive ? (
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
+                    ) : (
+                      <ClipboardCheck className="h-3.5 w-3.5 shrink-0 text-accent" />
+                    )}
+                    <span>完成本题 · 变式检测</span>
+                  </button>
+                )}
+              </div>
+
+              {sendingSessionId && sendingSessionId !== activeSession.id && (
+                <span className="text-[11px] font-medium text-accent">
+                  另一会话正在生成回复…
+                </span>
               )}
             </div>
-
-            {sendingSessionId && sendingSessionId !== activeSession.id && (
-              <span className="text-[11px] font-medium text-accent">
-                另一会话正在生成回复…
-              </span>
-            )}
-          </div>
+          )}
 
           {/* 贴图/压缩错误轻提示 */}
           {composerNotice && (
@@ -3655,17 +3823,69 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
           )}
 
-          {/* 数学符号快捷输入条（桌面支持折叠记忆；手机默认收起，单行横向滑动） */}
-          <MathSymbolBar
-            open={symbolBarOpen}
-            disabled={isSendingAny}
-            extraGroups={extraSymbolGroups}
-            onInsertTemplate={handleInsertSymbolTemplate}
-            onCollapse={handleToggleSymbolBar}
-          />
+          {/* / 斜杠命令弹层（防中文 IME 合成态误触） */}
+          {slashMenuOpen && (
+            <div
+              role="listbox"
+              aria-label="快捷斜杠命令"
+              data-slash-menu="true"
+              className="rounded-2xl border border-ink/15 bg-canvas p-1.5 shadow-xl"
+            >
+              {slashMatches.map((item, idx) => {
+                const active = idx === slashSelectedIndex;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    data-slash-option={item.id}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleSelectSlashCommand(item)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
+                      active
+                        ? 'bg-accent-soft text-accent'
+                        : 'text-ink hover:bg-surface'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-accent">
+                        {item.command}
+                      </span>
+                      <span className="ml-2 font-semibold">{item.label}</span>
+                      <p className="mt-0.5 truncate text-[10px] text-muted">
+                        {item.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-          {/* 主输入栏 */}
-          <div className="flex items-end gap-1.5 rounded-2xl border border-ink/15 bg-surface/80 px-2 py-2 transition-colors focus-within:border-accent focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/15 sm:gap-2 sm:px-2.5">
+          {/* 懒加载 MathLive 所见即所得公式编辑浮层 */}
+          {symbolBarOpen && (
+            <React.Suspense
+              fallback={
+                <div className="flex items-center gap-2 rounded-2xl border border-ink/15 bg-canvas px-3 py-2.5 text-xs text-muted shadow-sm">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                  <span>正在加载 MathLive 公式编辑器…</span>
+                </div>
+              }
+            >
+              <LazyMathLivePopover
+                open={symbolBarOpen}
+                disabled={isSendingAny}
+                extraGroups={extraSymbolGroups}
+                onInsertLatex={handleInsertLatexFromWidget}
+                onFallbackInsertTemplate={handleInsertSymbolTemplate}
+                onClose={() => setSymbolBarOpen(false)}
+              />
+            </React.Suspense>
+          )}
+
+          {/* 冷静单行主输入栏（无三态模式切换器，44px 触控热区） */}
+          <div className="flex items-end gap-1 rounded-2xl border border-ink/15 bg-surface/80 px-1.5 py-1.5 transition-colors focus-within:border-accent focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/15 sm:gap-2 sm:px-2.5 sm:py-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -3676,23 +3896,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             <button
               type="button"
               aria-label="上传题目截图"
-              title="上传题目图片（也支持在输入框直接 Ctrl+V 粘贴截图）"
+              title="上传题目图片（也支持 Ctrl+V 粘贴截图）"
               disabled={isCompressingImage || isSendingAny}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:w-9"
             >
               <ImagePlus className="h-4 w-4" />
             </button>
 
             <button
               type="button"
+              data-mathlive-trigger="true"
               tabIndex={-1}
-              aria-label={symbolBarOpen ? '收起数学符号条' : '展开数学符号条'}
+              aria-label={symbolBarOpen ? '收起公式编辑器' : '打开公式编辑器'}
               aria-expanded={symbolBarOpen}
-              title={symbolBarOpen ? '收起数学符号条' : '展开数学符号快捷输入条'}
+              title={symbolBarOpen ? '收起公式编辑器' : '打开 MathLive 所见即所得公式编辑器'}
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleToggleSymbolBar}
-              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors ${
+              className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors sm:h-9 sm:w-9 ${
                 symbolBarOpen
                   ? 'bg-accent-soft text-accent'
                   : 'text-muted hover:bg-ink/5 hover:text-accent'
@@ -3705,7 +3926,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               ref={textareaRef}
               rows={1}
               value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
+              onChange={(e) => {
+                setSlashDismissed(false);
+                setSlashSelectedIndex(0);
+                setInputText(e.target.value);
+              }}
               onPaste={handleTextareaPaste}
               onKeyDown={handleTextareaKeyDown}
               onCompositionStart={() => {
@@ -3738,8 +3963,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   });
                 }
               }}
-              placeholder="输入题目、你的思路，或 Ctrl+V 粘贴题目截图…"
-              className="max-h-28 min-w-0 flex-1 resize-none bg-transparent py-1 text-sm leading-6 text-ink placeholder:text-muted/70 focus:outline-none"
+              placeholder="输入题目、思路，或输入 / 呼出快捷命令…"
+              className="max-h-28 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-sm leading-6 text-ink placeholder:text-muted/70 focus:outline-none sm:py-1.5"
             />
 
             {showStopButton ? (
@@ -3747,10 +3972,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 type="button"
                 aria-label="停止生成"
                 onClick={() => abortActiveRequest('user_stop')}
-                className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-rose-700"
+                className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-rose-700 sm:h-9"
               >
                 <Square className="h-3 w-3 fill-current" />
-                <span className="whitespace-nowrap">停止生成</span>
+                <span className="whitespace-nowrap">停止</span>
               </button>
             ) : (
               <button
@@ -3758,7 +3983,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 aria-label="发送消息"
                 disabled={!canSend}
                 onClick={() => void handleSendMessage()}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-ink/10 disabled:text-muted"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-ink/10 disabled:text-muted sm:h-9 sm:w-9"
               >
                 {isActiveSessionSending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -3814,6 +4039,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         }}
         onClose={() => setFlashcardDraft(null)}
       />
-    </>
+      </div>
+
+      {/* 按需展开的右侧分屏 Canvas（桌面右分屏 / 手机抽屉） */}
+      {activeCanvas && (
+        <React.Suspense
+          fallback={
+            <div className="hidden items-center justify-center gap-2 border-l border-ink/10 bg-canvas text-xs text-muted lg:flex lg:w-[44%] lg:min-w-[360px]">
+              <Loader2 className="h-4 w-4 animate-spin text-accent" />
+              <span>正在加载分屏 Canvas…</span>
+            </div>
+          }
+        >
+          <LazyCanvasSplitPane
+            artifact={activeCanvas}
+            fullscreen={canvasFullscreen}
+            demoMode={demoMode}
+            onToggleFullscreen={() => setCanvasFullscreen((prev) => !prev)}
+            onClose={() => {
+              setActiveCanvas(null);
+              setCanvasFullscreen(false);
+            }}
+            onInsertLatex={handleInsertLatexFromWidget}
+            onSendPrompt={handleSendPromptFromWidget}
+          />
+        </React.Suspense>
+      )}
+    </div>
   );
 };

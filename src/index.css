@@ -67,3 +67,39 @@
 .safe-bottom {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
+
+/* MathLive 可视化公式输入器语义变量适配（浅暖纸 & 深色主题零纯白块） */
+math-field.socratic-math-field {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  font-size: 1.05rem;
+  color: rgb(var(--color-ink));
+  background: transparent;
+  border: 0;
+  outline: none;
+  --caret-color: rgb(var(--color-accent));
+  --selection-background-color: rgb(var(--color-accent-soft));
+  --selection-color: rgb(var(--color-ink));
+  --contains-highlight-background-color: rgb(var(--color-accent-soft) / 0.5);
+  --primary: rgb(var(--color-accent));
+  --hue: 22;
+}
+
+math-field.socratic-math-field::part(virtual-keyboard-toggle),
+math-field.socratic-math-field::part(menu-toggle) {
+  display: none;
+}
+
+/* 同步 MathLive 虚拟键盘表面至暖赭石语义色板 */
+body {
+  --keyboard-background: rgb(var(--color-frame));
+  --keycap-background: rgb(var(--color-canvas));
+  --keycap-text: rgb(var(--color-ink));
+  --keycap-border: rgb(var(--color-ink) / 0.14);
+  --keycap-background-hover: rgb(var(--color-surface));
+  --keycap-background-active: rgb(var(--color-accent-soft));
+  --keyboard-accent-color: rgb(var(--color-accent));
+  --keyboard-toolbar-text: rgb(var(--color-muted));
+  --keyboard-toolbar-text-active: rgb(var(--color-accent));
+}
