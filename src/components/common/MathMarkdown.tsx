@@ -483,6 +483,106 @@ function wrapBareInlineLatex(segment: string): string {
   return segment.split('\n').map(wrapBareInlineLatexLine).join('\n');
 }
 
+const PAIRED_CJK_BRACKETS: ReadonlyArray<readonly [string, string]> = [
+  ['「', '」'],
+  ['『', '』'],
+  ['（', '）'],
+  ['【', '】'],
+  ['《', '》'],
+  ['“', '”'],
+  ['‘', '’']
+];
+
+const INLINE_BOLD_REGEX =
+  /(?<!\*)\*\*(?!\*)(?!\s)([^\n*]+?)(?<!\s)(?<!\*)\*\*(?!\*)/g;
+const UNICODE_PUNCT_OR_SYMBOL_REGEX = /[\p{P}\p{S}]/u;
+const NON_SPACE_NON_PUNCT_REGEX = /[^\s\p{P}\p{S}]/u;
+const MATH_PLACEHOLDER_TOKEN_PREFIX = '\uE000MATH';
+const MATH_PLACEHOLDER_TOKEN_SUFFIX = '\uE001';
+
+/**
+ * 兼容修正 CommonMark 下 **「...」** / **（...）** 等中文加粗定界符：
+ * - 仅处理非代码、非公式文本段（先以私用区占位符遮蔽所有 $$...$$ / $...$，完成后原样还原）
+ * - 整段被单一成对中文括号包裹且内部不含额外闭合符/首尾标点时，改为 `「**内容**」` 保持中文排版紧凑
+ * - 其他标点边界情况（如 `遵循**「上下同阶」原则**`、`**「A」与「B」**说明`），在必要的外侧补 1 个空格避免星号原样外露
+ */
+function normalizeCjkBoldDelimiters(text: string): string {
+  if (!text || !text.includes('**')) {
+    return text;
+  }
+
+  const mathTokens: string[] = [];
+  const shielded = text.replace(/(\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)/g, (match) => {
+    const idx = mathTokens.length;
+    mathTokens.push(match);
+    return `${MATH_PLACEHOLDER_TOKEN_PREFIX}${idx}${MATH_PLACEHOLDER_TOKEN_SUFFIX}`;
+  });
+
+  const isPlaceholderChar = (ch: string): boolean =>
+    ch === '\uE000' || ch === '\uE001';
+
+  const normalized = shielded.replace(
+    INLINE_BOLD_REGEX,
+    (fullMatch, inner: string, offset: number, source: string) => {
+      const prevChar = offset > 0 ? source[offset - 1] : '';
+      const nextIdx = offset + fullMatch.length;
+      const nextChar = nextIdx < source.length ? source[nextIdx] : '';
+
+      // 规则 1：整段被单一成对中文括号包裹，改写为 `「**核心内容**」`
+      for (const [open, close] of PAIRED_CJK_BRACKETS) {
+        if (inner.startsWith(open) && inner.endsWith(close)) {
+          const core = inner.slice(open.length, inner.length - close.length);
+          if (core && !core.includes(close)) {
+            const firstCore = core[0];
+            const lastCore = core[core.length - 1];
+            const coreHasEdgePunct =
+              (!isPlaceholderChar(firstCore) &&
+                UNICODE_PUNCT_OR_SYMBOL_REGEX.test(firstCore)) ||
+              (!isPlaceholderChar(lastCore) &&
+                UNICODE_PUNCT_OR_SYMBOL_REGEX.test(lastCore));
+            if (!coreHasEdgePunct) {
+              return `${open}**${core}**${close}`;
+            }
+          }
+          break;
+        }
+      }
+
+      // 规则 2：通用标点边界退让（仅在必要侧补 1 个空格）
+      const firstInner = inner[0];
+      const lastInner = inner[inner.length - 1];
+      const needLeadingSpace =
+        Boolean(prevChar) &&
+        !isPlaceholderChar(firstInner) &&
+        UNICODE_PUNCT_OR_SYMBOL_REGEX.test(firstInner) &&
+        (isPlaceholderChar(prevChar) || NON_SPACE_NON_PUNCT_REGEX.test(prevChar));
+      const needTrailingSpace =
+        Boolean(nextChar) &&
+        !isPlaceholderChar(lastInner) &&
+        UNICODE_PUNCT_OR_SYMBOL_REGEX.test(lastInner) &&
+        (isPlaceholderChar(nextChar) || NON_SPACE_NON_PUNCT_REGEX.test(nextChar));
+
+      if (!needLeadingSpace && !needTrailingSpace) {
+        return fullMatch;
+      }
+
+      return `${needLeadingSpace ? ' ' : ''}${fullMatch}${needTrailingSpace ? ' ' : ''}`;
+    }
+  );
+
+  if (mathTokens.length === 0) {
+    return normalized;
+  }
+
+  return normalized.replace(
+    new RegExp(
+      `${MATH_PLACEHOLDER_TOKEN_PREFIX}(\\d+)${MATH_PLACEHOLDER_TOKEN_SUFFIX}`,
+      'g'
+    ),
+    (_, idxStr: string) => mathTokens[Number(idxStr)] ?? ''
+  );
+}
+
 function processPlainSegment(segment: string): string {
   if (!segment) return '';
 
@@ -588,7 +688,7 @@ export function preprocessMathMarkdown(raw: string): string {
             })
             .join('');
 
-          return processed.replace(/\n{3,}/g, '\n\n');
+          return normalizeCjkBoldDelimiters(processed).replace(/\n{3,}/g, '\n\n');
         })
         .join('');
     })
