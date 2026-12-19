@@ -153,6 +153,10 @@ export async function runAgentTurn(
   let toolsDegraded = false;
   let finalContent = '';
   let isDemo = false;
+  // 跨轮防绕过：只要当前会话历史或本轮工具链调用过 web_search，即持续标记 usedWebSearch
+  let usedWebSearch = historySnapshot.some((m) =>
+    Boolean(m.toolTrace?.some((t) => t.toolName === 'web_search'))
+  );
 
   for (let step = 1; step <= limits.maxAgentSteps; step += 1) {
     const requestMessages = compactToolStepMessages(
@@ -208,6 +212,10 @@ export async function runAgentTurn(
       });
       onTraceUpdate?.([...allTraces]);
 
+      if (tc.function.name === 'web_search') {
+        usedWebSearch = true;
+      }
+
       const execResult = await executeAgentToolCall(
         tc.function.name,
         tc.function.arguments,
@@ -219,6 +227,7 @@ export async function runAgentTurn(
           boundRagDocIds,
           flashcardEnabled,
           searchConfig,
+          usedWebSearch,
           signal,
           step
         }

@@ -18,7 +18,9 @@ import {
 import { stripReadyForQuizTag } from '../../lib/prompts/socratic';
 import { useAssetObjectUrl } from '../../lib/db/assets';
 import type { AgentToolTraceEntry } from '../../types/agent';
+import type { WidgetPlugin } from '../../types/plugin';
 import { MathMarkdown } from '../common/MathMarkdown';
+import { SandboxedWidgetHost } from '../widgets/SandboxedWidgetHost';
 import { AgentToolTraceCard } from './AgentToolTraceCard';
 import type { StoredChatMessage, StoredRagCitation } from './chatStorage';
 
@@ -128,6 +130,9 @@ export interface ChatMessageItemProps {
   isQuizGenerating: boolean;
   isQuizTriggerDisabled: boolean;
   flashcardEnabled?: boolean;
+  enabledWidgets?: WidgetPlugin[];
+  onInsertLatexFromWidget?: (latex: string) => void;
+  onSendPromptFromWidget?: (prompt: string) => void;
   onToggleRagExpand: (msgId: string) => void;
   onOpenLightbox: (src: string, assetId?: string) => void;
   onCopyMessage: (msg: StoredChatMessage) => void;
@@ -149,6 +154,9 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     isQuizGenerating,
     isQuizTriggerDisabled,
     flashcardEnabled = false,
+    enabledWidgets = [],
+    onInsertLatexFromWidget,
+    onSendPromptFromWidget,
     onToggleRagExpand,
     onOpenLightbox,
     onCopyMessage,
@@ -251,6 +259,9 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     const isCompleted = Boolean(msg.readyForQuiz || stripped.readyForQuiz);
     const ragCitations = msg.ragCitations ?? [];
     const toolTrace = msg.toolTrace ?? [];
+    const widgetRenders = toolTrace.filter(
+      (entry) => Boolean(entry.widgetRender)
+    );
 
     return (
       <div className="flex min-w-0 flex-col items-start gap-1.5">
@@ -264,6 +275,38 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
             onDismissPluginInstall={onDismissPluginInstall}
           />
         )}
+        {/* 内嵌沙箱交互组件独立于工具日志折叠态之外，常驻展示于 AI 气泡上方 */}
+        {widgetRenders.map((entry) => {
+          const meta = entry.widgetRender!;
+          const widgetDef = enabledWidgets.find((w) => w.id === meta.widgetId);
+          if (!widgetDef) {
+            return (
+              <div
+                key={meta.instanceKey}
+                data-widget-missing={meta.widgetId}
+                className="w-full max-w-[95%] rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 sm:max-w-[88%]"
+              >
+                交互组件 <code className="rounded bg-canvas px-1 font-mono text-[11px]">{meta.widgetId}</code> 已停用或被删除，可在插件中心重新启用。
+              </div>
+            );
+          }
+          return (
+            <div
+              key={meta.instanceKey}
+              className="w-full max-w-[95%] sm:max-w-[88%]"
+            >
+              <SandboxedWidgetHost
+                widget={widgetDef}
+                instanceKey={meta.instanceKey}
+                title={meta.title}
+                props={meta.props}
+                mode="chat"
+                onInsertLatex={onInsertLatexFromWidget}
+                onSendPrompt={onSendPromptFromWidget}
+              />
+            </div>
+          );
+        })}
         <RagCitationsBar
           msgId={msg.id}
           ragCitations={ragCitations}

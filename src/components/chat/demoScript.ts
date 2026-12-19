@@ -811,7 +811,11 @@ export async function generateDemoRemedialReply({
 }
 
 export interface WelcomeAgentDemoItem {
-  id: 'agent-review-taylor' | 'agent-note-plugin';
+  id:
+    | 'agent-review-taylor'
+    | 'agent-note-plugin'
+    | 'agent-widget-plot'
+    | 'agent-widget-matrix';
   badge: string;
   sessionTitle: string;
   title: string;
@@ -840,13 +844,45 @@ export const WELCOME_AGENT_DEMOS: ReadonlyArray<WelcomeAgentDemoItem> = [
     subject: 'calculus',
     promptText:
       '【Agent 演示】请帮我沉淀一份泰勒展开比阶学习笔记到真题库，并推荐一个纯 JSON 高数极限符号包插件供我确认安装。'
+  },
+  {
+    id: 'agent-widget-plot',
+    badge: '沙箱组件',
+    sessionTitle: 'sin(x)/x 极限探索器',
+    title: '画出 sin(x)/x 在 x→0 的图像探索极限',
+    description: '唤起无同源沙箱函数探索器（零 eval，不直接剧透极限结论）。',
+    subject: 'calculus',
+    promptText:
+      '画出 $\\frac{\\sin x}{x}$ 在 $x\\to 0$ 的图像并探索极限'
+  },
+  {
+    id: 'agent-widget-matrix',
+    badge: '沙箱组件',
+    sessionTitle: '3×3 矩阵初等行变换练习',
+    title: '给我一个 3×3 矩阵练习初等行变换',
+    description: '唤起精确分数矩阵行变换沙盒（仅手动行变换，无一键化简）。',
+    subject: 'linalg',
+    promptText:
+      '给我一个 $3\\times 3$ 矩阵练习初等行变换'
   }
 ];
 
+export type DemoAgentScenarioId =
+  | 'review-taylor'
+  | 'note-plugin'
+  | 'widget-plot'
+  | 'widget-matrix';
+
 export function matchDemoAgentScenario(
   text: string
-): 'review-taylor' | 'note-plugin' | null {
+): DemoAgentScenarioId | null {
   if (!text) return null;
+  if (/(初等行变换|行变换沙盒|矩阵.*行变换|3\\times\s*3\s*矩阵.*练习)/.test(text)) {
+    return 'widget-matrix';
+  }
+  if (/(sin\s*x.*\/.*x|\\frac\{\\sin\s*x\}\{x\}).*(图像|极限|探索)|画出.*(图像|函数)/.test(text)) {
+    return 'widget-plot';
+  }
   if (
     /(沉淀.{0,8}笔记|学习笔记|推荐.{0,8}插件|安装.{0,8}插件|符号包)/.test(text)
   ) {
@@ -863,13 +899,14 @@ export function matchDemoAgentScenario(
 }
 
 export interface RunDemoAgentTurnParams {
-  scenario: 'review-taylor' | 'note-plugin';
+  scenario: DemoAgentScenarioId;
   sessionId: string;
   sessionTitle: string;
   subject: SubjectType;
   enableRag: boolean;
   flashcardEnabled: boolean;
   searchConfig: SearchAndAgentConfig;
+  historyMessages?: StoredChatMessage[];
   signal: AbortSignal;
   onTraceUpdate?: (trace: AgentToolTraceEntry[]) => void;
   onDelta?: (delta: string, accumulated: string) => void;
@@ -890,13 +927,52 @@ export async function runDemoAgentTurn(
     enableRag,
     flashcardEnabled,
     searchConfig,
+    historyMessages = [],
     signal,
     onTraceUpdate,
     onDelta
   } = params;
 
+  let usedWebSearch = historyMessages.some((m) =>
+    Boolean(m.toolTrace?.some((t) => t.toolName === 'web_search'))
+  );
+
   const toolCalls: Array<{ name: string; args: Record<string, unknown> }> =
-    scenario === 'note-plugin'
+    scenario === 'widget-plot'
+      ? [
+          {
+            name: 'render_interactive_widget',
+            args: {
+              widgetId: 'builtin-widget-function-plot',
+              title: '函数图像与极限探索：sin(x)/x',
+              props: {
+                expressions: ['sin(x)/x'],
+                x0: 0,
+                h: 0.2,
+                xMin: -6,
+                xMax: 6
+              }
+            }
+          }
+        ]
+      : scenario === 'widget-matrix'
+        ? [
+            {
+              name: 'render_interactive_widget',
+              args: {
+                widgetId: 'builtin-widget-matrix-rref',
+                title: '3×3 矩阵初等行变换沙盒',
+                props: {
+                  matrix: [
+                    [1, 2, -1],
+                    [2, 5, 1],
+                    [-1, -1, 4]
+                  ]
+                }
+              }
+            }
+          ]
+        : scenario === 'note-plugin'
       ? [
           {
             name: 'create_study_doc',
@@ -1006,6 +1082,10 @@ export async function runDemoAgentTurn(
     onTraceUpdate?.([...traces]);
     await waitWithAbort(220, signal);
 
+    if (call.name === 'web_search') {
+      usedWebSearch = true;
+    }
+
     const exec = await executeAgentToolCall(call.name, JSON.stringify(call.args), {
       sessionId,
       sessionTitle,
@@ -1013,6 +1093,7 @@ export async function runDemoAgentTurn(
       enableRag,
       flashcardEnabled,
       searchConfig,
+      usedWebSearch,
       signal,
       step: i + 1
     });
@@ -1021,7 +1102,11 @@ export async function runDemoAgentTurn(
   }
 
   const replyText =
-    scenario === 'note-plugin'
+    scenario === 'widget-plot'
+      ? '已为你打开**函数图像与极限/切线探索器**（无同源沙箱隔离，零 `eval`）。\n\n先别急着下结论——试着左右拖动逼近滑块观察 $x=0$ 两侧邻域的数值变化（比如 $h=\\pm 0.2,\\;\\pm 0.05$）。结合图像上的空心点与数值表，你猜当 $x\\to 0^-$ 和 $x\\to 0^+$ 时，函数值分别趋近于哪个趋势？'
+      : scenario === 'widget-matrix'
+        ? '已为你准备好一个 $3\\times 3$ 练习矩阵（内部使用精确整数分数约分，无一键化简按钮）：\n\n$$A = \\begin{pmatrix} 1 & 2 & -1 \\\\ 2 & 5 & 1 \\\\ -1 & -1 & 4 \\end{pmatrix}$$\n\n按照高斯消元节奏，第一步你想用第 1 行 $R_1$ 对哪一行做**行倍加**来消去第 1 列主元下方的元素？可以操作上方沙盒后点击「导出当前矩阵 LaTeX 到输入框」发给我一起核对！'
+        : scenario === 'note-plugin'
       ? '已为你完成以下 2 项受控工具操作（可在上方时间线卡片展开查看或一键撤销）：\n\n1. 已将「**泰勒展开极限比阶速查笔记**」沉淀至本地真题库（已自动补齐 `#` / `##` 标题，立即可被 RAG 检索命中）；\n2. 已提交纯 JSON「**泰勒极限快捷符号包**」插件预览（已通过安全校验，暂未落库）。\n\n现在可以直接点击上方预览卡片中的「**确认安装**」使其免刷新生效，或点击「**查看真题库**」/「**撤销**」管理本次写入的笔记。'
       : '已按顺序完成以下 3 项受控工具操作（均可在上方时间线卡片展开查看或一键撤销）：\n\n1. 已同步并查阅本地错题本；\n2. 已为你生成 **2 张泰勒展开复习抽认卡**，写入内置抽认卡插件；\n3. 已记录一条「**泰勒展开上下同阶判定**」长期学情记忆。\n\n现在可以展开上方时间线卡片，点击「**去复习**」或「**查看记忆**」查看写入结果，也可以点击「**撤销**」一键清理本次演示写入的数据。';
 

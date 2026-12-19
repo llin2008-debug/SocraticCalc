@@ -41,6 +41,7 @@ import {
   listDeclarativePlugins
 } from '../../lib/plugins/pluginRepo';
 import {
+  AI_MAX_WIDGET_JSON_BYTES,
   DEFAULT_SEARCH_CONFIG,
   getQuotaLimits
 } from '../../lib/search/searchConfigStorage';
@@ -77,7 +78,12 @@ import type {
 } from '../../types/examSet';
 import type { AgentToolTraceEntry } from '../../types/agent';
 import type { RetrievalResult, SubjectType } from '../../types/rag';
-import type { DeclarativePlugin, GemPlugin } from '../../types/plugin';
+import type {
+  ActiveQuickCommand,
+  DeclarativePlugin,
+  GemPlugin,
+  WidgetPlugin
+} from '../../types/plugin';
 import type { SearchAndAgentConfig } from '../../types/search';
 import type { AppSettings } from '../../types/settings';
 import { MathMarkdown } from '../common/MathMarkdown';
@@ -160,6 +166,8 @@ export interface ChatWorkspaceProps {
   onSelectGem?: (gemId: string) => void;
   onOpenPluginManager?: () => void;
   extraSymbolGroups?: MathSymbolGroup[];
+  quickCommands?: ActiveQuickCommand[];
+  enabledWidgets?: WidgetPlugin[];
   flashcardEnabled?: boolean;
   searchConfig?: SearchAndAgentConfig;
   memoryInjectionEnabled?: boolean;
@@ -460,6 +468,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onSelectGem,
   onOpenPluginManager,
   extraSymbolGroups = [],
+  quickCommands = [],
+  enabledWidgets = [],
   flashcardEnabled = false,
   searchConfig = DEFAULT_SEARCH_CONFIG,
   memoryInjectionEnabled = true,
@@ -1183,6 +1193,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               enableRag: settings.enableRag,
               flashcardEnabled,
               searchConfig,
+              historyMessages: historySnapshot,
               signal: controller.signal,
               onTraceUpdate: handleTraceUpdate,
               onDelta: handleStreamDelta
@@ -2415,7 +2426,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       if (!entry.pendingInstall || !activeSession) return;
       const maxBytes = getQuotaLimits(searchConfig.quotaTier).maxPluginJsonBytes;
       const res = await importDeclarativePluginJson(entry.pendingInstall.rawJson, {
-        maxBytes
+        maxBytes,
+        maxWidgetBytes: AI_MAX_WIDGET_JSON_BYTES,
+        source: 'ai'
       });
       if (!res.ok) {
         showToast(res.error, 'amber');
@@ -2602,6 +2615,89 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const handleTriggerVariantQuizCb = useCallback(() => {
     void handleTriggerVariantQuiz();
   }, [handleTriggerVariantQuiz]);
+
+  const handleInsertLatexFromWidget = useCallback(
+    (latex: string) => {
+      const cleaned = latex.trim();
+      if (!cleaned) return;
+      setInputText((prev) => {
+        const el = textareaRef.current;
+        if (
+          el &&
+          document.activeElement === el &&
+          typeof el.selectionStart === 'number' &&
+          typeof el.selectionEnd === 'number'
+        ) {
+          const start = el.selectionStart;
+          const end = el.selectionEnd;
+          const next = prev.slice(0, start) + cleaned + prev.slice(end);
+          window.requestAnimationFrame(() => {
+            const target = textareaRef.current;
+            if (!target) return;
+            const pos = start + cleaned.length;
+            target.focus({ preventScroll: true });
+            target.setSelectionRange(pos, pos);
+          });
+          return next;
+        }
+        return prev ? `${prev}${prev.endsWith('\n') || prev.endsWith(' ') ? '' : ' '}${cleaned}` : cleaned;
+      });
+      showToast('已插入组件内容至输入框草稿（不会自动发送）。', 'emerald');
+    },
+    [showToast]
+  );
+
+  const handleSendPromptFromWidget = useCallback(
+    (prompt: string) => {
+      const cleaned = prompt.trim();
+      if (!cleaned) return;
+      setInputText((prev) =>
+        prev ? `${prev}\n${cleaned}` : cleaned
+      );
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus({ preventScroll: true });
+      });
+      showToast('已填入输入框草稿，请核对后手动点击发送。', 'amber');
+    },
+    [showToast]
+  );
+
+  const handleRunQuickCommand = useCallback(
+    (text: string) => {
+      if (isSendingAny || isCompressingImage || !activeSession) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const targetSession = activeSession;
+      const userMsg: StoredChatMessage = {
+        id: generateChatId('msg'),
+        role: 'user',
+        text: trimmed,
+        createdAt: new Date().toISOString()
+      };
+      const nextMessages = [...targetSession.messages, userMsg];
+      shouldAutoScrollRef.current = true;
+      setShowScrollToBottom(false);
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === targetSession.id
+            ? {
+                ...session,
+                messages: nextMessages,
+                updatedAt: userMsg.createdAt
+              }
+            : session
+        )
+      );
+      setComposerNotice(null);
+      void executeAssistantRequest(
+        targetSession.id,
+        targetSession.subject,
+        nextMessages,
+        targetSession.ragContext
+      );
+    },
+    [activeSession, executeAssistantRequest, isCompressingImage, isSendingAny, setSessions]
+  );
 
   const handleToggleSymbolBar = useCallback(() => {
     setSymbolBarOpen((prev) => {
@@ -3153,6 +3249,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         isQuizGenerating={isQuizGeneratingForActive}
                         isQuizTriggerDisabled={quizTriggerDisabled}
                         flashcardEnabled={flashcardEnabled}
+                        enabledWidgets={enabledWidgets}
+                        onInsertLatexFromWidget={handleInsertLatexFromWidget}
+                        onSendPromptFromWidget={handleSendPromptFromWidget}
                         onToggleRagExpand={handleToggleRagExpand}
                         onOpenLightbox={handleOpenLightbox}
                         onCopyMessage={handleCopyMessageCb}
@@ -3202,6 +3301,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               onNavigateTab={onNavigateTab}
                             />
                           )}
+                        {activeStreamingDraft.toolTrace?.some((t) => Boolean(t.widgetRender)) && (
+                          <div
+                            data-widget-streaming-placeholder="true"
+                            className="flex w-full max-w-[95%] items-center gap-2 rounded-2xl border border-ink/10 bg-surface/70 px-3.5 py-2.5 text-xs text-muted sm:max-w-[88%]"
+                          >
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                            <span>交互组件准备中…</span>
+                          </div>
+                        )}
                         <RagCitationsBar
                           msgId={activeStreamingDraft.id}
                           ragCitations={streamCitations}
@@ -3419,7 +3527,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       agentToolsEnabled: !searchConfig.agentToolsEnabled
                     })
                   }
-                  title="开启后 AI 可按需调用 8 个受控工具（检索真题/查错题/制卡/写笔记/记记忆/提议插件）"
+                  title="开启后 AI 可按需调用 9 个受控工具（检索真题/查错题/制卡/写笔记/记记忆/提议插件/交互组件）"
                   className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors ${
                     searchConfig.agentToolsEnabled
                       ? 'border-accent/35 bg-accent-soft/80 text-accent'
@@ -3523,6 +3631,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   </>
                 )
               )}
+            </div>
+          )}
+
+          {/* Bundle 快捷指令（全局最多 8 条，375px 单行横滑，点击仅作为普通 user 消息发送） */}
+          {quickCommands.length > 0 && (
+            <div
+              data-bundle-quick-commands="true"
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+            >
+              {quickCommands.slice(0, 8).map((cmd) => (
+                <button
+                  key={cmd.id}
+                  type="button"
+                  disabled={isSendingAny || isCompressingImage}
+                  onClick={() => handleRunQuickCommand(cmd.text)}
+                  title={`${cmd.bundleName}：${cmd.text}`}
+                  className="shrink-0 whitespace-nowrap rounded-full border border-accent/25 bg-accent-soft/60 px-2.5 py-1 text-[11px] font-medium text-accent transition-colors hover:border-accent/55 hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {cmd.text}
+                </button>
+              ))}
             </div>
           )}
 

@@ -38,7 +38,8 @@ export type AgentToolName =
   | 'create_study_doc'
   | 'create_flashcards'
   | 'save_learner_memory'
-  | 'install_declarative_plugin';
+  | 'install_declarative_plugin'
+  | 'render_interactive_widget';
 
 export type AgentToolStatus =
   | 'running'
@@ -79,7 +80,17 @@ export interface PendingPluginInstallMeta {
   rawJson: string;
   byteSize: number;
   previewPlugin?: DeclarativePlugin;
+  /** 本轮或历史工具链曾调用过 web_search 时置为 true，刷新保留警示 */
+  fromWebSearch?: boolean;
   status: 'pending' | 'installed' | 'dismissed';
+}
+
+/** 仅持久化轻量引用元数据，严禁在 toolTrace 中存储 widget 源码 */
+export interface WidgetRenderMeta {
+  widgetId: string;
+  title?: string;
+  props?: Record<string, unknown>;
+  instanceKey: string;
 }
 
 export interface AgentToolTraceEntry {
@@ -95,6 +106,7 @@ export interface AgentToolTraceEntry {
   undone?: boolean;
   viewAction?: ToolViewAction;
   pendingInstall?: PendingPluginInstallMeta;
+  widgetRender?: WidgetRenderMeta;
 }
 
 export interface AgentRunResult {

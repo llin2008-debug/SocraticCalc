@@ -16,7 +16,13 @@ import {
   deleteFlashcard,
   listDueFlashcards
 } from '../plugins/flashcardService';
-import { validateImportableDeclarativePluginJson } from '../plugins/pluginRepo';
+import {
+  containsForbiddenKeysOrDeepNesting,
+  expandActivePlugins,
+  listDeclarativePlugins,
+  MAX_WIDGET_DEFAULT_PROPS_BYTES,
+  validateImportableDeclarativePluginJson
+} from '../plugins/pluginRepo';
 import {
   createStudyDocAsync,
   deleteStudyDocByIdAsync,
@@ -25,9 +31,11 @@ import {
 } from '../rag/examStorage';
 import { DEFAULT_MIN_SCORE, retrieveExamChunks } from '../rag/retriever';
 import {
+  AI_MAX_WIDGET_JSON_BYTES,
   getQuotaLimits,
   performWebSearch
 } from '../search/searchConfigStorage';
+import { markWidgetFreshlyInvoked } from '../widgets/widgetRuntimeManager';
 
 export const TOOL_LABELS: Record<AgentToolName, string> = {
   search_local_exams: '检索本地真题库',
@@ -37,7 +45,8 @@ export const TOOL_LABELS: Record<AgentToolName, string> = {
   create_study_doc: '沉淀学习笔记',
   create_flashcards: '生成抽认卡',
   save_learner_memory: '保存长期学情记忆',
-  install_declarative_plugin: '提议安装声明式插件'
+  install_declarative_plugin: '提议安装声明式插件',
+  render_interactive_widget: '呼出交互式数学沙箱'
 };
 
 export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
@@ -194,16 +203,42 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'install_declarative_plugin',
       description:
-        '提交一个纯 JSON 声明式插件（gem / theme / symbol-pack）进行安全校验并生成预览卡片，须待用户点击「确认安装」后才落库生效。严禁包含脚本、builtin: true 或 builtin- 前缀 ID。',
+        '提交一个声明式插件（gem / theme / symbol-pack / bundle 或沙箱 widget）进行安全校验并生成预览卡片，须待用户点击「确认安装」后才落库生效。严禁伪造 builtin: true 或 builtin- 前缀 ID；widget 仅接受拆分 html/css/js 并在无同源沙箱内运行；bundle 仅允许通过 widgetIds 引用组件，不得内嵌源码。',
       parameters: {
         type: 'object',
         properties: {
           pluginJson: {
             type: 'string',
-            description: '完整的纯 JSON 声明式插件字符串'
+            description: '完整的插件 JSON 字符串（非 widget 受配额上限 32/128 KB，widget 统一 ≤ 64 KB）'
           }
         },
         required: ['pluginJson']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'render_interactive_widget',
+      description:
+        '在对话中渲染一个已启用且已安装的沙箱交互组件（如 builtin-widget-function-plot 函数图像与极限/切线探索器、builtin-widget-matrix-rref 矩阵初等行变换沙盒）。严守 AC-2 防剧透，不可通过组件直接给出最终答案。',
+      parameters: {
+        type: 'object',
+        properties: {
+          widgetId: {
+            type: 'string',
+            description: '已启用的 widget 插件 ID（如 builtin-widget-function-plot）'
+          },
+          props: {
+            type: 'object',
+            description: '可选初始参数对象（JSON UTF-8 ≤ 2 KB）'
+          },
+          title: {
+            type: 'string',
+            description: '可选展示标题（≤ 60 字）'
+          }
+        },
+        required: ['widgetId']
       }
     }
   }
@@ -217,6 +252,8 @@ export interface AgentToolExecutionContext {
   boundRagDocIds?: string[];
   flashcardEnabled: boolean;
   searchConfig: SearchAndAgentConfig;
+  /** 本轮工具链或当前会话历史 toolTrace 曾调用过 web_search 时置 true */
+  usedWebSearch?: boolean;
   signal?: AbortSignal;
   step?: number;
 }
@@ -619,7 +656,11 @@ export async function executeAgentToolCall(
       }
 
       const maxBytes = getQuotaLimits(ctx.searchConfig.quotaTier).maxPluginJsonBytes;
-      const checked = validateImportableDeclarativePluginJson(rawJson, { maxBytes });
+      const checked = validateImportableDeclarativePluginJson(rawJson, {
+        maxBytes,
+        maxWidgetBytes: AI_MAX_WIDGET_JSON_BYTES,
+        source: 'ai'
+      });
       if (!checked.ok) {
         return finish(
           { ok: false, error: checked.error },
@@ -628,17 +669,22 @@ export async function executeAgentToolCall(
       }
 
       const byteSize = new TextEncoder().encode(rawJson).byteLength;
+      const fromWebSearch = ctx.usedWebSearch === true ? true : undefined;
       return finish(
         {
           ok: true,
           awaitingUserConfirm: true,
           pluginId: checked.plugin.id,
           pluginType: checked.plugin.type,
-          name: checked.plugin.name
+          name: checked.plugin.name,
+          ...(fromWebSearch ? { fromWebSearch: true } : {})
         },
         {
           status: 'pending_confirm',
-          summary: `插件「${checked.plugin.name}」已通过安全校验，等待你确认安装。`,
+          summary:
+            checked.plugin.type === 'widget'
+              ? `沙箱组件「${checked.plugin.name}」已通过基础安全校验，等待你审查源码并确认安装。`
+              : `插件「${checked.plugin.name}」已通过安全校验，等待你确认安装。`,
           pendingInstall: {
             pluginId: checked.plugin.id,
             pluginType: checked.plugin.type,
@@ -647,7 +693,112 @@ export async function executeAgentToolCall(
             rawJson,
             byteSize,
             previewPlugin: checked.plugin,
+            fromWebSearch,
             status: 'pending'
+          }
+        }
+      );
+    }
+
+    if (toolName === 'render_interactive_widget') {
+      const widgetId =
+        typeof args.widgetId === 'string' ? args.widgetId.trim() : '';
+      if (!widgetId) {
+        return finish(
+          { ok: false, error: 'widgetId 不能为空' },
+          { status: 'error', summary: '缺少组件标识 widgetId。' }
+        );
+      }
+
+      const allPlugins = await listDeclarativePlugins();
+      const { enabledWidgets } = expandActivePlugins(allPlugins);
+      const target = enabledWidgets.find((w) => w.id === widgetId);
+      if (!target) {
+        const availableIds = enabledWidgets.map((w) => ({
+          id: w.id,
+          name: w.name
+        }));
+        return finish(
+          {
+            ok: false,
+            error: `组件 "${widgetId}" 未安装或已停用。`,
+            availableWidgets: availableIds
+          },
+          {
+            status: 'error',
+            summary: `未找到启用的组件 "${widgetId}"（当前可用：${availableIds.map((a) => a.id).join(', ') || '无'}）。`
+          }
+        );
+      }
+
+      let safeProps: Record<string, unknown> | undefined;
+      if (args.props !== undefined) {
+        if (
+          !args.props ||
+          typeof args.props !== 'object' ||
+          Array.isArray(args.props)
+        ) {
+          return finish(
+            { ok: false, error: 'props 必须是 JSON 对象。' },
+            { status: 'error', summary: '组件参数 props 必须是对象。' }
+          );
+        }
+        if (containsForbiddenKeysOrDeepNesting(args.props)) {
+          return finish(
+            {
+              ok: false,
+              error: '安全校验拦截：props 包含保留键或嵌套层级过深。'
+            },
+            {
+              status: 'error',
+              summary: '组件参数 props 未通过原型污染安全检查。'
+            }
+          );
+        }
+        const propsBytes = new TextEncoder().encode(
+          JSON.stringify(args.props)
+        ).byteLength;
+        if (propsBytes > MAX_WIDGET_DEFAULT_PROPS_BYTES) {
+          return finish(
+            {
+              ok: false,
+              error: `props 体积超出上限（${propsBytes} > ${MAX_WIDGET_DEFAULT_PROPS_BYTES} 字节）。`
+            },
+            {
+              status: 'error',
+              summary: `组件参数 props 超出 2 KB 上限（${propsBytes} 字节）。`
+            }
+          );
+        }
+        safeProps = args.props as Record<string, unknown>;
+      }
+
+      const title =
+        typeof args.title === 'string' && args.title.trim()
+          ? args.title.trim().slice(0, 60)
+          : target.name;
+      const instanceKey = `${ctx.sessionId}_${traceId}`;
+      markWidgetFreshlyInvoked(instanceKey);
+
+      return finish(
+        {
+          ok: true,
+          rendered: true,
+          widgetId: target.id,
+          title,
+          instanceKey,
+          builtin: Boolean(target.builtin)
+        },
+        {
+          status: 'success',
+          summary: target.builtin
+            ? `已呼出官方沙箱组件「${title}」（可在下方直接交互）。`
+            : `已挂载第三方沙箱组件「${title}」（出于安全默认待你点击运行）。`,
+          widgetRender: {
+            widgetId: target.id,
+            title,
+            props: safeProps,
+            instanceKey
           }
         }
       );
