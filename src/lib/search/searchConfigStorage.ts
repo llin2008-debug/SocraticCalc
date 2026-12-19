@@ -9,19 +9,20 @@ import type {
 
 export const SEARCH_CONFIG_STORAGE_KEY = 'socraticcalc_search_config_v1';
 
-/** AI 工具路径推荐 widget 插件的统一硬上限（64 KB UTF-8） */
+/** AI 工具路径推荐 widget 插件/Canvas 的默认上限（轻量/标准 64 KB，重型 128 KB） */
 export const AI_MAX_WIDGET_JSON_BYTES = 64 * 1024;
 
 /**
- * 固定两档配额常量（严禁允许用户手动输入自定义上限）：
+ * 固定三档配额常量（严禁允许用户手动输入自定义上限，安全红线恒不可关闭）：
  * - lite：面向 32K–64K 小模型与省流场景
- * - standard（默认）：面向 128K–1M 主流长上下文模型
+ * - standard（默认）：面向 128K 主流长上下文模型
+ * - heavy：面向 1M 上下文与复杂 Canvas / 插件创作
  */
 export const QUOTA_TIER_LIMITS: Record<QuotaTier, QuotaTierLimits> = {
   lite: {
     tier: 'lite',
     label: '轻量档',
-    targetModelHint: '面向 32K–64K 小模型与省流场景',
+    targetModelHint: '32K–64K 小模型 / 省流',
     maxToolOutputChars: 16_000,
     maxAgentSteps: 8,
     keepRecentToolSteps: 3,
@@ -30,6 +31,7 @@ export const QUOTA_TIER_LIMITS: Record<QuotaTier, QuotaTierLimits> = {
     minPreferenceMemoryCount: 3,
     maxPluginJsonBytes: 32 * 1024,
     maxWidgetJsonBytes: 64 * 1024,
+    maxAiWidgetJsonBytes: 64 * 1024,
     compactTriggerChars: 32_000,
     compactFallbackMsgCount: 40,
     compactKeepRecentMsgs: 10
@@ -37,7 +39,7 @@ export const QUOTA_TIER_LIMITS: Record<QuotaTier, QuotaTierLimits> = {
   standard: {
     tier: 'standard',
     label: '标准档',
-    targetModelHint: '面向 128K–1M 主流长上下文模型（默认）',
+    targetModelHint: '128K 主流长上下文（默认）',
     maxToolOutputChars: 40_000,
     maxAgentSteps: 15,
     keepRecentToolSteps: 6,
@@ -46,9 +48,27 @@ export const QUOTA_TIER_LIMITS: Record<QuotaTier, QuotaTierLimits> = {
     minPreferenceMemoryCount: 5,
     maxPluginJsonBytes: 128 * 1024,
     maxWidgetJsonBytes: 256 * 1024,
+    maxAiWidgetJsonBytes: 64 * 1024,
     compactTriggerChars: 100_000,
     compactFallbackMsgCount: 60,
     compactKeepRecentMsgs: 14
+  },
+  heavy: {
+    tier: 'heavy',
+    label: '重型档',
+    targetModelHint: '1M 上下文 / 复杂 Canvas',
+    maxToolOutputChars: 80_000,
+    maxAgentSteps: 25,
+    keepRecentToolSteps: 10,
+    oldToolSummaryMaxChars: 900,
+    maxMemoryInjectCount: 30,
+    minPreferenceMemoryCount: 6,
+    maxPluginJsonBytes: 256 * 1024,
+    maxWidgetJsonBytes: 512 * 1024,
+    maxAiWidgetJsonBytes: 128 * 1024,
+    compactTriggerChars: 240_000,
+    compactFallbackMsgCount: 90,
+    compactKeepRecentMsgs: 20
   }
 };
 
@@ -61,7 +81,9 @@ export const DEFAULT_SEARCH_CONFIG: SearchAndAgentConfig = {
 };
 
 export function getQuotaLimits(tier: QuotaTier | undefined): QuotaTierLimits {
-  return tier === 'lite' ? QUOTA_TIER_LIMITS.lite : QUOTA_TIER_LIMITS.standard;
+  if (tier === 'lite') return QUOTA_TIER_LIMITS.lite;
+  if (tier === 'heavy') return QUOTA_TIER_LIMITS.heavy;
+  return QUOTA_TIER_LIMITS.standard;
 }
 
 function normalizeProvider(raw: unknown): SearchProvider {
@@ -72,7 +94,9 @@ function normalizeProvider(raw: unknown): SearchProvider {
 }
 
 function normalizeQuotaTier(raw: unknown): QuotaTier {
-  return raw === 'lite' ? 'lite' : 'standard';
+  if (raw === 'lite') return 'lite';
+  if (raw === 'heavy') return 'heavy';
+  return 'standard';
 }
 
 /**

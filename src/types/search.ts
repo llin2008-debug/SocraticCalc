@@ -1,10 +1,10 @@
 /**
- * Phase 4 联网搜索与固定两档配额类型（独立于冻结契约 src/types/settings.ts）
+ * Phase 4 / 5.5 联网搜索与固定三档配额类型（独立于冻结契约 src/types/settings.ts）
  */
 
 export type SearchProvider = 'auto' | 'bocha' | 'tavily' | 'open';
 
-export type QuotaTier = 'lite' | 'standard';
+export type QuotaTier = 'lite' | 'standard' | 'heavy';
 
 export interface SearchAndAgentConfig {
   provider: SearchProvider;
@@ -26,6 +26,8 @@ export interface QuotaTierLimits {
   minPreferenceMemoryCount: number;
   maxPluginJsonBytes: number;
   maxWidgetJsonBytes: number;
+  /** AI 生成组件 / 分屏 Canvas 的单条上限（lite/standard 为 64 KB，heavy 为 128 KB） */
+  maxAiWidgetJsonBytes: number;
   compactTriggerChars: number;
   compactFallbackMsgCount: number;
   compactKeepRecentMsgs: number;

@@ -539,6 +539,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </p>
               </div>
 
+              {/* 隐蔽内置：本地 OpenAI 兼容网关接入说明（默认收起） */}
+              <details
+                data-local-gateway-guide="true"
+                className="rounded-xl border border-ink/10 bg-surface/55 px-3 py-2"
+              >
+                <summary className="cursor-pointer select-none text-[11px] font-medium text-muted hover:text-ink">
+                  进阶：接入本地 OpenAI 兼容网关（Ollama / 本地代理池）
+                </summary>
+                <div className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-ink/80">
+                  <ol className="list-decimal space-y-1 pl-4">
+                    <li>启动本地 OpenAI 兼容服务（例如 Ollama 默认端口 11434 或本地代理池如 <code className="rounded bg-canvas px-1 font-mono text-[10px]">dsh-xdpool</code>）。</li>
+                    <li>在上方 Base URL 填入 <code className="rounded bg-canvas px-1 font-mono text-[10px]">http://127.0.0.1:&lt;端口&gt;/v1</code>，API Key 填任意占位字符（如 <code className="rounded bg-canvas px-1 font-mono text-[10px]">local</code>），Model Name 填本地模型 ID。</li>
+                    <li>点击下方「测试连接」验证连通性后切换为真实模型即可开始使用。</li>
+                  </ol>
+                  <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-900 dark:text-amber-200">
+                    说明：<code className="font-mono">127.0.0.1</code> 仅在本地开发运行（<code className="font-mono">npm run dev</code>）或局域网自托管时可达；公网 Vercel 部署代理无法回连你本机的地址。
+                  </p>
+                </div>
+              </details>
+
               {/* 折叠高级配置：自定义代理基址（不改动冻结设置类型，供 Capacitor 原生打包使用） */}
               <details className="rounded-xl border border-ink/10 bg-surface/70 px-3 py-2">
                 <summary className="cursor-pointer select-none text-xs font-medium text-muted">
@@ -823,13 +843,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
 
-            {/* 固定两档配额分段切换（禁止手动输入自定义上限） */}
+            {/* 固定三档配额分段切换（禁止手动输入自定义上限） */}
             <div>
               <p className="mb-1.5 text-xs font-medium text-ink/85">
-                上下文与工具配额档位（固定两档，安全红线恒生效）
+                上下文与工具配额档位（固定三档，安全红线恒不可关闭）
               </p>
-              <div className="grid grid-cols-2 gap-2">
-                {(['lite', 'standard'] as QuotaTier[]).map((tierKey) => {
+              <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+                {(['lite', 'standard', 'heavy'] as QuotaTier[]).map((tierKey) => {
                   const meta = QUOTA_TIER_LIMITS[tierKey];
                   const isSelected = searchConfig.quotaTier === tierKey;
                   return (
@@ -844,7 +864,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           quotaTier: tierKey
                         })
                       }
-                      className={`rounded-xl border p-2.5 text-left transition-all ${
+                      className={`rounded-xl border p-2 text-left transition-all sm:p-2.5 ${
                         isSelected
                           ? 'border-accent bg-accent-soft/75 ring-1 ring-accent/25'
                           : 'border-ink/15 bg-surface/55 hover:bg-surface'
@@ -865,18 +885,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <p className="mt-0.5 text-[10px] leading-snug text-muted">
                         {meta.targetModelHint}
                       </p>
-                      <p className="mt-1 font-mono text-[10px] leading-relaxed text-ink/80">
-                        工具 {Math.round(meta.maxToolOutputChars / 1000)}K · 压缩{' '}
-                        {Math.round(meta.compactTriggerChars / 1000)}K / 留
-                        {meta.compactKeepRecentMsgs}条 · 记忆 {meta.maxMemoryInjectCount}
-                        (保底{meta.minPreferenceMemoryCount}) · 插件{' '}
-                        {Math.round(meta.maxPluginJsonBytes / 1024)}KB · 组件{' '}
-                        {Math.round(meta.maxWidgetJsonBytes / 1024)}KB
-                      </p>
                     </button>
                   );
                 })}
               </div>
+              {(() => {
+                const activeMeta =
+                  QUOTA_TIER_LIMITS[searchConfig.quotaTier] ??
+                  QUOTA_TIER_LIMITS.standard;
+                return (
+                  <p className="mt-2 rounded-xl border border-ink/10 bg-surface/55 px-2.5 py-1.5 font-mono text-[10px] leading-relaxed text-ink/80">
+                    当前（{activeMeta.label}）：≤ {activeMeta.maxAgentSteps} 步 · 工具{' '}
+                    {Math.round(activeMeta.maxToolOutputChars / 1000)}K · 压缩{' '}
+                    {Math.round(activeMeta.compactTriggerChars / 1000)}K / 留{' '}
+                    {activeMeta.compactKeepRecentMsgs} 条 · 记忆{' '}
+                    {activeMeta.maxMemoryInjectCount}（保底 {activeMeta.minPreferenceMemoryCount}） · 插件{' '}
+                    {Math.round(activeMeta.maxPluginJsonBytes / 1024)} KB · 组件{' '}
+                    {Math.round(activeMeta.maxWidgetJsonBytes / 1024)} KB（AI / Canvas ≤{' '}
+                    {Math.round(activeMeta.maxAiWidgetJsonBytes / 1024)} KB）
+                  </p>
+                );
+              })()}
             </div>
 
             {/* 联网搜索源与 BYOK 密钥 */}
