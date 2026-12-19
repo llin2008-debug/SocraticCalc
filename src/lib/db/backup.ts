@@ -23,6 +23,7 @@ import {
   normalizeExamSetRecord,
   normalizeQuestionRecord
 } from './examSetRepo';
+import { normalizeMemoryRecord } from './memoryRepo';
 import {
   db,
   SCHEMA_VERSION,
@@ -92,6 +93,7 @@ export interface BackupSummary {
   questionCount: number;
   ragDocCount: number;
   mistakeCount: number;
+  memoryCount: number;
   pluginCount: number;
   flashcardCount: number;
 }
@@ -110,7 +112,7 @@ export type ParseBackupResult =
 /**
  * 构建去敏全量备份载荷：
  * 1. 导出前必须先执行 syncMistakesFromLocalStorageToDexie()，保证反映成员 B 删改权威状态
- * 2. 强制排除 apiKey，绝不将密钥写入导出文件
+ * 2. 强制排除 apiKey 以及独立存储键 socraticcalc_search_config_v1（含 bochaApiKey / tavilyApiKey），绝不将任何密钥写入导出文件
  */
 export async function buildFullBackupPayload(): Promise<SocraticCalcBackupPayload> {
   const ready = await ensureDexieReady();
@@ -257,6 +259,7 @@ export async function exportFullBackupJson(): Promise<{
       questionCount: payload.tables.questions.length,
       ragDocCount: payload.tables.ragDocs.length,
       mistakeCount: payload.tables.mistakes.length,
+      memoryCount: payload.tables.memories.length,
       pluginCount: payload.tables.declarativePlugins.length,
       flashcardCount
     }
@@ -383,6 +386,22 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
     .map(normalizeMistakeItem)
     .filter((m): m is MistakeItem => m !== null);
 
+  const memories: MemoryRecord[] = rawMemories
+    .map(normalizeMemoryRecord)
+    .filter((item): item is NonNullable<ReturnType<typeof normalizeMemoryRecord>> => item !== null)
+    .map((item) => ({
+      id: item.id,
+      kind: item.kind,
+      topic: item.topic,
+      insight: item.insight,
+      content: `${item.topic}：${item.insight}`,
+      tags: item.tags,
+      enabled: item.enabled,
+      sourceSessionId: item.sourceSessionId,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt
+    }));
+
   const declarativePlugins: DeclarativePluginRecord[] = [];
   for (const item of rawPlugins) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
@@ -458,7 +477,7 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
       questions,
       ragDocs,
       mistakes,
-      memories: rawMemories as MemoryRecord[],
+      memories,
       declarativePlugins,
       pluginData
     }
@@ -476,6 +495,7 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
       questionCount: questions.length,
       ragDocCount: ragDocs.length,
       mistakeCount: mistakes.length,
+      memoryCount: memories.length,
       pluginCount: declarativePlugins.length,
       flashcardCount
     }

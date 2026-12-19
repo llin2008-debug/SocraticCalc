@@ -15,7 +15,7 @@ import {
 import type { ExamSetWithStats } from '../../types/examSet';
 import { SUBJECT_LABELS, type ChatSession } from '../chat/chatStorage';
 
-export type AppSidebarTabId = 'chat' | 'notebook' | 'rag' | 'flashcards';
+export type AppSidebarTabId = 'chat' | 'notebook' | 'rag' | 'flashcards' | 'memory';
 
 export interface AppSidebarNavItem {
   id: AppSidebarTabId;

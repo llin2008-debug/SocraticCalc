@@ -52,6 +52,7 @@ export interface AppearanceConfig {
   fontStyle: ReadingFontStyle;
   activeGemId: string;
   flashcardPluginEnabled: boolean;
+  memoryInjectionEnabled: boolean;
   customFontFamily?: string;
   customFontAssetId?: string;
   customFontName?: string;

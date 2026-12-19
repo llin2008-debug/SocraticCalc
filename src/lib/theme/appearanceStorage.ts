@@ -99,6 +99,7 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   fontStyle: 'serif',
   activeGemId: DEFAULT_ACTIVE_GEM_ID,
   flashcardPluginEnabled: true,
+  memoryInjectionEnabled: true,
   sidebarCollapsed: false
 };
 
@@ -381,6 +382,10 @@ export function loadAppearanceConfig(): AppearanceConfig {
         typeof parsed.flashcardPluginEnabled === 'boolean'
           ? parsed.flashcardPluginEnabled
           : true,
+      memoryInjectionEnabled:
+        typeof parsed.memoryInjectionEnabled === 'boolean'
+          ? parsed.memoryInjectionEnabled
+          : true,
       customFontFamily: safeCustomFont || undefined,
       customFontAssetId,
       customFontName: customFontAssetId ? customFontName : undefined,
@@ -408,6 +413,10 @@ export function saveAppearanceConfig(
     fontStyle: config.fontStyle === 'sans' ? 'sans' : 'serif',
     activeGemId: config.activeGemId || DEFAULT_ACTIVE_GEM_ID,
     flashcardPluginEnabled: Boolean(config.flashcardPluginEnabled),
+    memoryInjectionEnabled:
+      typeof config.memoryInjectionEnabled === 'boolean'
+        ? config.memoryInjectionEnabled
+        : true,
     ...(safeCustomFont ? { customFontFamily: safeCustomFont } : {}),
     ...(customFontAssetId
       ? {

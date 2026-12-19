@@ -36,6 +36,10 @@ export interface MemoryRecord {
   id: string;
   kind: string;
   content: string;
+  topic?: string;
+  insight?: string;
+  enabled?: boolean;
+  sourceSessionId?: string;
   tags?: string[];
   createdAt: string;
   updatedAt: string;

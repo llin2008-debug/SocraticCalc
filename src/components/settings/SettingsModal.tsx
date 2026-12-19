@@ -3,10 +3,12 @@ import {
   AlertCircle,
   BookMarked,
   CheckCircle2,
+  Cpu,
   Database,
   Download,
   Eye,
   EyeOff,
+  Globe,
   Loader2,
   MessageSquareHeart,
   PlugZap,
@@ -17,6 +19,7 @@ import {
   X
 } from 'lucide-react';
 import {
+  buildFullBackupPayload,
   exportFullBackupJson,
   parseAndValidateBackupJson,
   restoreFromBackupPayload,
@@ -24,10 +27,19 @@ import {
   type SocraticCalcBackupPayload
 } from '../../lib/db/backup';
 import {
+  DEFAULT_SEARCH_CONFIG,
+  QUOTA_TIER_LIMITS
+} from '../../lib/search/searchConfigStorage';
+import {
   getConfiguredApiBaseUrl,
   setConfiguredApiBaseUrl
 } from '../../services/apiEndpoint';
 import { testModelConnection, type ConnectionTestResult } from '../../services/llm';
+import type {
+  QuotaTier,
+  SearchAndAgentConfig,
+  SearchProvider
+} from '../../types/search';
 import type { AppSettings, ModelConfig, TutorTonePreset } from '../../types/settings';
 import {
   clampCustomNote,
@@ -42,7 +54,10 @@ import {
 export interface SettingsModalProps {
   open: boolean;
   settings: AppSettings;
+  searchConfig?: SearchAndAgentConfig;
+  storageRevision?: number;
   onChange: (next: AppSettings) => void;
+  onChangeSearchConfig?: (next: SearchAndAgentConfig) => void;
   onClose: () => void;
   onDataRestored?: (restoredSettings: AppSettings) => void;
 }
@@ -50,11 +65,21 @@ export interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   settings,
+  searchConfig = DEFAULT_SEARCH_CONFIG,
+  storageRevision = 0,
   onChange,
+  onChangeSearchConfig,
   onClose,
   onDataRestored
 }) => {
   const [showApiKey, setShowApiKey] = useState(false);
+  const [showSearchKeys, setShowSearchKeys] = useState(false);
+  const [liveCounts, setLiveCounts] = useState<{
+    sessionCount: number;
+    memoryCount: number;
+    flashcardCount: number;
+    ragDocCount: number;
+  } | null>(null);
   const [selectedPreset, setSelectedPreset] = useState<ProviderPresetId>(() =>
     detectProviderPresetId(settings.modelConfig.baseUrl)
   );
@@ -93,11 +118,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     probeAbortRef.current = null;
     setTesting(false);
     setShowApiKey(false);
+    setShowSearchKeys(false);
     setTestResult(null);
     setPendingRestore(null);
     setBackupNotice(null);
     setProxyBaseSavedTip(null);
   }, [open]);
+
+  // 打开弹窗或 storageRevision 变更时刷新本地存储概况（含 memoryCount）
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void buildFullBackupPayload()
+      .then((payload) => {
+        if (cancelled) return;
+        const flashcardCount = payload.tables.pluginData.filter(
+          (row) =>
+            row.pluginId === 'builtin-flashcards' && row.key.startsWith('card:')
+        ).length;
+        setLiveCounts({
+          sessionCount: payload.tables.sessions.length,
+          memoryCount: payload.tables.memories.length,
+          flashcardCount,
+          ragDocCount: payload.tables.ragDocs.length
+        });
+      })
+      .catch(() => {
+        // 忽略读取异常
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, storageRevision]);
 
   // 当非输入法组合态时，保持草稿与外部设置同步
   useEffect(() => {
@@ -249,7 +301,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const result = await exportFullBackupJson();
       setBackupNotice({
         tone: 'emerald',
-        text: `已导出全量备份 ${result.fileName}（含 ${result.summary.sessionCount} 个会话、${result.summary.assetCount} 张图片、${result.summary.examSetCount} 套整卷、${result.summary.questionCount} 道切题、${result.summary.ragDocCount} 份真题、${result.summary.mistakeCount} 条错题、${result.summary.pluginCount} 个插件、${result.summary.flashcardCount} 张抽认卡，已强制排除 API Key）。`
+        text: `已导出全量备份 ${result.fileName}（含 ${result.summary.sessionCount} 个会话、${result.summary.assetCount} 张图片、${result.summary.examSetCount} 套整卷、${result.summary.questionCount} 道切题、${result.summary.ragDocCount} 份真题、${result.summary.mistakeCount} 条错题、${result.summary.memoryCount} 条记忆、${result.summary.pluginCount} 个插件、${result.summary.flashcardCount} 张抽认卡，已强制排除模型与搜索 API Key）。`
       });
     } catch (error) {
       setBackupNotice({
@@ -303,7 +355,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onDataRestored?.(restoredSettings);
       setBackupNotice({
         tone: 'emerald',
-        text: `已恢复备份数据（${restoredSummary.sessionCount} 个会话、${restoredSummary.assetCount} 张图片、${restoredSummary.examSetCount} 套整卷、${restoredSummary.questionCount} 道切题、${restoredSummary.ragDocCount} 份真题、${restoredSummary.mistakeCount} 条错题、${restoredSummary.pluginCount} 个插件、${restoredSummary.flashcardCount} 张抽认卡），本机 API Key 已安全保留。`
+        text: `已恢复备份数据（${restoredSummary.sessionCount} 个会话、${restoredSummary.assetCount} 张图片、${restoredSummary.examSetCount} 套整卷、${restoredSummary.questionCount} 道切题、${restoredSummary.ragDocCount} 份真题、${restoredSummary.mistakeCount} 条错题、${restoredSummary.memoryCount} 条记忆、${restoredSummary.pluginCount} 个插件、${restoredSummary.flashcardCount} 张抽认卡），本机模型与搜索 API Key 已安全保留。`
       });
     } catch (error) {
       setBackupNotice({
@@ -734,6 +786,202 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
+          {/* 区块 3.5：Agent 工具配额（固定两档）与联网搜索（独立键排除备份） */}
+          <section className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm space-y-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+                  <Cpu className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">
+                    Agent 工具配额与联网搜索
+                  </h3>
+                  <p className="text-[11px] text-muted">
+                    独立存储于本机，强制排除在全量 JSON 备份之外
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={searchConfig.agentToolsEnabled}
+                aria-label="切换 Agent 受控工具总开关"
+                onClick={() =>
+                  onChangeSearchConfig?.({
+                    ...searchConfig,
+                    agentToolsEnabled: !searchConfig.agentToolsEnabled
+                  })
+                }
+                className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                  searchConfig.agentToolsEnabled
+                    ? 'justify-end bg-accent'
+                    : 'justify-start bg-ink/25'
+                }`}
+              >
+                <span className="h-5 w-5 rounded-full bg-white shadow-sm" />
+              </button>
+            </div>
+
+            {/* 固定两档配额分段切换（禁止手动输入自定义上限） */}
+            <div>
+              <p className="mb-1.5 text-xs font-medium text-ink/85">
+                上下文与工具配额档位（固定两档，安全红线恒生效）
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {(['lite', 'standard'] as QuotaTier[]).map((tierKey) => {
+                  const meta = QUOTA_TIER_LIMITS[tierKey];
+                  const isSelected = searchConfig.quotaTier === tierKey;
+                  return (
+                    <button
+                      key={tierKey}
+                      type="button"
+                      data-quota-tier={tierKey}
+                      aria-pressed={isSelected}
+                      onClick={() =>
+                        onChangeSearchConfig?.({
+                          ...searchConfig,
+                          quotaTier: tierKey
+                        })
+                      }
+                      className={`rounded-xl border p-2.5 text-left transition-all ${
+                        isSelected
+                          ? 'border-accent bg-accent-soft/75 ring-1 ring-accent/25'
+                          : 'border-ink/15 bg-surface/55 hover:bg-surface'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className={`text-xs font-semibold ${
+                            isSelected ? 'text-accent' : 'text-ink'
+                          }`}
+                        >
+                          {meta.label}
+                        </span>
+                        <span className="font-mono text-[10px] text-muted">
+                          ≤{meta.maxAgentSteps}步
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10px] leading-snug text-muted">
+                        {meta.targetModelHint}
+                      </p>
+                      <p className="mt-1 font-mono text-[10px] leading-relaxed text-ink/80">
+                        工具 {Math.round(meta.maxToolOutputChars / 1000)}K · 压缩{' '}
+                        {Math.round(meta.compactTriggerChars / 1000)}K / 留
+                        {meta.compactKeepRecentMsgs}条 · 记忆 {meta.maxMemoryInjectCount}
+                        (保底{meta.minPreferenceMemoryCount}) · 插件{' '}
+                        {Math.round(meta.maxPluginJsonBytes / 1024)}KB
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 联网搜索源与 BYOK 密钥 */}
+            <div className="space-y-2.5 border-t border-ink/10 pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Globe className="h-3.5 w-3.5 text-accent" />
+                  <span className="text-xs font-semibold text-ink">
+                    联网搜索通道（BYOK 优先，无 Key 开放源 4s 兜底）
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSearchKeys((prev) => !prev)}
+                  className="text-[11px] font-medium text-accent hover:underline"
+                >
+                  {showSearchKeys ? '隐藏密钥' : '显示密钥'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { id: 'auto', label: '自动优先' },
+                    { id: 'bocha', label: '博查' },
+                    { id: 'tavily', label: 'Tavily' },
+                    { id: 'open', label: '仅开放源' }
+                  ] as ReadonlyArray<{ id: SearchProvider; label: string }>
+                ).map((opt) => {
+                  const active = searchConfig.provider === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeSearchConfig?.({
+                          ...searchConfig,
+                          provider: opt.id
+                        })
+                      }
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                        active
+                          ? 'border-accent bg-accent-soft text-accent'
+                          : 'border-ink/15 bg-surface/60 text-muted hover:text-ink'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="settings-bocha-key"
+                    className="mb-1 block text-[11px] font-medium text-muted"
+                  >
+                    博查 Search API Key（选填）
+                  </label>
+                  <input
+                    id="settings-bocha-key"
+                    type={showSearchKeys ? 'text' : 'password'}
+                    value={searchConfig.bochaApiKey}
+                    onChange={(e) =>
+                      onChangeSearchConfig?.({
+                        ...searchConfig,
+                        bochaApiKey: e.target.value
+                      })
+                    }
+                    placeholder="仅存本机，不写入备份"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full rounded-xl border border-ink/15 bg-surface/65 px-2.5 py-1.5 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="settings-tavily-key"
+                    className="mb-1 block text-[11px] font-medium text-muted"
+                  >
+                    Tavily API Key（选填）
+                  </label>
+                  <input
+                    id="settings-tavily-key"
+                    type={showSearchKeys ? 'text' : 'password'}
+                    value={searchConfig.tavilyApiKey}
+                    onChange={(e) =>
+                      onChangeSearchConfig?.({
+                        ...searchConfig,
+                        tavilyApiKey: e.target.value
+                      })
+                    }
+                    placeholder="tvly-...（仅存本机）"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full rounded-xl border border-ink/15 bg-surface/65 px-2.5 py-1.5 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none"
+                  />
+                </div>
+              </div>
+              <p className="text-[10px] leading-relaxed text-muted">
+                无 Key 或 BYOK 超时时自动并行查询 Wikipedia（中文优先）与 arXiv，最长 4 秒兜底降级为仅本地真题库，绝不报错中断。
+              </p>
+            </div>
+          </section>
+
           {/* 区块 4：本地 IndexedDB 全量备份与恢复（强制排除 apiKey） */}
           <section className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
             <div className="flex items-center gap-2">
@@ -745,8 +993,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   本地数据与全量备份（IndexedDB）
                 </h3>
                 <p className="text-[11px] text-muted">
-                  包含对话记录、题目图片、真题库与错题本；导出默认强制排除 API Key
+                  包含对话记录、图片、真题库、错题本与长期记忆；导出强制排除所有 API Key
                 </p>
+                {liveCounts && (
+                  <p
+                    data-backup-live-counts="true"
+                    className="mt-1 font-mono text-[10px] text-ink/75"
+                  >
+                    当前本机：{liveCounts.sessionCount} 会话 · {liveCounts.ragDocCount} 份真题 · {liveCounts.memoryCount} 条记忆 · {liveCounts.flashcardCount} 张抽认卡
+                  </p>
+                )}
               </div>
             </div>
 
@@ -790,7 +1046,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="mt-1 text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
                   备份时间：{pendingRestore.summary.exportedAt.slice(0, 19).replace('T', ' ')} · 版本 v{pendingRestore.summary.schemaVersion}
                   <br />
-                  包含：{pendingRestore.summary.sessionCount} 个会话、{pendingRestore.summary.assetCount} 张图片、{pendingRestore.summary.examSetCount} 套整卷、{pendingRestore.summary.questionCount} 道切题、{pendingRestore.summary.ragDocCount} 份真题、{pendingRestore.summary.mistakeCount} 条错题、{pendingRestore.summary.pluginCount} 个插件、{pendingRestore.summary.flashcardCount} 张抽认卡（将保留本机当前 API Key）。
+                  包含：{pendingRestore.summary.sessionCount} 个会话、{pendingRestore.summary.assetCount} 张图片、{pendingRestore.summary.examSetCount} 套整卷、{pendingRestore.summary.questionCount} 道切题、{pendingRestore.summary.ragDocCount} 份真题、{pendingRestore.summary.mistakeCount} 条错题、{pendingRestore.summary.memoryCount} 条记忆、{pendingRestore.summary.pluginCount} 个插件、{pendingRestore.summary.flashcardCount} 张抽认卡（将保留本机模型与搜索 API Key）。
                 </p>
                 <div className="mt-2.5 flex items-center gap-2">
                   <button
