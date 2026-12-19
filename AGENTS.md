@@ -6,8 +6,8 @@
 - **唯一技术栈**：Vite + React 18 + TypeScript + Tailwind CSS + `vite-plugin-pwa` + `react-markdown` + `remark-math` + `rehype-katex` + `katex` + `lucide-react`（`v2-next` 分支额外允许引入 `dexie` 用于 IndexedDB 结构化本地存储与 Blob 托管，以及 `pdfjs-dist` 用于整卷 PDF 本地渲染；其中 `pdfjs-dist` 严禁静态导入，仅允许动态 `import()` 懒加载、单独输出本地 Worker 不请求外部 CDN，并同步在 Workbox 中配置 `maximumFileSizeToCacheInBytes`）。
 - **禁止项**：严禁切换为 Next.js；严禁引入后端数据库、LangChain、向量数据库、Embedding SDK 或需 C++ 编译的本地分词包（如 `nodejieba`）。
 - **本地与云端统一接口中转**：
-  - 部署到 Vercel 时使用根目录 `api/chat.ts` 无服务器函数转发 OpenAI 兼容请求。
-  - 本地开发必须在 `vite.config.ts` 注册自定义中间件拦截 `/api/chat`，执行与 `api/chat.ts` 一致的转发逻辑，保证仅运行 `npm install && npm run dev` 即可完整工作。
+  - 部署到 Vercel 时使用根目录 `api/chat.ts` 无服务器函数转发 OpenAI 兼容请求（`v2-next` Phase 4 起允许无状态按需透传 `tools`、`tool_choice`、`assistant.tool_calls` 与 `role: 'tool'`，严禁拼装提示词或落盘密钥），并使用无状态 `api/search.ts` 提供联网搜索转发（强制 SSRF 白名单：仅限博查、Tavily、中英文 Wikipedia、arXiv；BYOK 10s 超时；开放源 4s 硬超时兜底并返回 `200 OK`）。
+  - 本地开发必须在 `vite.config.ts` 注册自定义中间件拦截 `/api/chat` 与 `/api/search`，执行与 `api/chat.ts`、`api/search.ts` 一致的转发逻辑，保证仅运行 `npm install && npm run dev` 即可完整工作。
 - **双端兼容隔离层（禁止在 UI 组件里直接写 fetch 调模型或写 `a.download` 导出）**：
   - 大模型请求统一收口于 `src/services/llm.ts`，API 地址解析收口于 `src/services/apiEndpoint.ts`（预留 Capacitor 原生 HTTP 与自定义代理基址切换口）。
   - HTML 学案导出仍统一收口于成员 B 的 `src/services/exportHtml.ts`（当前用 Blob 下载，预留 `@capacitor/filesystem` + `@capacitor/share` 切换口）；`v2-next` 新增的通用文件下载与独立 Markdown 导出收口于 `src/services/fileExport.ts` 与 `src/services/exportMarkdown.ts`。
@@ -17,7 +17,7 @@
   - `src/types/rag.ts`
   - `src/types/mistake.ts`
   - `src/types/settings.ts`
-- **成员 A 专属目录**：`api/chat.ts`、`vite.config.ts`、`src/services/llm.ts`、`src/lib/prompts/`、`src/lib/rag/`、`src/components/chat/`、`src/components/rag/`、`src/components/settings/`。
+- **成员 A 专属目录**：`api/chat.ts`、`api/search.ts`、`vite.config.ts`、`src/services/llm.ts`、`src/lib/prompts/`、`src/lib/rag/`、`src/components/chat/`、`src/components/rag/`、`src/components/settings/`。
 - **成员 B 专属目录**：`src/services/exportHtml.ts`、`src/lib/html-template/`、`src/components/notebook/`、`src/data/mockMistakes.ts`、`public/sample-exams/`。
 - 处理某一方模块任务时，禁止顺手修改另一方负责的文件。
 
