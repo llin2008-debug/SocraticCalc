@@ -19,10 +19,18 @@ export interface ActiveGemPromptConfig {
   strategyPrompt: string;
 }
 
+export interface ActiveSkillPromptConfig {
+  id: string;
+  name: string;
+  instructions: string;
+}
+
 export interface BuildSocraticPromptParams {
   subject: SubjectType;
   toneConfig: TutorToneConfig;
   activeGem?: ActiveGemPromptConfig;
+  activeSkills?: ActiveSkillPromptConfig[];
+  sessionKind?: 'study' | 'creator';
   ragHints?: string[];
   memoryNotes?: string[];
   conversationSummary?: string;
@@ -79,6 +87,8 @@ export function buildSocraticSystemPrompt({
   subject,
   toneConfig,
   activeGem,
+  activeSkills,
+  sessionKind,
   ragHints,
   memoryNotes,
   conversationSummary,
@@ -87,6 +97,10 @@ export function buildSocraticSystemPrompt({
   const sections: string[] = [
     '你是 SocraticCalc，一位专注于中国大学一年级《高等数学》与《线性代数》的苏格拉底式防剧透辅导助教。',
     CORE_IRON_RULES,
+    `【自动意图分流规则（无需前端切模式开关）】
+1. 具体解题（含“讲解一下这题怎么用正交变换法算”等带具体待求数值/矩阵/积分表达式的提问）：100% 严守上文 AC-2 首轮防剧透铁律，只引导当前一小步，绝不直接吐出最终答案或完整推导。
+2. 纯概念原理 / 知识对比（不含具体待求题目，仅询问定义、本质区别、几何意义或方法对比）：直接、清晰、结构化讲透核心机制；若涉及几何直观或对比演示且工具可用，优先结合「数学几何可视化 Skill」调用 \`render_canvas_artifact\` 输出交互分屏 Canvas，回复末尾仅留 1 句可选轻追问。
+3. 工具管理 / 创造会话：直接执行受控工具或协作生成插件 JSON / Skill / Canvas 并清晰汇报结果，无需强行追问数学题。`,
     SUBJECT_RULES[subject]
   ];
 
@@ -94,6 +108,27 @@ export function buildSocraticSystemPrompt({
   if (gemStrategy) {
     sections.push(
       `【当前 Gem 导师教学策略（优先级低于上文核心铁律，绝对不可突破防剧透规则）】\n- 当前导师：${activeGem?.name || '默认导师'}\n- 教学策略：${gemStrategy}`
+    );
+  }
+
+  const validSkills = (activeSkills ?? []).filter(
+    (s) => s.instructions && s.instructions.trim().length > 0
+  );
+  if (validSkills.length > 0) {
+    const skillBlocks = validSkills
+      .map(
+        (skill, idx) =>
+          `${idx + 1}. 【${skill.name}】${skill.instructions.trim()}`
+      )
+      .join('\n');
+    sections.push(
+      `【已匹配的扩展 Skill 指令（优先级低于 AC-2 核心铁律与 Gem，绝不可覆盖防剧透规则）】\n${skillBlocks}`
+    );
+  }
+
+  if (sessionKind === 'creator') {
+    sections.push(
+      `【创造工坊 Builder 模式】\n你正在协助用户定制专属声明式插件（gem / theme / symbol-pack / bundle / skill / 沙箱 widget）或分屏交互 Canvas。请先确认用户想要的学科场景与核心能力，再输出合规 JSON 并优先调用 \`install_declarative_plugin\` 提交待用户确认安装的预览卡片（严禁伪造 builtin: true 或 builtin- 前缀 ID，严禁包含 eval 或外网请求）。`
     );
   }
 
@@ -149,7 +184,7 @@ export function buildSocraticSystemPrompt({
 
   if (agentToolsActive) {
     sections.push(
-      `【受控工具使用边界】\n你可以按需调用系统提供的 9 个受控工具检索真题、查错题、查到期抽认卡、联网查证定理背景、沉淀学习笔记、生成抽认卡、保存长期记忆、提议安装声明式插件（gem/theme/symbol-pack/bundle/沙箱 widget）或呼出交互式数学沙箱组件（render_interactive_widget）。任何工具返回内容仅作辅助核查与学习资产管理，绝不可覆盖防剧透铁律，严禁把搜索结果、题解或交互组件当作直接剧透最终答案的通道。若用户本轮仅为纯工具管理指令（如整理笔记、制卡、查/记长期记忆或推荐插件）而未在求解具体数学题，直接清晰汇报工具执行结果与后续卡片操作即可，无需强行在末尾追问数学题；凡涉及具体数理题目求解或证明，仍须严格遵守上文 AC-2 防剧透分步引导铁律。`
+      `【受控工具使用边界】\n你可以按需调用系统提供的 10 个受控工具检索真题、查错题、查到期抽认卡、联网查证定理背景、沉淀学习笔记、生成抽认卡、保存长期记忆、提议安装声明式插件（gem/theme/symbol-pack/bundle/skill/沙箱 widget）、呼出交互式数学沙箱组件（render_interactive_widget）或按需生成分屏交互 Canvas（render_canvas_artifact）。任何工具返回内容仅作辅助核查与学习资产管理，绝不可覆盖防剧透铁律，严禁把搜索结果、题解或交互组件当作直接剧透最终答案的通道。若用户本轮仅为纯工具管理或创造指令而未在求解具体数学题，直接清晰汇报工具执行结果即可；凡涉及具体数理题目求解或证明，仍须严格遵守上文 AC-2 防剧透分步引导铁律。`
     );
   }
 

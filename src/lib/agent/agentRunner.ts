@@ -16,6 +16,11 @@ import {
   recallRelevantMemories
 } from '../db/memoryRepo';
 import {
+  expandActivePlugins,
+  listDeclarativePlugins,
+  matchRelevantSkills
+} from '../plugins/pluginRepo';
+import {
   buildSocraticSystemPrompt,
   type ActiveGemPromptConfig
 } from '../prompts/socratic';
@@ -38,6 +43,7 @@ export interface RunAgentTurnParams {
   settings: AppSettings;
   searchConfig: SearchAndAgentConfig;
   activeGem?: ActiveGemPromptConfig;
+  sessionKind?: 'study' | 'creator';
   boundRagDocIds?: string[];
   ragHints: string[];
   memoryInjectionEnabled: boolean;
@@ -67,6 +73,7 @@ export async function runAgentTurn(
     settings,
     searchConfig,
     activeGem,
+    sessionKind,
     boundRagDocIds,
     ragHints,
     memoryInjectionEnabled,
@@ -107,12 +114,28 @@ export async function runAgentTurn(
     });
   }
 
-  // 3) 组装 System Prompt（AC-2 防剧透铁律恒在最前）
+  // 3) 组装 System Prompt（AC-2 防剧透铁律恒在最前；按相关性注入启用中的自定义 Skill）
+  let activeSkills: Array<{ id: string; name: string; instructions: string }> = [];
+  try {
+    const allPlugins = await listDeclarativePlugins();
+    const { enabledSkills } = expandActivePlugins(allPlugins);
+    const matched = matchRelevantSkills(enabledSkills, latestUserText, 3);
+    activeSkills = matched.map((s) => ({
+      id: s.id,
+      name: s.name,
+      instructions: s.config.instructions
+    }));
+  } catch {
+    activeSkills = [];
+  }
+
   const toolsEnabled = searchConfig.agentToolsEnabled;
   const systemPrompt = buildSocraticSystemPrompt({
     subject,
     toneConfig: settings.toneConfig,
     activeGem,
+    activeSkills,
+    sessionKind,
     ragHints,
     memoryNotes,
     conversationSummary: compaction.compacted ? compaction.summary : undefined,

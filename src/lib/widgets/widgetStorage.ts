@@ -3,8 +3,8 @@ import { ensureDexieReady } from '../db/migration';
 import { containsForbiddenKeysOrDeepNesting } from '../plugins/pluginRepo';
 
 export const WIDGET_STATE_KEY_PREFIX = 'widget:';
-export const MAX_WIDGET_STATE_SINGLE_BYTES = 64 * 1024;
-export const MAX_WIDGET_STATE_PLUGIN_TOTAL_BYTES = 256 * 1024;
+export const MAX_WIDGET_STATE_SINGLE_BYTES = 128 * 1024;
+export const MAX_WIDGET_STATE_PLUGIN_TOTAL_BYTES = 512 * 1024;
 const WIDGET_STATE_FALLBACK_KEY = 'socraticcalc_widget_state_fallback_v1';
 
 const encoder = new TextEncoder();

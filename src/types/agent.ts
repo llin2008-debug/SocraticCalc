@@ -39,7 +39,8 @@ export type AgentToolName =
   | 'create_flashcards'
   | 'save_learner_memory'
   | 'install_declarative_plugin'
-  | 'render_interactive_widget';
+  | 'render_interactive_widget'
+  | 'render_canvas_artifact';
 
 export type AgentToolStatus =
   | 'running'
@@ -93,6 +94,18 @@ export interface WidgetRenderMeta {
   instanceKey: string;
 }
 
+/** 仅持久化轻量 Canvas 引用元数据，源码存入 Dexie pluginData (builtin-canvas-artifacts) */
+export interface CanvasArtifactMeta {
+  artifactId: string;
+  title: string;
+  summary?: string;
+  skillName?: string;
+  fromWebSearch?: boolean;
+  instanceKey: string;
+  /** 仅官方内置 demoMode 剧本置 true，AI 动态生成一律 false（默认点击运行） */
+  isOfficialDemo?: boolean;
+}
+
 export interface AgentToolTraceEntry {
   id: string;
   toolName: AgentToolName | string;
@@ -107,6 +120,7 @@ export interface AgentToolTraceEntry {
   viewAction?: ToolViewAction;
   pendingInstall?: PendingPluginInstallMeta;
   widgetRender?: WidgetRenderMeta;
+  canvasArtifact?: CanvasArtifactMeta;
 }
 
 export interface AgentRunResult {

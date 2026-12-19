@@ -21,6 +21,7 @@ import {
   expandActivePlugins,
   listDeclarativePlugins,
   MAX_WIDGET_DEFAULT_PROPS_BYTES,
+  RETIRED_BUILTIN_WIDGET_IDS,
   validateImportableDeclarativePluginJson
 } from '../plugins/pluginRepo';
 import {
@@ -31,10 +32,14 @@ import {
 } from '../rag/examStorage';
 import { DEFAULT_MIN_SCORE, retrieveExamChunks } from '../rag/retriever';
 import {
-  AI_MAX_WIDGET_JSON_BYTES,
   getQuotaLimits,
   performWebSearch
 } from '../search/searchConfigStorage';
+import {
+  generateCanvasArtifactId,
+  OFFICIAL_DEMO_CANVAS_ID,
+  saveCanvasArtifact
+} from '../widgets/canvasArtifactStorage';
 import { markWidgetFreshlyInvoked } from '../widgets/widgetRuntimeManager';
 
 export const TOOL_LABELS: Record<AgentToolName, string> = {
@@ -46,7 +51,8 @@ export const TOOL_LABELS: Record<AgentToolName, string> = {
   create_flashcards: '生成抽认卡',
   save_learner_memory: '保存长期学情记忆',
   install_declarative_plugin: '提议安装声明式插件',
-  render_interactive_widget: '呼出交互式数学沙箱'
+  render_interactive_widget: '呼出交互式数学沙箱',
+  render_canvas_artifact: '生成分屏交互 Canvas'
 };
 
 export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
@@ -203,13 +209,13 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'install_declarative_plugin',
       description:
-        '提交一个声明式插件（gem / theme / symbol-pack / bundle 或沙箱 widget）进行安全校验并生成预览卡片，须待用户点击「确认安装」后才落库生效。严禁伪造 builtin: true 或 builtin- 前缀 ID；widget 仅接受拆分 html/css/js 并在无同源沙箱内运行；bundle 仅允许通过 widgetIds 引用组件，不得内嵌源码。',
+        '提交一个声明式插件（gem / theme / symbol-pack / bundle / skill 或沙箱 widget）进行安全校验并生成预览卡片，须待用户点击「确认安装」后才落库生效。严禁伪造 builtin: true 或 builtin- 前缀 ID；widget 仅接受拆分 html/css/js 并在无同源沙箱内运行；bundle 仅允许通过 widgetIds 引用组件，不得内嵌源码。',
       parameters: {
         type: 'object',
         properties: {
           pluginJson: {
             type: 'string',
-            description: '完整的插件 JSON 字符串（非 widget 受配额上限 32/128 KB，widget 统一 ≤ 64 KB）'
+            description: '完整的插件 JSON 字符串（非 widget 受配额上限 32/128/256 KB，AI widget 上限 64/64/128 KB）'
           }
         },
         required: ['pluginJson']
@@ -221,7 +227,7 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'render_interactive_widget',
       description:
-        '在对话中渲染一个已启用且已安装的沙箱交互组件（如 builtin-widget-function-plot 函数图像与极限/切线探索器、builtin-widget-matrix-rref 矩阵初等行变换沙盒）。严守 AC-2 防剧透，不可通过组件直接给出最终答案。',
+        '在对话中渲染一个已启用且已安装的沙箱交互组件（如 builtin-widget-function-plot 函数图像与极限/切线探索器）。严守 AC-2 防剧透，不可通过组件直接给出最终答案。',
       parameters: {
         type: 'object',
         properties: {
@@ -241,6 +247,37 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
         required: ['widgetId']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'render_canvas_artifact',
+      description:
+        '按需生成一个在对话内先显示入口卡片、用户点击后展开右侧分屏面板的交互式数学 Canvas 演示（源码写入本地 Dexie，不塞入对话历史）。严格遵守 html 仅 body 片段、同步暖赭石/深色 CSS 变量、禁用 eval/外网请求。',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Canvas 标题（≤ 60 字）' },
+          html: {
+            type: 'string',
+            description: '仅允许 HTML body 片段，严禁 <!doctype>/<html>/<head>/<body>/<base>/<meta refresh>'
+          },
+          css: {
+            type: 'string',
+            description: '样式文本（优先使用宿主 RGB CSS 变量：--color-canvas/--color-surface/--color-ink/--color-muted/--color-accent）'
+          },
+          js: {
+            type: 'string',
+            description: '纯原生 JS（无 eval/new Function/外网请求），可通过 window.SocraticWidget 接入主题与插入公式'
+          },
+          summary: {
+            type: 'string',
+            description: '可选简短演示说明（≤ 200 字）'
+          }
+        },
+        required: ['title', 'html', 'css', 'js']
+      }
+    }
   }
 ];
 
@@ -254,6 +291,8 @@ export interface AgentToolExecutionContext {
   searchConfig: SearchAndAgentConfig;
   /** 本轮工具链或当前会话历史 toolTrace 曾调用过 web_search 时置 true */
   usedWebSearch?: boolean;
+  /** 仅限宿主可信演示剧本（demoScript.ts）传入，绝不可由 LLM 工具入参覆盖 */
+  allowOfficialDemoCanvas?: boolean;
   signal?: AbortSignal;
   step?: number;
 }
@@ -655,10 +694,10 @@ export async function executeAgentToolCall(
         );
       }
 
-      const maxBytes = getQuotaLimits(ctx.searchConfig.quotaTier).maxPluginJsonBytes;
+      const limits = getQuotaLimits(ctx.searchConfig.quotaTier);
       const checked = validateImportableDeclarativePluginJson(rawJson, {
-        maxBytes,
-        maxWidgetBytes: AI_MAX_WIDGET_JSON_BYTES,
+        maxBytes: limits.maxPluginJsonBytes,
+        maxWidgetBytes: limits.maxAiWidgetJsonBytes,
         source: 'ai'
       });
       if (!checked.ok) {
@@ -707,6 +746,19 @@ export async function executeAgentToolCall(
         return finish(
           { ok: false, error: 'widgetId 不能为空' },
           { status: 'error', summary: '缺少组件标识 widgetId。' }
+        );
+      }
+
+      if (RETIRED_BUILTIN_WIDGET_IDS.has(widgetId)) {
+        return finish(
+          {
+            ok: false,
+            error: `内置组件 "${widgetId}" 已下线，请改用函数图像探索器或分屏交互 Canvas。`
+          },
+          {
+            status: 'error',
+            summary: `组件 "${widgetId}" 已下线，无法再调用。`
+          }
         );
       }
 
@@ -799,6 +851,83 @@ export async function executeAgentToolCall(
             title,
             props: safeProps,
             instanceKey
+          }
+        }
+      );
+    }
+
+    if (toolName === 'render_canvas_artifact') {
+      const title =
+        typeof args.title === 'string' && args.title.trim()
+          ? args.title.trim().slice(0, 60)
+          : '交互式数学 Canvas';
+      const html = typeof args.html === 'string' ? args.html : '';
+      const css = typeof args.css === 'string' ? args.css : '';
+      const js = typeof args.js === 'string' ? args.js : '';
+      const summary =
+        typeof args.summary === 'string' && args.summary.trim()
+          ? args.summary.trim().slice(0, 200)
+          : undefined;
+      const skillName =
+        typeof args.skillName === 'string' && args.skillName.trim()
+          ? args.skillName.trim().slice(0, 48)
+          : '数学几何可视化 Skill';
+      const isOfficialDemo = ctx.allowOfficialDemoCanvas === true;
+      const artifactId = isOfficialDemo
+        ? OFFICIAL_DEMO_CANVAS_ID
+        : generateCanvasArtifactId();
+
+      if (!html.trim()) {
+        return finish(
+          { ok: false, error: 'html 片段不能为空' },
+          { status: 'error', summary: 'Canvas 缺少 HTML body 片段。' }
+        );
+      }
+
+      const limits = getQuotaLimits(ctx.searchConfig.quotaTier);
+      const fromWebSearch = ctx.usedWebSearch === true ? true : undefined;
+      const saved = await saveCanvasArtifact(
+        {
+          artifactId,
+          title,
+          html,
+          css,
+          js,
+          summary,
+          skillName,
+          fromWebSearch,
+          isOfficialDemo
+        },
+        limits.maxAiWidgetJsonBytes
+      );
+
+      if (!saved.ok) {
+        return finish(
+          { ok: false, error: saved.error },
+          { status: 'error', summary: saved.error }
+        );
+      }
+
+      const instanceKey = `canvas_${ctx.sessionId}_${traceId}`;
+      return finish(
+        {
+          ok: true,
+          artifactId: saved.record.artifactId,
+          title: saved.record.title,
+          byteSize: saved.record.byteSize,
+          ...(fromWebSearch ? { fromWebSearch: true } : {})
+        },
+        {
+          status: 'success',
+          summary: `已生成分屏交互 Canvas「${saved.record.title}」（源码已存入本地 IndexedDB，${(saved.record.byteSize / 1024).toFixed(1)} KB）。`,
+          canvasArtifact: {
+            artifactId: saved.record.artifactId,
+            title: saved.record.title,
+            summary: saved.record.summary,
+            skillName: saved.record.skillName,
+            fromWebSearch,
+            instanceKey,
+            isOfficialDemo: isOfficialDemo ? true : undefined
           }
         }
       );

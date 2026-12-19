@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlertTriangle,
   BookMarked,
   BookmarkCheck,
   BookmarkPlus,
@@ -12,12 +13,15 @@ import {
   Layers,
   Lightbulb,
   Loader2,
+  PanelRightOpen,
+  Sparkles,
   StepForward,
   ZoomIn
 } from 'lucide-react';
 import { stripReadyForQuizTag } from '../../lib/prompts/socratic';
 import { useAssetObjectUrl } from '../../lib/db/assets';
-import type { AgentToolTraceEntry } from '../../types/agent';
+import { RETIRED_BUILTIN_WIDGET_IDS } from '../../lib/plugins/pluginRepo';
+import type { AgentToolTraceEntry, CanvasArtifactMeta } from '../../types/agent';
 import type { WidgetPlugin } from '../../types/plugin';
 import { MathMarkdown } from '../common/MathMarkdown';
 import { SandboxedWidgetHost } from '../widgets/SandboxedWidgetHost';
@@ -133,6 +137,7 @@ export interface ChatMessageItemProps {
   enabledWidgets?: WidgetPlugin[];
   onInsertLatexFromWidget?: (latex: string) => void;
   onSendPromptFromWidget?: (prompt: string) => void;
+  onOpenCanvas?: (artifact: CanvasArtifactMeta) => void;
   onToggleRagExpand: (msgId: string) => void;
   onOpenLightbox: (src: string, assetId?: string) => void;
   onCopyMessage: (msg: StoredChatMessage) => void;
@@ -157,6 +162,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     enabledWidgets = [],
     onInsertLatexFromWidget,
     onSendPromptFromWidget,
+    onOpenCanvas,
     onToggleRagExpand,
     onOpenLightbox,
     onCopyMessage,
@@ -262,6 +268,9 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     const widgetRenders = toolTrace.filter(
       (entry) => Boolean(entry.widgetRender)
     );
+    const canvasArtifacts = toolTrace.filter(
+      (entry) => Boolean(entry.canvasArtifact)
+    );
 
     return (
       <div className="flex min-w-0 flex-col items-start gap-1.5">
@@ -278,6 +287,17 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
         {/* 内嵌沙箱交互组件独立于工具日志折叠态之外，常驻展示于 AI 气泡上方 */}
         {widgetRenders.map((entry) => {
           const meta = entry.widgetRender!;
+          if (RETIRED_BUILTIN_WIDGET_IDS.has(meta.widgetId)) {
+            return (
+              <div
+                key={meta.instanceKey}
+                data-widget-retired={meta.widgetId}
+                className="w-full max-w-[95%] rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 sm:max-w-[88%]"
+              >
+                该内置组件（<code className="rounded bg-canvas px-1 font-mono text-[11px]">{meta.widgetId}</code>）已下线，历史记录已保留。
+              </div>
+            );
+          }
           const widgetDef = enabledWidgets.find((w) => w.id === meta.widgetId);
           if (!widgetDef) {
             return (
@@ -286,7 +306,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                 data-widget-missing={meta.widgetId}
                 className="w-full max-w-[95%] rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 sm:max-w-[88%]"
               >
-                交互组件 <code className="rounded bg-canvas px-1 font-mono text-[11px]">{meta.widgetId}</code> 已停用或被删除，可在插件中心重新启用。
+                交互组件 <code className="rounded bg-canvas px-1 font-mono text-[11px]">{meta.widgetId}</code> 已停用或被删除，可在创造工坊重新启用。
               </div>
             );
           }
@@ -304,6 +324,63 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                 onInsertLatex={onInsertLatexFromWidget}
                 onSendPrompt={onSendPromptFromWidget}
               />
+            </div>
+          );
+        })}
+
+        {/* 对话内 Canvas 入口卡片（默认不强行劈屏，点击后在右侧展开分屏面板） */}
+        {canvasArtifacts.map((entry) => {
+          const artifact = entry.canvasArtifact!;
+          return (
+            <div
+              key={artifact.instanceKey}
+              data-canvas-entry-card={artifact.artifactId}
+              className="w-full max-w-[95%] overflow-hidden rounded-2xl border border-accent/30 bg-canvas p-3.5 shadow-sm sm:max-w-[88%]"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                      <Sparkles className="h-2.5 w-2.5" />
+                      已调用：{artifact.skillName || '数学几何可视化 Skill'}
+                    </span>
+                    {artifact.isOfficialDemo && (
+                      <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        官方演示
+                      </span>
+                    )}
+                  </div>
+                  <h4 className="break-words text-sm font-bold text-ink">
+                    {artifact.title}
+                  </h4>
+                  {artifact.summary && (
+                    <p className="text-xs leading-relaxed text-muted">
+                      {artifact.summary}
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  data-open-canvas-btn={artifact.artifactId}
+                  onClick={() => onOpenCanvas?.(artifact)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+                >
+                  <PanelRightOpen className="h-3.5 w-3.5" />
+                  <span>打开 Canvas</span>
+                </button>
+              </div>
+
+              {artifact.fromWebSearch && (
+                <div
+                  role="alert"
+                  data-web-search-warning="true"
+                  className="mt-2.5 flex items-start gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 dark:text-amber-200"
+                >
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>来源于联网内容，请仔细审查源码</span>
+                </div>
+              )}
             </div>
           );
         })}

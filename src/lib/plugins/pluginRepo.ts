@@ -11,6 +11,8 @@ import type {
   GemPlugin,
   GemPluginConfig,
   PluginValidationResult,
+  SkillPlugin,
+  SkillPluginConfig,
   SymbolPackItemConfig,
   SymbolPackPlugin,
   SymbolPackPluginConfig,
@@ -19,6 +21,7 @@ import type {
 } from '../../types/plugin';
 import { db, type DeclarativePluginRecord } from '../db/database';
 import { ensureDexieReady } from '../db/migration';
+import { tokenizeForRag } from '../rag/chunker';
 import { AI_MAX_WIDGET_JSON_BYTES } from '../search/searchConfigStorage';
 import {
   deriveAccentHover,
@@ -51,9 +54,16 @@ export const BUILTIN_GEM_IDS = {
   EXAM_SPRINT: 'builtin-gem-exam-sprint'
 } as const;
 
+export const RETIRED_BUILTIN_WIDGET_IDS = new Set<string>([
+  'builtin-widget-matrix-rref'
+]);
+
 export const BUILTIN_WIDGET_IDS = {
-  FUNCTION_PLOT: 'builtin-widget-function-plot',
-  MATRIX_RREF: 'builtin-widget-matrix-rref'
+  FUNCTION_PLOT: 'builtin-widget-function-plot'
+} as const;
+
+export const BUILTIN_SKILL_IDS = {
+  MATH_CANVAS: 'builtin-skill-math-canvas'
 } as const;
 
 export const BUILTIN_GEM_PLUGINS: ReadonlyArray<GemPlugin> = [
@@ -112,6 +122,7 @@ export const BUILTIN_GEM_PLUGINS: ReadonlyArray<GemPlugin> = [
 
 /**
  * 官方内置沙箱组件轻量元信息（严禁在此静态导入 ?raw 源码，源码由 builtinWidgetLoader.ts 懒加载）
+ * 注意：builtin-widget-matrix-rref 已于 Phase 5.5 正式下线移除
  */
 export const BUILTIN_WIDGET_PLUGINS: ReadonlyArray<WidgetPlugin> = [
   {
@@ -139,39 +150,51 @@ export const BUILTIN_WIDGET_PLUGINS: ReadonlyArray<WidgetPlugin> = [
         xMax: 6
       }
     }
-  },
+  }
+];
+
+export const BUILTIN_SKILL_PLUGINS: ReadonlyArray<SkillPlugin> = [
   {
-    id: BUILTIN_WIDGET_IDS.MATRIX_RREF,
-    type: 'widget',
-    name: '矩阵初等行变换沙盒',
-    description: '最高 6×6 精确有理数分子/分母约分运算，仅提供手动交换/倍乘/倍加与撤销（严禁一键化简）',
+    id: BUILTIN_SKILL_IDS.MATH_CANVAS,
+    type: 'skill',
+    name: '数学几何可视化 Skill',
+    description: '指导模型在讲解概念对比、几何意义与变换直观时调用 render_canvas_artifact 输出高质量分屏 Canvas 演示',
     version: '1.0.0',
     author: 'SocraticCalc 官方',
     enabled: true,
     builtin: true,
     updatedAt: '2026-12-19T00:00:00.000Z',
     config: {
-      html: '',
-      css: '',
-      js: '',
-      builtinKey: 'matrix-rref',
-      badge: '线代沙箱',
-      suggestedSubject: 'linalg',
-      defaultHeight: 440,
-      defaultProps: {
-        matrix: [
-          [1, 2, -1],
-          [2, 5, 1],
-          [-1, -1, 4]
-        ]
-      }
+      badge: '官方 Skill',
+      suggestedSubject: 'all',
+      triggers: [
+        '可视化',
+        '几何',
+        '变形',
+        '正交变换',
+        '配方法',
+        '二次型',
+        '对比',
+        '画图',
+        '图像',
+        '直观',
+        'Canvas',
+        'canvas',
+        '旋转',
+        '剪切',
+        '特征向量'
+      ],
+      preferredTools: ['render_canvas_artifact', 'render_interactive_widget'],
+      instructions:
+        '当用户询问抽象数学概念的几何意义、方法对比（如正交变换法 vs 配方法、导数切线与微分、特征向量方向不变性）或明确希望可视化演示时，优先调用 render_canvas_artifact 生成交互式分屏 Canvas：1) html 仅写 body 片段，严禁 <!doctype>/<html>/<head>/<body>/<base>/<meta refresh>；2) 颜色一律读取宿主 RGB CSS 变量（--color-canvas/--color-surface/--color-ink/--color-muted/--color-accent），并监听 window.SocraticWidget.onThemeChange 实时适配深浅色；3) 使用纯 Canvas 2D 或 SVG，严禁 eval/new Function/外网请求；4) 提供可拖动参数滑块（如进度 t ∈ [0,1]）和「插入公式」按钮（调用 window.SocraticWidget.insertLatex）；5) 若本轮为具体待求题目求解，可视化只展示几何结构，绝不直接泄露天机或最终数值答案。'
     }
   }
 ];
 
 export const ALL_BUILTIN_PLUGINS: ReadonlyArray<DeclarativePlugin> = [
   ...BUILTIN_GEM_PLUGINS,
-  ...BUILTIN_WIDGET_PLUGINS
+  ...BUILTIN_WIDGET_PLUGINS,
+  ...BUILTIN_SKILL_PLUGINS
 ];
 
 export function isBuiltinWidgetId(id: string): boolean {
@@ -333,6 +356,26 @@ export const PLUGIN_EXAMPLE_JSONS: Record<DeclarativePluginType, string> = {
           '检查我刚才的换元回代与边界条件有没有漏'
         ],
         widgetIds: [BUILTIN_WIDGET_IDS.FUNCTION_PLOT]
+      }
+    },
+    null,
+    2
+  ),
+  skill: JSON.stringify(
+    {
+      id: 'custom-skill-proof-checklist',
+      type: 'skill',
+      name: '严谨证明自查清单 Skill',
+      description: '当用户讨论定理证明或充要条件时，自动注入前提条件与逻辑链核查清单',
+      version: '1.0.0',
+      enabled: true,
+      config: {
+        badge: '证明 Skill',
+        suggestedSubject: 'all',
+        triggers: ['证明', '充要条件', '反例', '量词', '定义起手'],
+        preferredTools: ['search_local_exams', 'create_study_doc'],
+        instructions:
+          '遇到证明题或概念辨析时，引导检查：1) 所有前提假设（连续、可导、可逆、实对称）是否显式使用；2) 充分性与必要性是否双向分开验证；3) 若要反驳命题，优先鼓励构造低阶简单反例。'
       }
     },
     null,
@@ -615,6 +658,46 @@ export function validateWidgetHtmlFragment(
   return { ok: true };
 }
 
+function validateSkillConfig(
+  cfg: Record<string, unknown>
+): { ok: true; config: SkillPluginConfig } | { ok: false; error: string } {
+  const instructions = sanitizeTextField(cfg.instructions, 2000);
+  if (!instructions) {
+    return { ok: false, error: 'Skill 配置的 instructions 不能为空。' };
+  }
+  const triggers = Array.isArray(cfg.triggers)
+    ? cfg.triggers
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .map((t) => t.trim().slice(0, 24))
+        .slice(0, 20)
+    : [];
+  const preferredTools = Array.isArray(cfg.preferredTools)
+    ? cfg.preferredTools
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .map((t) => t.trim().slice(0, 48))
+        .slice(0, 10)
+    : undefined;
+  const badge = sanitizeTextField(cfg.badge, 16) || undefined;
+  const suggestedSubject =
+    cfg.suggestedSubject === 'calculus' ||
+    cfg.suggestedSubject === 'linalg' ||
+    cfg.suggestedSubject === 'all'
+      ? cfg.suggestedSubject
+      : undefined;
+
+  return {
+    ok: true,
+    config: {
+      triggers,
+      instructions,
+      preferredTools:
+        preferredTools && preferredTools.length > 0 ? preferredTools : undefined,
+      badge,
+      suggestedSubject
+    }
+  };
+}
+
 export function validateDeclarativePlugin(raw: unknown): PluginValidationResult {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, error: '插件 JSON 根节点必须是对象。' };
@@ -635,12 +718,13 @@ export function validateDeclarativePlugin(raw: unknown): PluginValidationResult 
     type !== 'theme' &&
     type !== 'symbol-pack' &&
     type !== 'widget' &&
-    type !== 'bundle'
+    type !== 'bundle' &&
+    type !== 'skill'
   ) {
     return {
       ok: false,
       error:
-        '字段 type 必须是 "gem"、"theme"、"symbol-pack"、"widget" 或 "bundle" 之一。'
+        '字段 type 必须是 "gem"、"theme"、"symbol-pack"、"widget"、"bundle" 或 "skill" 之一。'
     };
   }
 
@@ -677,10 +761,22 @@ export function validateDeclarativePlugin(raw: unknown): PluginValidationResult 
       ? obj.updatedAt.trim()
       : new Date().toISOString();
 
-  if (!obj.config || typeof obj.config !== 'object' || Array.isArray(obj.config)) {
+  const rawCfg =
+    obj.config && typeof obj.config === 'object' && !Array.isArray(obj.config)
+      ? (obj.config as Record<string, unknown>)
+      : type === 'skill' && typeof obj.instructions === 'string'
+        ? {
+            triggers: obj.triggers,
+            instructions: obj.instructions,
+            preferredTools: obj.preferredTools,
+            badge: obj.badge,
+            suggestedSubject: obj.suggestedSubject
+          }
+        : null;
+  if (!rawCfg) {
     return { ok: false, error: '缺少有效的 config 对象字段。' };
   }
-  const cfg = obj.config as Record<string, unknown>;
+  const cfg = rawCfg;
 
   if (type === 'gem') {
     const validated = validateGemConfig(cfg);
@@ -800,8 +896,7 @@ export function validateDeclarativePlugin(raw: unknown): PluginValidationResult 
         ? cfg.suggestedSubject
         : undefined;
     const builtinKey =
-      isBuiltinWidget &&
-      (cfg.builtinKey === 'function-plot' || cfg.builtinKey === 'matrix-rref')
+      isBuiltinWidget && cfg.builtinKey === 'function-plot'
         ? cfg.builtinKey
         : undefined;
 
@@ -827,6 +922,26 @@ export function validateDeclarativePlugin(raw: unknown): PluginValidationResult 
           suggestedSubject,
           builtinKey
         }
+      }
+    };
+  }
+
+  if (type === 'skill') {
+    const validated = validateSkillConfig(cfg);
+    if (!validated.ok) return validated;
+    return {
+      ok: true,
+      plugin: {
+        id,
+        type: 'skill',
+        name,
+        description,
+        version,
+        author,
+        enabled,
+        builtin,
+        updatedAt,
+        config: validated.config
       }
     };
   }
@@ -1099,7 +1214,15 @@ export async function ensureBuiltinPlugins(): Promise<DeclarativePlugin[]> {
   }
 
   const rows = await db.declarativePlugins.toArray();
+  // 清理已下线的内置矩阵沙盒残留记录，避免污染管理列表
+  const retiredIds = rows
+    .map((r) => r.id)
+    .filter((id) => RETIRED_BUILTIN_WIDGET_IDS.has(id));
+  if (retiredIds.length > 0) {
+    await db.declarativePlugins.bulkDelete(retiredIds);
+  }
   const parsed = rows
+    .filter((r) => !RETIRED_BUILTIN_WIDGET_IDS.has(r.id))
     .map(fromRecord)
     .filter((p): p is DeclarativePlugin => p !== null);
 
@@ -1271,15 +1394,15 @@ export function validateImportableDeclarativePluginJson(
       ? options.maxBytes
       : DEFAULT_MAX_PLUGIN_JSON_BYTES;
   const maxWidgetBytes =
-    source === 'ai'
-      ? AI_MAX_WIDGET_JSON_BYTES
-      : typeof options.maxWidgetBytes === 'number' && options.maxWidgetBytes > 0
-        ? options.maxWidgetBytes
+    typeof options.maxWidgetBytes === 'number' && options.maxWidgetBytes > 0
+      ? options.maxWidgetBytes
+      : source === 'ai'
+        ? AI_MAX_WIDGET_JSON_BYTES
         : DEFAULT_MAX_WIDGET_JSON_BYTES;
 
   const stage1Cap =
     source === 'ai'
-      ? AI_MAX_WIDGET_JSON_BYTES
+      ? Math.max(maxPluginBytes, maxWidgetBytes)
       : Math.max(maxPluginBytes, maxWidgetBytes);
 
   const byteLength = new TextEncoder().encode(rawText).byteLength;
@@ -1458,6 +1581,7 @@ export interface ExpandedActivePlugins {
   quickCommands: ActiveQuickCommand[];
   enabledWidgets: WidgetPlugin[];
   allWidgets: WidgetPlugin[];
+  enabledSkills: SkillPlugin[];
 }
 
 /**
@@ -1472,8 +1596,12 @@ export function expandActivePlugins(
   const quickCommands: ActiveQuickCommand[] = [];
   const enabledWidgets: WidgetPlugin[] = [];
   const allWidgets: WidgetPlugin[] = [];
+  const enabledSkills: SkillPlugin[] = [];
 
   for (const plugin of plugins) {
+    if (RETIRED_BUILTIN_WIDGET_IDS.has(plugin.id)) {
+      continue;
+    }
     if (plugin.type === 'widget') {
       allWidgets.push(plugin);
       if (plugin.enabled) {
@@ -1483,6 +1611,11 @@ export function expandActivePlugins(
     }
 
     if (!plugin.enabled) continue;
+
+    if (plugin.type === 'skill') {
+      enabledSkills.push(plugin);
+      continue;
+    }
 
     if (plugin.type === 'gem') {
       enabledGems.push(plugin);
@@ -1575,8 +1708,44 @@ export function expandActivePlugins(
     extraSymbolGroups,
     quickCommands,
     enabledWidgets,
-    allWidgets
+    allWidgets,
+    enabledSkills
   };
+}
+
+/**
+ * 按触发词与分词重合度匹配最相关的启用中 Skill（支持同时注入多个 Skill）
+ */
+export function matchRelevantSkills(
+  enabledSkills: ReadonlyArray<SkillPlugin>,
+  queryText: string,
+  maxCount = 3
+): SkillPlugin[] {
+  const cleaned = queryText.trim();
+  if (!cleaned || enabledSkills.length === 0) return [];
+  const lower = cleaned.toLowerCase();
+  const queryTokens = new Set(tokenizeForRag(cleaned));
+
+  const scored = enabledSkills
+    .map((skill) => {
+      let score = 0;
+      for (const trigger of skill.config.triggers) {
+        const lt = trigger.toLowerCase().trim();
+        if (!lt) continue;
+        if (lower.includes(lt)) score += 3;
+      }
+      const metaTokens = tokenizeForRag(
+        `${skill.name} ${skill.description ?? ''} ${skill.config.triggers.join(' ')}`
+      );
+      for (const tok of metaTokens) {
+        if (queryTokens.has(tok)) score += 1;
+      }
+      return { skill, score };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  return scored.slice(0, maxCount).map((entry) => entry.skill);
 }
 
 export function resolveBundleWidgetStatuses(
@@ -1591,6 +1760,13 @@ export function resolveBundleWidgetStatuses(
       .map((w) => [w.id, w])
   );
   return widgetIds.map((widgetId) => {
+    if (RETIRED_BUILTIN_WIDGET_IDS.has(widgetId)) {
+      return {
+        widgetId,
+        status: 'retired',
+        widgetName: '矩阵初等行变换沙盒'
+      };
+    }
     const found = widgetMap.get(widgetId);
     if (!found) {
       return { widgetId, status: 'missing' };

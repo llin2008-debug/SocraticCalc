@@ -815,7 +815,7 @@ export interface WelcomeAgentDemoItem {
     | 'agent-review-taylor'
     | 'agent-note-plugin'
     | 'agent-widget-plot'
-    | 'agent-widget-matrix';
+    | 'agent-canvas-quadratic';
   badge: string;
   sessionTitle: string;
   title: string;
@@ -825,6 +825,16 @@ export interface WelcomeAgentDemoItem {
 }
 
 export const WELCOME_AGENT_DEMOS: ReadonlyArray<WelcomeAgentDemoItem> = [
+  {
+    id: 'agent-canvas-quadratic',
+    badge: '分屏 Canvas',
+    sessionTitle: '正交变换法 vs 配方法：几何变形对比',
+    title: '正交变换法 vs 配方法（分屏 Canvas）',
+    description: '直接讲解几何本质区别，并在右侧按需展开同步滑块对比 Canvas。',
+    subject: 'linalg',
+    promptText:
+      '【概念对比】请解释二次型化标准形中「正交变换法 vs 配方法」的几何本质区别，并生成分屏 Canvas 对比演示。'
+  },
   {
     id: 'agent-review-taylor',
     badge: 'Agent 演示',
@@ -854,16 +864,6 @@ export const WELCOME_AGENT_DEMOS: ReadonlyArray<WelcomeAgentDemoItem> = [
     subject: 'calculus',
     promptText:
       '画出 $\\frac{\\sin x}{x}$ 在 $x\\to 0$ 的图像并探索极限'
-  },
-  {
-    id: 'agent-widget-matrix',
-    badge: '沙箱组件',
-    sessionTitle: '3×3 矩阵初等行变换练习',
-    title: '给我一个 3×3 矩阵练习初等行变换',
-    description: '唤起精确分数矩阵行变换沙盒（仅手动行变换，无一键化简）。',
-    subject: 'linalg',
-    promptText:
-      '给我一个 $3\\times 3$ 矩阵练习初等行变换'
   }
 ];
 
@@ -871,14 +871,22 @@ export type DemoAgentScenarioId =
   | 'review-taylor'
   | 'note-plugin'
   | 'widget-plot'
-  | 'widget-matrix';
+  | 'canvas-quadratic'
+  | 'creator-skill';
 
 export function matchDemoAgentScenario(
   text: string
 ): DemoAgentScenarioId | null {
   if (!text) return null;
-  if (/(初等行变换|行变换沙盒|矩阵.*行变换|3\\times\s*3\s*矩阵.*练习)/.test(text)) {
-    return 'widget-matrix';
+  if (
+    /(正交变换.{0,8}配方法|配方法.{0,8}正交变换|二次型.{0,8}(对比|几何|变形|canvas)|\/canvas)/i.test(
+      text
+    )
+  ) {
+    return 'canvas-quadratic';
+  }
+  if (/(创造模式|创建.{0,8}skill|自定义.{0,8}skill|定制.{0,8}(插件|skill))/i.test(text)) {
+    return 'creator-skill';
   }
   if (/(sin\s*x.*\/.*x|\\frac\{\\sin\s*x\}\{x\}).*(图像|极限|探索)|画出.*(图像|函数)/.test(text)) {
     return 'widget-plot';
@@ -937,8 +945,59 @@ export async function runDemoAgentTurn(
     Boolean(m.toolTrace?.some((t) => t.toolName === 'web_search'))
   );
 
+  let canvasDemoArgs: Record<string, unknown> | null = null;
+  if (scenario === 'canvas-quadratic') {
+    const mod = await import('../../lib/widgets/demo/quadraticFormCanvasLoader');
+    const src = mod.QUADRATIC_FORM_CANVAS_SOURCE;
+    canvasDemoArgs = {
+      title: '正交变换法 vs 配方法：二次型几何变形对比',
+      summary:
+        '拖动滑块 t ∈ [0, 1]，同屏对比刚体旋转（网格正交不变）与剪切拉伸（网格倾斜变形）。',
+      skillName: '数学几何可视化 Skill',
+      html: src.html,
+      css: src.css,
+      js: src.js
+    };
+  }
+
   const toolCalls: Array<{ name: string; args: Record<string, unknown> }> =
-    scenario === 'widget-plot'
+    scenario === 'canvas-quadratic' && canvasDemoArgs
+      ? [
+          {
+            name: 'render_canvas_artifact',
+            args: canvasDemoArgs
+          }
+        ]
+      : scenario === 'creator-skill'
+        ? [
+            {
+              name: 'install_declarative_plugin',
+              args: {
+                pluginJson: JSON.stringify(
+                  {
+                    id: 'custom-skill-probability-demo',
+                    type: 'skill',
+                    name: '概率论边界核查 Skill',
+                    description:
+                      '讨论概率分布、期望与方差时自动提示核验归一化与参数范围（严守防剧透）',
+                    version: '1.0.0',
+                    enabled: true,
+                    config: {
+                      badge: '概率 Skill',
+                      suggestedSubject: 'calculus',
+                      triggers: ['概率', '分布', '期望', '方差', '正态'],
+                      preferredTools: ['search_local_exams', 'create_study_doc'],
+                      instructions:
+                        '引导概率论题目时：1) 先让学习者说出随机变量类型（离散/连续）及分布参数；2) 涉及密度函数或分布律时必查非负性与归一化积分/求和等于 1；3) 严守防剧透铁律。'
+                    }
+                  },
+                  null,
+                  2
+                )
+              }
+            }
+          ]
+        : scenario === 'widget-plot'
       ? [
           {
             name: 'render_interactive_widget',
@@ -955,23 +1014,6 @@ export async function runDemoAgentTurn(
             }
           }
         ]
-      : scenario === 'widget-matrix'
-        ? [
-            {
-              name: 'render_interactive_widget',
-              args: {
-                widgetId: 'builtin-widget-matrix-rref',
-                title: '3×3 矩阵初等行变换沙盒',
-                props: {
-                  matrix: [
-                    [1, 2, -1],
-                    [2, 5, 1],
-                    [-1, -1, 4]
-                  ]
-                }
-              }
-            }
-          ]
         : scenario === 'note-plugin'
       ? [
           {
@@ -1094,6 +1136,7 @@ export async function runDemoAgentTurn(
       flashcardEnabled,
       searchConfig,
       usedWebSearch,
+      allowOfficialDemoCanvas: scenario === 'canvas-quadratic',
       signal,
       step: i + 1
     });
@@ -1102,10 +1145,12 @@ export async function runDemoAgentTurn(
   }
 
   const replyText =
-    scenario === 'widget-plot'
+    scenario === 'canvas-quadratic'
+      ? `这是一个经典的**纯概念对比问题**，我直接把两者的几何本质讲清楚，并为你生成了可按需展开的分屏 Canvas 演示：\n\n1. **正交变换法（$x = Qy$，$Q^TQ = E$）**：本质是**刚体旋转/镜像**。变换前后基向量长度保持为 $1$、夹角始终为 $90^\\circ$，网格方块不发生剪切或拉伸；变换后标准形系数就是矩阵 $A$ 的特征值 $\\lambda_1 = 6,\\; \\lambda_2 = 1$。\n2. **配方法（$x = Cy$，拉格朗日消项）**：本质是**可逆剪切与拉伸**。它只要求消除交叉项（$C^TAC$ 为对角阵），并不保持内积与夹角——你会看到坐标网格倾斜变形，标准形系数也**不再等于**特征值，但正负惯性指数（符号个数）始终不变。\n\n点击上方卡片的「**打开 Canvas**」，桌面端将在右侧平滑展开分屏对比面板（手机端以抽屉展开），拖动滑块 $t \\in [0, 1]$ 即可同步观察两张网格如何变形，还可以随时点「插入公式」把对应表达式填入输入框。\n\n*想进一步试试吗？把滑块拖到 $t=1$，观察哪一侧的单位正方形仍然保持正方形？*`
+      : scenario === 'creator-skill'
+        ? '已为你起草好自定义 Skill 插件「**概率论边界核查 Skill**」（`type: "skill"`，已通过纯 JSON 与脚本安全扫描，暂未落库）。\n\n点击上方预览卡片中的「**确认安装**」即可立即生效，随后在「创造工坊 → 插件与 Skill 管理」中随时启停或导出。'
+        : scenario === 'widget-plot'
       ? '已为你打开**函数图像与极限/切线探索器**（无同源沙箱隔离，零 `eval`）。\n\n先别急着下结论——试着左右拖动逼近滑块观察 $x=0$ 两侧邻域的数值变化（比如 $h=\\pm 0.2,\\;\\pm 0.05$）。结合图像上的空心点与数值表，你猜当 $x\\to 0^-$ 和 $x\\to 0^+$ 时，函数值分别趋近于哪个趋势？'
-      : scenario === 'widget-matrix'
-        ? '已为你准备好一个 $3\\times 3$ 练习矩阵（内部使用精确整数分数约分，无一键化简按钮）：\n\n$$A = \\begin{pmatrix} 1 & 2 & -1 \\\\ 2 & 5 & 1 \\\\ -1 & -1 & 4 \\end{pmatrix}$$\n\n按照高斯消元节奏，第一步你想用第 1 行 $R_1$ 对哪一行做**行倍加**来消去第 1 列主元下方的元素？可以操作上方沙盒后点击「导出当前矩阵 LaTeX 到输入框」发给我一起核对！'
         : scenario === 'note-plugin'
       ? '已为你完成以下 2 项受控工具操作（可在上方时间线卡片展开查看或一键撤销）：\n\n1. 已将「**泰勒展开极限比阶速查笔记**」沉淀至本地真题库（已自动补齐 `#` / `##` 标题，立即可被 RAG 检索命中）；\n2. 已提交纯 JSON「**泰勒极限快捷符号包**」插件预览（已通过安全校验，暂未落库）。\n\n现在可以直接点击上方预览卡片中的「**确认安装**」使其免刷新生效，或点击「**查看真题库**」/「**撤销**」管理本次写入的笔记。'
       : '已按顺序完成以下 3 项受控工具操作（均可在上方时间线卡片展开查看或一键撤销）：\n\n1. 已同步并查阅本地错题本；\n2. 已为你生成 **2 张泰勒展开复习抽认卡**，写入内置抽认卡插件；\n3. 已记录一条「**泰勒展开上下同阶判定**」长期学情记忆。\n\n现在可以展开上方时间线卡片，点击「**去复习**」或「**查看记忆**」查看写入结果，也可以点击「**撤销**」一键清理本次演示写入的数据。';

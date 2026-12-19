@@ -6,7 +6,8 @@ export type DeclarativePluginType =
   | 'theme'
   | 'symbol-pack'
   | 'widget'
-  | 'bundle';
+  | 'bundle'
+  | 'skill';
 
 export interface GemPluginConfig {
   strategyPrompt: string;
@@ -43,7 +44,15 @@ export interface SymbolPackPluginConfig {
   items: SymbolPackItemConfig[];
 }
 
-export type BuiltinWidgetKey = 'function-plot' | 'matrix-rref';
+export interface SkillPluginConfig {
+  triggers: string[];
+  instructions: string;
+  preferredTools?: string[];
+  badge?: string;
+  suggestedSubject?: SubjectType | 'all';
+}
+
+export type BuiltinWidgetKey = 'function-plot';
 
 export interface WidgetPluginConfig {
   /** HTML body 片段（严禁完整 <!doctype>/<html>/<head>/<body> 文档及 <base>/<meta refresh>） */
@@ -104,12 +113,18 @@ export interface BundlePlugin extends DeclarativePluginBase {
   config: BundlePluginConfig;
 }
 
+export interface SkillPlugin extends DeclarativePluginBase {
+  type: 'skill';
+  config: SkillPluginConfig;
+}
+
 export type DeclarativePlugin =
   | GemPlugin
   | ThemePlugin
   | SymbolPackPlugin
   | WidgetPlugin
-  | BundlePlugin;
+  | BundlePlugin
+  | SkillPlugin;
 
 export interface ActiveQuickCommand {
   id: string;
@@ -120,7 +135,7 @@ export interface ActiveQuickCommand {
 
 export interface BundleWidgetRefStatus {
   widgetId: string;
-  status: 'enabled' | 'disabled' | 'missing';
+  status: 'enabled' | 'disabled' | 'missing' | 'retired';
   widgetName?: string;
 }
 

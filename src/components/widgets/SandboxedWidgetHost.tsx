@@ -44,6 +44,10 @@ export interface SandboxedWidgetHostProps {
   mode?: 'chat' | 'lab';
   /** 仅在明确允许自动运行（如实验台打开官方内置或本轮新唤起官方内置）时生效；第三方/AI 始终强制点击运行 */
   allowAutoRun?: boolean;
+  /** 可选直接注入源码（用于 Dexie pluginData 托管的分屏 Canvas 工件） */
+  sourceOverride?: WidgetSourceBundle | null;
+  /** 仅官方预置 demoMode Canvas 剧本允许置为 true 以自动运行 */
+  trustedDemoAutoRun?: boolean;
   onInsertLatex?: (latex: string) => void;
   onSendPrompt?: (prompt: string) => void;
   className?: string;
@@ -85,6 +89,8 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
     props: runtimeProps,
     mode = 'chat',
     allowAutoRun = true,
+    sourceOverride,
+    trustedDemoAutoRun = false,
     onInsertLatex,
     onSendPrompt,
     className = ''
@@ -92,8 +98,8 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
     const isBuiltin = Boolean(widget.builtin) && widget.id.startsWith('builtin-');
     const shouldAutoStart =
       allowAutoRun &&
-      isBuiltin &&
-      (mode === 'lab' || isWidgetFreshlyInvoked(instanceKey));
+      ((isBuiltin && (mode === 'lab' || isWidgetFreshlyInvoked(instanceKey))) ||
+        trustedDemoAutoRun);
 
     const [status, setStatus] = useState<WidgetHostStatus>(() =>
       shouldAutoStart ? 'loading_source' : 'idle'
@@ -101,13 +107,15 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
     const [runEpoch, setRunEpoch] = useState(0);
     const [runNonce, setRunNonce] = useState<string>(() => generateInstanceNonce());
     const [source, setSource] = useState<WidgetSourceBundle | null>(() =>
-      isBuiltin
-        ? null
-        : {
-            html: widget.config.html,
-            css: widget.config.css ?? '',
-            js: widget.config.js ?? ''
-          }
+      sourceOverride
+        ? sourceOverride
+        : isBuiltin
+          ? null
+          : {
+              html: widget.config.html,
+              css: widget.config.css ?? '',
+              js: widget.config.js ?? ''
+            }
     );
     const [iframeHeight, setIframeHeight] = useState<number>(() =>
       clampHeight(widget.config.defaultHeight, 360)
@@ -157,6 +165,10 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
     }, []);
 
     const ensureSourceLoaded = useCallback(async (): Promise<WidgetSourceBundle | null> => {
+      if (sourceOverride) {
+        setSource(sourceOverride);
+        return sourceOverride;
+      }
       if (!isBuiltin) {
         const direct: WidgetSourceBundle = {
           html: widget.config.html,
@@ -178,7 +190,7 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
       }
       setSource(loaded);
       return loaded;
-    }, [isBuiltin, source, widget.config.css, widget.config.html, widget.config.js, widget.id]);
+    }, [isBuiltin, source, sourceOverride, widget.config.css, widget.config.html, widget.config.js, widget.id]);
 
     const startWidget = useCallback(async () => {
       clearHandshakeTimer();
