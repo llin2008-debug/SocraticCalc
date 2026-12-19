@@ -123,6 +123,8 @@ export default function App() {
     nonce: number;
   } | null>(null);
   const [storageRevision, setStorageRevision] = useState(0);
+  const [auxDataRevision, setAuxDataRevision] = useState(0);
+  const combinedAuxRevision = storageRevision + auxDataRevision;
 
   const chatControlRef = useRef<ChatWorkspaceControlHandle | null>(null);
 
@@ -537,7 +539,7 @@ export default function App() {
                 setActiveTab(tab);
                 setMobileSidebarOpen(false);
               }}
-              onStorageMutated={() => setStorageRevision((prev) => prev + 1)}
+              onStorageMutated={() => setAuxDataRevision((prev) => prev + 1)}
               onPluginsChanged={setPlugins}
               pendingSessionJump={pendingSessionJump}
               onConsumePendingSessionJump={() => setPendingSessionJump(null)}
@@ -594,7 +596,7 @@ export default function App() {
                     onStartProblemInChat={handleStartProblemInChat}
                     onStartExamQuestionInChat={handleStartExamQuestionInChat}
                     initialNavigation={examBankNav}
-                    storageRevision={storageRevision}
+                    storageRevision={combinedAuxRevision}
                     onExamSetsMutated={handleExamSetsMutated}
                   />
                 </React.Suspense>
@@ -614,7 +616,7 @@ export default function App() {
                   <LazyFlashcardView
                     modelConfig={settings.modelConfig}
                     extraSymbolGroups={extraSymbolGroups}
-                    storageRevision={storageRevision}
+                    storageRevision={combinedAuxRevision}
                     onJumpToSession={(sessionId) => {
                       setPendingSessionJump({
                         sessionId,
@@ -641,7 +643,7 @@ export default function App() {
                     demoMode={demoMode}
                     quotaTier={searchConfig.quotaTier}
                     memoryInjectionEnabled={appearance.memoryInjectionEnabled}
-                    storageRevision={storageRevision}
+                    storageRevision={combinedAuxRevision}
                     onToggleMemoryInjection={(next) =>
                       setAppearance((prev) => ({
                         ...prev,
@@ -649,7 +651,7 @@ export default function App() {
                       }))
                     }
                     onMemoriesMutated={() =>
-                      setStorageRevision((prev) => prev + 1)
+                      setAuxDataRevision((prev) => prev + 1)
                     }
                   />
                 </React.Suspense>
@@ -685,7 +687,7 @@ export default function App() {
         open={settingsOpen}
         settings={settings}
         searchConfig={searchConfig}
-        storageRevision={storageRevision}
+        storageRevision={combinedAuxRevision}
         onChange={setSettings}
         onChangeSearchConfig={setSearchConfig}
         onClose={() => setSettingsOpen(false)}

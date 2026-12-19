@@ -754,6 +754,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           draft.ragCitations && draft.ragCitations.length > 0
             ? draft.ragCitations
             : undefined,
+        toolTrace:
+          draft.toolTrace && draft.toolTrace.length > 0
+            ? draft.toolTrace
+            : undefined,
         createdAt: new Date().toISOString()
       };
 
@@ -1061,7 +1065,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       targetSessionId: string,
       subject: SubjectType,
       historySnapshot: StoredChatMessage[],
-      existingRagContext?: StoredRagCitation[]
+      existingRagContext?: StoredRagCitation[],
+      forceAgentDemo?: boolean
     ) => {
       if (requestAbortRef.current) {
         return;
@@ -1164,9 +1169,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             );
           }
 
-          const matchedScenario = searchConfig.agentToolsEnabled
-            ? matchDemoAgentScenario(latestUserText)
-            : null;
+          const matchedScenario =
+            searchConfig.agentToolsEnabled || forceAgentDemo
+              ? matchDemoAgentScenario(latestUserText)
+              : null;
           if (matchedScenario) {
             const targetSessionObj = sessions.find((s) => s.id === targetSessionId);
             const demoAgentRes = await runDemoAgentTurn({
@@ -2366,7 +2372,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       )
     );
     setComposerNotice(null);
-    void executeAssistantRequest(targetSession.id, demo.subject, nextMessages);
+    void executeAssistantRequest(
+      targetSession.id,
+      demo.subject,
+      nextMessages,
+      undefined,
+      true
+    );
   };
 
   const handleUndoToolAction = useCallback(
