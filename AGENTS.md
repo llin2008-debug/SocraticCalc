@@ -32,6 +32,9 @@
   - 题量仅允许三档：`compact`（1~2 题）、`standard`（3 题）、`intensive`（5 题），严禁无上限输入。
   - 学案采用固定内置 HTML 模板填充数据，必须包含 `@media print` 样式规则及单题容器 `break-inside: avoid;` 防分页截断，且导出的单文件 `.html` 必须能正确加载 KaTeX 样式并支持点击展开折叠答案。
 - **伪向量 RAG**：中文分词统一用浏览器原生 `Intl.Segmenter('zh-CN', { granularity: 'word' })`；切片保护 `$...$`、`$$...$$` 与 `\begin{...}...\end{...}` 完整；高数权重 `0.45/0.35/0.20`，线代权重 `0.55/0.20/0.25`。
+- **插件与沙箱安全红线（`v2-next` Phase 5 起）**：
+  - 严禁在**宿主上下文**执行任何第三方脚本；仅允许 `type: 'widget'` 插件的拆分 `html`/`css`/`js` 字段在无同源权限的隔离 `iframe`（`sandbox="allow-scripts"`）中运行，保持**零新增 npm 依赖**（原生 `<iframe sandbox="allow-scripts">` + `postMessage` + Canvas/SVG + 纯递归下降表达式解析器）。
+  - 诚实威胁模型：通过无同源沙箱 + `<head>` 首行严格 CSP + 二次 `load` 自导航拦截，物理隔离宿主 `localStorage`、Dexie 与所有 API Key，阻止常规 `fetch`/表单外发与宿主 XSS；但浏览器层面无法 100% 封堵 WebRTC/DNS 预取等侧信道，且组件仍可接触其自身 `props` 与用户在组件内的输入，因此第三方/AI 组件一律默认「点击运行」，且官方内置与第三方组件均不可突破 AC-2 防剧透铁律（矩阵沙盒严禁提供一键化简到 RREF 按钮；`SEND_PROMPT` 仅填入输入框草稿由用户手动发送）。
 - **移动端优先**：按 375px 竖屏优先布局，底部固定输入栏预留 `env(safe-area-inset-bottom)` 安全距离。
 
 ## 4. 协作与带教工作流
