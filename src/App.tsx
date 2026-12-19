@@ -43,13 +43,14 @@ import {
   saveSearchConfig
 } from './lib/search/searchConfigStorage';
 import {
-  listDeclarativePlugins,
-  themePluginToPresetDefinition
+  expandActivePlugins,
+  listDeclarativePlugins
 } from './lib/plugins/pluginRepo';
 import {
   applyAppearanceToDocument,
   BUILTIN_THEME_PRESETS,
   DEFAULT_ACTIVE_GEM_ID,
+  DEFAULT_APPEARANCE_CONFIG,
   loadAppearanceConfig,
   saveAppearanceConfig
 } from './lib/theme/appearanceStorage';
@@ -57,15 +58,8 @@ import type {
   ExamSetWithStats,
   PendingExamQuestionLaunch
 } from './types/examSet';
-import type {
-  AppearanceConfig,
-  ThemePresetDefinition
-} from './types/personalization';
-import type {
-  DeclarativePlugin,
-  GemPlugin,
-  SymbolPackPlugin
-} from './types/plugin';
+import type { AppearanceConfig } from './types/personalization';
+import type { DeclarativePlugin } from './types/plugin';
 import type { SubjectType } from './types/rag';
 import type { SearchAndAgentConfig } from './types/search';
 import type { AppSettings } from './types/settings';
@@ -83,6 +77,11 @@ const LazyFlashcardView = React.lazy(() =>
 const LazyMemoryPanelView = React.lazy(() =>
   import('./components/memory/MemoryPanelView').then((m) => ({
     default: m.MemoryPanelView
+  }))
+);
+const LazyWidgetLabModal = React.lazy(() =>
+  import('./components/widgets/WidgetLabModal').then((m) => ({
+    default: m.WidgetLabModal
   }))
 );
 
@@ -106,6 +105,10 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
+  const [widgetLabState, setWidgetLabState] = useState<{
+    open: boolean;
+    widgetId: string | null;
+  }>({ open: false, widgetId: null });
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [plugins, setPlugins] = useState<DeclarativePlugin[]>([]);
   const [pluginsHydrated, setPluginsHydrated] = useState(false);
@@ -203,13 +206,17 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [mobileSidebarOpen]);
 
-  const enabledGems = useMemo(
-    () =>
-      plugins.filter(
-        (p): p is GemPlugin => p.enabled && p.type === 'gem'
-      ),
+  const expandedPlugins = useMemo(
+    () => expandActivePlugins(plugins),
     [plugins]
   );
+
+  const enabledGems = expandedPlugins.enabledGems;
+  const customThemes = expandedPlugins.customThemes;
+  const extraSymbolGroups: MathSymbolGroup[] = expandedPlugins.extraSymbolGroups;
+  const quickCommands = expandedPlugins.quickCommands;
+  const enabledWidgets = expandedPlugins.enabledWidgets;
+  const allWidgets = expandedPlugins.allWidgets;
 
   const activeGem = useMemo(() => {
     if (enabledGems.length === 0) return null;
@@ -220,36 +227,29 @@ export default function App() {
     );
   }, [appearance.activeGemId, enabledGems]);
 
-  const customThemes = useMemo(
-    () =>
-      plugins
-        .filter((p) => p.enabled && p.type === 'theme')
-        .map(themePluginToPresetDefinition)
-        .filter((t): t is ThemePresetDefinition => t !== null),
-    [plugins]
-  );
-
-  const extraSymbolGroups = useMemo<MathSymbolGroup[]>(
-    () =>
-      plugins
-        .filter(
-          (p): p is SymbolPackPlugin =>
-            p.enabled && p.type === 'symbol-pack'
-        )
-        .map((p) => ({
-          id: p.id,
-          label: p.config.groupLabel,
-          items: p.config.items.map((item) => ({
-            id: item.id,
-            label: item.label,
-            latex: item.latex,
-            title: item.title ?? item.latex,
-            slotOffset: item.slotOffset,
-            secondSlotOffset: item.secondSlotOffset
-          }))
-        })),
-    [plugins]
-  );
+  // 停用或删除主题/组合包后，平滑回退至默认主题与默认 Gem（无孤儿残留）
+  useEffect(() => {
+    if (!pluginsHydrated) return;
+    const themeStillExists =
+      BUILTIN_THEME_PRESETS.some((t) => t.id === appearance.themeId) ||
+      customThemes.some((t) => t.id === appearance.themeId);
+    const gemStillExists =
+      enabledGems.length === 0 ||
+      enabledGems.some((g) => g.id === appearance.activeGemId);
+    if (!themeStillExists || !gemStillExists) {
+      setAppearance((prev) => ({
+        ...prev,
+        themeId: themeStillExists
+          ? prev.themeId
+          : DEFAULT_APPEARANCE_CONFIG.themeId,
+        activeGemId: gemStillExists
+          ? prev.activeGemId
+          : enabledGems.find((g) => g.id === DEFAULT_ACTIVE_GEM_ID)?.id ??
+            enabledGems[0]?.id ??
+            DEFAULT_ACTIVE_GEM_ID
+      }));
+    }
+  }, [appearance.activeGemId, appearance.themeId, customThemes, enabledGems, pluginsHydrated]);
 
   useEffect(() => {
     const isBuiltinTheme = BUILTIN_THEME_PRESETS.some(
@@ -531,6 +531,8 @@ export default function App() {
               }
               onOpenPluginManager={() => setPluginManagerOpen(true)}
               extraSymbolGroups={extraSymbolGroups}
+              quickCommands={quickCommands}
+              enabledWidgets={enabledWidgets}
               flashcardEnabled={appearance.flashcardPluginEnabled}
               searchConfig={searchConfig}
               memoryInjectionEnabled={appearance.memoryInjectionEnabled}
@@ -669,19 +671,48 @@ export default function App() {
         onChange={setAppearance}
         onClose={() => setPersonalizationOpen(false)}
         onOpenPluginManager={() => setPluginManagerOpen(true)}
+        onOpenWidgetLab={() => setWidgetLabState({ open: true, widgetId: null })}
       />
 
       <PluginManagerModal
         open={pluginManagerOpen}
         plugins={plugins}
         activeGemId={activeGem?.id ?? appearance.activeGemId}
+        activeThemeId={appearance.themeId}
         quotaTier={searchConfig.quotaTier}
         onSelectGem={(gemId) =>
           setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
         }
+        onSelectTheme={(themeId) =>
+          setAppearance((prev) => ({ ...prev, themeId, customColors: {} }))
+        }
+        onOpenWidgetLab={(widgetId) =>
+          setWidgetLabState({ open: true, widgetId: widgetId ?? null })
+        }
         onPluginsChanged={setPlugins}
         onClose={() => setPluginManagerOpen(false)}
       />
+
+      {widgetLabState.open && (
+        <React.Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
+              <div className="flex items-center gap-2 rounded-2xl border border-ink/15 bg-canvas px-4 py-3 text-xs font-medium text-muted shadow-xl">
+                <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                <span>正在加载交互实验台…</span>
+              </div>
+            </div>
+          }
+        >
+          <LazyWidgetLabModal
+            open={widgetLabState.open}
+            widgets={allWidgets}
+            initialWidgetId={widgetLabState.widgetId}
+            onOpenPluginManager={() => setPluginManagerOpen(true)}
+            onClose={() => setWidgetLabState({ open: false, widgetId: null })}
+          />
+        </React.Suspense>
+      )}
 
       <SettingsModal
         open={settingsOpen}

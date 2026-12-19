@@ -5,8 +5,12 @@ import {
   CopyPlus,
   Download,
   FileCode2,
+  FlaskConical,
+  Palette,
   Pencil,
+  Play,
   Puzzle,
+  ShieldAlert,
   Sparkles,
   Trash2,
   Upload,
@@ -18,6 +22,7 @@ import {
   exportDeclarativePluginJson,
   importDeclarativePluginJson,
   PLUGIN_EXAMPLE_JSONS,
+  resolveBundleWidgetStatuses,
   saveDeclarativePlugin,
   toggleDeclarativePlugin
 } from '../../lib/plugins/pluginRepo';
@@ -35,8 +40,11 @@ export interface PluginManagerModalProps {
   open: boolean;
   plugins: DeclarativePlugin[];
   activeGemId: string;
+  activeThemeId?: string;
   quotaTier?: QuotaTier;
   onSelectGem?: (gemId: string) => void;
+  onSelectTheme?: (themeId: string) => void;
+  onOpenWidgetLab?: (widgetId?: string) => void;
   onPluginsChanged: (nextPlugins: DeclarativePlugin[]) => void;
   onClose: () => void;
 }
@@ -48,12 +56,16 @@ const TYPE_TABS: ReadonlyArray<{
   { id: 'all', label: '全部插件' },
   { id: 'gem', label: 'Gem 导师' },
   { id: 'theme', label: '主题色板' },
-  { id: 'symbol-pack', label: '数学符号包' }
+  { id: 'symbol-pack', label: '数学符号包' },
+  { id: 'widget', label: '沙箱组件' },
+  { id: 'bundle', label: '组合包' }
 ];
 
 function getTypeBadge(type: DeclarativePluginType): string {
   if (type === 'gem') return 'Gem';
   if (type === 'theme') return 'Theme';
+  if (type === 'widget') return 'Widget';
+  if (type === 'bundle') return 'Bundle';
   return 'Symbol';
 }
 
@@ -61,13 +73,19 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
   open,
   plugins,
   activeGemId,
+  activeThemeId,
   quotaTier = 'standard',
   onSelectGem,
+  onSelectTheme,
+  onOpenWidgetLab,
   onPluginsChanged,
   onClose
 }) => {
-  const maxPluginJsonBytes = getQuotaLimits(quotaTier).maxPluginJsonBytes;
+  const quotaLimits = getQuotaLimits(quotaTier);
+  const maxPluginJsonBytes = quotaLimits.maxPluginJsonBytes;
+  const maxWidgetJsonBytes = quotaLimits.maxWidgetJsonBytes;
   const maxPluginJsonKb = Math.round(maxPluginJsonBytes / 1024);
+  const maxWidgetJsonKb = Math.round(maxWidgetJsonBytes / 1024);
   const [filterType, setFilterType] = useState<'all' | DeclarativePluginType>('all');
   const [ragDocs, setRagDocs] = useState<ExamDocument[]>([]);
   const [importText, setImportText] = useState('');
@@ -219,7 +237,9 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
       return;
     }
     const res = await importDeclarativePluginJson(importText, {
-      maxBytes: maxPluginJsonBytes
+      maxBytes: maxPluginJsonBytes,
+      maxWidgetBytes: maxWidgetJsonBytes,
+      source: 'manual'
     });
     if (!res.ok) {
       setNotice({ tone: 'rose', text: res.error });
@@ -233,7 +253,10 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
     setImportOpen(false);
     setNotice({
       tone: 'emerald',
-      text: `已通过 Schema 安全校验并导入「${res.plugin.name}」（${getTypeBadge(res.plugin.type)}）。`
+      text:
+        res.plugin.type === 'bundle' && res.plugin.config.theme
+          ? `已导入组合包「${res.plugin.name}」（内含主题未自动切换，可在列表中点击「应用此主题」）。`
+          : `已通过安全校验并导入「${res.plugin.name}」（${getTypeBadge(res.plugin.type)}）。`
     });
   };
 
@@ -246,7 +269,9 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
       setImportText(text);
       setImportOpen(true);
       const res = await importDeclarativePluginJson(text, {
-        maxBytes: maxPluginJsonBytes
+        maxBytes: maxPluginJsonBytes,
+        maxWidgetBytes: maxWidgetJsonBytes,
+        source: 'manual'
       });
       if (!res.ok) {
         setNotice({ tone: 'rose', text: res.error });
@@ -290,21 +315,37 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                 id="plugin-manager-title"
                 className="truncate text-base font-semibold text-ink"
               >
-                纯 JSON 声明式插件中心
+                插件中心（声明式 / 组合包 / 沙箱组件）
               </h2>
               <p className="truncate text-[11px] text-muted">
-                严格 Schema 静态校验 · 支持 Gem 导师、主题色板与数学符号包
+                Gem / 主题 / 符号包 / 组合包（≤{maxPluginJsonKb} KB）· 无同源沙箱组件（≤{maxWidgetJsonKb} KB）
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            aria-label="关闭插件中心"
-            onClick={onClose}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-ink"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onOpenWidgetLab && (
+              <button
+                type="button"
+                data-open-widget-lab="true"
+                onClick={() => {
+                  onClose();
+                  onOpenWidgetLab();
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-accent/35 bg-accent-soft px-2.5 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent hover:text-white"
+              >
+                <FlaskConical className="h-3.5 w-3.5" />
+                <span>交互实验台</span>
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="关闭插件中心"
+              onClick={onClose}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* 主体 */}
@@ -389,7 +430,7 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
             <section className="rounded-2xl border border-accent/25 bg-canvas p-3.5 shadow-sm">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-ink">
-                  粘贴声明式插件 JSON（仅纯静态数据，拒绝可执行代码 · 上限 {maxPluginJsonKb} KB）
+                  粘贴插件 JSON（普通/组合包 ≤ {maxPluginJsonKb} KB · 沙箱组件 ≤ {maxWidgetJsonKb} KB）
                 </span>
                 <div className="flex flex-wrap items-center gap-1 text-[11px]">
                   <span className="text-muted">填入示例：</span>
@@ -397,7 +438,9 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                     [
                       { id: 'gem', label: 'Gem' },
                       { id: 'theme', label: 'Theme' },
-                      { id: 'symbol-pack', label: 'Symbol' }
+                      { id: 'symbol-pack', label: 'Symbol' },
+                      { id: 'widget', label: 'Widget' },
+                      { id: 'bundle', label: 'Bundle' }
                     ] as const
                   ).map((ex) => (
                     <button
@@ -415,7 +458,7 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                 rows={7}
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
-                placeholder='{"id": "custom-...", "type": "gem|theme|symbol-pack", ...}'
+                placeholder='{"id": "custom-...", "type": "gem|theme|symbol-pack|widget|bundle", ...}'
                 className="w-full rounded-xl border border-ink/15 bg-surface/65 p-2.5 font-mono text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none"
               />
               <div className="mt-2 flex justify-end gap-2">
@@ -561,12 +604,28 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
             {filteredPlugins.map((plugin) => {
               const isActiveGem =
                 plugin.type === 'gem' && plugin.id === activeGemId;
+              const isActiveTheme =
+                (plugin.type === 'theme' && plugin.id === activeThemeId) ||
+                (plugin.type === 'bundle' &&
+                  Boolean(plugin.config.theme) &&
+                  `${plugin.id}:theme` === activeThemeId);
+              const bundleWidgetStatuses =
+                plugin.type === 'bundle'
+                  ? resolveBundleWidgetStatuses(plugin, plugins)
+                  : [];
+              const targetThemeId =
+                plugin.type === 'theme'
+                  ? plugin.id
+                  : plugin.type === 'bundle' && plugin.config.theme
+                    ? `${plugin.id}:theme`
+                    : null;
 
               return (
                 <article
                   key={plugin.id}
+                  data-plugin-card={plugin.id}
                   className={`rounded-2xl border p-3.5 shadow-sm transition-colors ${
-                    isActiveGem
+                    isActiveGem || isActiveTheme
                       ? 'border-accent/60 bg-accent-soft/35'
                       : 'border-ink/10 bg-canvas'
                   }`}
@@ -581,6 +640,12 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                           <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                             <Sparkles className="h-2.5 w-2.5" />
                             官方内置
+                          </span>
+                        )}
+                        {plugin.type === 'widget' && !plugin.builtin && (
+                          <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                            <ShieldAlert className="h-2.5 w-2.5" />
+                            沙箱隔离
                           </span>
                         )}
                         <h3 className="text-sm font-semibold text-ink">
@@ -599,9 +664,57 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                             已绑定 {plugin.config.boundRagDocIds.length} 份优先真题卷
                           </p>
                         )}
+                      {plugin.type === 'bundle' && (
+                        <div className="mt-1.5 space-y-1">
+                          <div className="flex flex-wrap gap-1 text-[10px]">
+                            {plugin.config.gem && (
+                              <span className="rounded bg-surface px-1.5 py-0.5 font-medium text-ink/80">
+                                导师策略
+                              </span>
+                            )}
+                            {plugin.config.theme && (
+                              <span className="rounded bg-surface px-1.5 py-0.5 font-medium text-ink/80">
+                                主题色板（不自动切换）
+                              </span>
+                            )}
+                            {plugin.config['symbol-pack'] && (
+                              <span className="rounded bg-surface px-1.5 py-0.5 font-medium text-ink/80">
+                                符号包（{plugin.config['symbol-pack'].items.length}）
+                              </span>
+                            )}
+                            {plugin.config.quickCommands &&
+                              plugin.config.quickCommands.length > 0 && (
+                                <span className="rounded bg-surface px-1.5 py-0.5 font-medium text-ink/80">
+                                  快捷指令（{plugin.config.quickCommands.length}）
+                                </span>
+                              )}
+                          </div>
+                          {bundleWidgetStatuses.length > 0 && (
+                            <div className="flex flex-wrap gap-1 text-[10px]">
+                              {bundleWidgetStatuses.map((ref) => (
+                                <span
+                                  key={ref.widgetId}
+                                  className={`rounded px-1.5 py-0.5 font-medium ${
+                                    ref.status === 'enabled'
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                  }`}
+                                >
+                                  组件 {ref.widgetName || ref.widgetId}：
+                                  {ref.status === 'enabled'
+                                    ? '可用'
+                                    : ref.status === 'disabled'
+                                      ? '已停用（已降级）'
+                                      : '未安装（已降级）'}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         role="switch"
@@ -616,6 +729,42 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
                       >
                         <span className="h-4 w-4 rounded-full bg-white shadow-sm" />
                       </button>
+
+                      {plugin.type === 'widget' && onOpenWidgetLab && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenWidgetLab(plugin.id);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-accent/35 bg-accent-soft px-2 py-1 text-[11px] font-semibold text-accent hover:bg-accent hover:text-white"
+                        >
+                          <Play className="h-3 w-3" />
+                          <span>打开运行</span>
+                        </button>
+                      )}
+
+                      {plugin.enabled && targetThemeId && onSelectTheme && (
+                        <button
+                          type="button"
+                          data-apply-theme-btn={targetThemeId}
+                          onClick={() => {
+                            onSelectTheme(targetThemeId);
+                            setNotice({
+                              tone: 'emerald',
+                              text: `已应用主题「${plugin.name}」。`
+                            });
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                            isActiveTheme
+                              ? 'border-accent bg-accent text-white'
+                              : 'border-accent/35 bg-accent-soft text-accent hover:bg-accent hover:text-white'
+                          }`}
+                        >
+                          <Palette className="h-3 w-3" />
+                          <span>{isActiveTheme ? '当前主题' : '应用此主题'}</span>
+                        </button>
+                      )}
 
                       {plugin.type === 'gem' && (
                         <button

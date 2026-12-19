@@ -1,14 +1,25 @@
 import { exportFile, sanitizeExportFilename } from '../../services/fileExport';
+import type { MathSymbolGroup } from '../../components/chat/MathSymbolBar';
 import type { ThemePresetDefinition } from '../../types/personalization';
 import type {
+  ActiveQuickCommand,
+  BundlePlugin,
+  BundlePluginConfig,
+  BundleWidgetRefStatus,
   DeclarativePlugin,
   DeclarativePluginType,
   GemPlugin,
+  GemPluginConfig,
   PluginValidationResult,
-  SymbolPackItemConfig
+  SymbolPackItemConfig,
+  SymbolPackPlugin,
+  SymbolPackPluginConfig,
+  ThemePluginConfig,
+  WidgetPlugin
 } from '../../types/plugin';
 import { db, type DeclarativePluginRecord } from '../db/database';
 import { ensureDexieReady } from '../db/migration';
+import { AI_MAX_WIDGET_JSON_BYTES } from '../search/searchConfigStorage';
 import {
   deriveAccentHover,
   deriveAccentSoft,
@@ -20,11 +31,29 @@ const PLUGINS_FALLBACK_STORAGE_KEY = 'socraticcalc_declarative_plugins_fallback_
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const EXECUTABLE_PATTERN =
   /(<\s*script\b|javascript:|vbscript:|data:text\/html|eval\s*\(|new\s+Function\b|on(?:error|load|click|mouseover)\s*=)/i;
+const FULL_HTML_DOC_PATTERN = /<!doctype\b|<\s*\/?\s*(?:html|head|body)\b/i;
+const META_REFRESH_PATTERN =
+  /<\s*meta\b[^>]*http-equiv\s*=\s*['"]?\s*refresh\b/i;
+const BASE_TAG_PATTERN = /<\s*base\b/i;
+
+export const MAX_WIDGET_DEFAULT_PROPS_BYTES = 2048;
+export const MAX_BUNDLE_QUICK_COMMANDS = 6;
+export const MAX_BUNDLE_QUICK_COMMAND_CHARS = 120;
+export const MAX_GLOBAL_QUICK_COMMANDS = 8;
+export const MAX_BUNDLE_WIDGET_IDS = 6;
+
+const DEFAULT_MAX_PLUGIN_JSON_BYTES = 128 * 1024;
+const DEFAULT_MAX_WIDGET_JSON_BYTES = 256 * 1024;
 
 export const BUILTIN_GEM_IDS = {
   SOCRATIC: 'builtin-gem-socratic',
   PROOF_CRITIC: 'builtin-gem-proof-critic',
   EXAM_SPRINT: 'builtin-gem-exam-sprint'
+} as const;
+
+export const BUILTIN_WIDGET_IDS = {
+  FUNCTION_PLOT: 'builtin-widget-function-plot',
+  MATRIX_RREF: 'builtin-widget-matrix-rref'
 } as const;
 
 export const BUILTIN_GEM_PLUGINS: ReadonlyArray<GemPlugin> = [
@@ -80,6 +109,74 @@ export const BUILTIN_GEM_PLUGINS: ReadonlyArray<GemPlugin> = [
     }
   }
 ];
+
+/**
+ * 官方内置沙箱组件轻量元信息（严禁在此静态导入 ?raw 源码，源码由 builtinWidgetLoader.ts 懒加载）
+ */
+export const BUILTIN_WIDGET_PLUGINS: ReadonlyArray<WidgetPlugin> = [
+  {
+    id: BUILTIN_WIDGET_IDS.FUNCTION_PLOT,
+    type: 'widget',
+    name: '函数图像与极限/切线探索器',
+    description: '支持 1~3 条曲线绘制、拖拽平移、缩放与左右邻域逼近观察（零 eval，不直接显示极限结论）',
+    version: '1.0.0',
+    author: 'SocraticCalc 官方',
+    enabled: true,
+    builtin: true,
+    updatedAt: '2026-12-19T00:00:00.000Z',
+    config: {
+      html: '',
+      css: '',
+      js: '',
+      builtinKey: 'function-plot',
+      badge: '高数沙箱',
+      suggestedSubject: 'calculus',
+      defaultHeight: 460,
+      defaultProps: {
+        expressions: ['sin(x)/x'],
+        x0: 0,
+        xMin: -6,
+        xMax: 6
+      }
+    }
+  },
+  {
+    id: BUILTIN_WIDGET_IDS.MATRIX_RREF,
+    type: 'widget',
+    name: '矩阵初等行变换沙盒',
+    description: '最高 6×6 精确有理数分子/分母约分运算，仅提供手动交换/倍乘/倍加与撤销（严禁一键化简）',
+    version: '1.0.0',
+    author: 'SocraticCalc 官方',
+    enabled: true,
+    builtin: true,
+    updatedAt: '2026-12-19T00:00:00.000Z',
+    config: {
+      html: '',
+      css: '',
+      js: '',
+      builtinKey: 'matrix-rref',
+      badge: '线代沙箱',
+      suggestedSubject: 'linalg',
+      defaultHeight: 440,
+      defaultProps: {
+        matrix: [
+          [1, 2, -1],
+          [2, 5, 1],
+          [-1, -1, 4]
+        ]
+      }
+    }
+  }
+];
+
+export const ALL_BUILTIN_PLUGINS: ReadonlyArray<DeclarativePlugin> = [
+  ...BUILTIN_GEM_PLUGINS,
+  ...BUILTIN_WIDGET_PLUGINS
+];
+
+export function isBuiltinWidgetId(id: string): boolean {
+  return BUILTIN_WIDGET_PLUGINS.some((w) => w.id === id);
+}
 
 export const PLUGIN_EXAMPLE_JSONS: Record<DeclarativePluginType, string> = {
   gem: JSON.stringify(
@@ -165,21 +262,147 @@ export const PLUGIN_EXAMPLE_JSONS: Record<DeclarativePluginType, string> = {
     },
     null,
     2
+  ),
+  widget: JSON.stringify(
+    {
+      id: 'custom-widget-angle-slider',
+      type: 'widget',
+      name: '单位圆三角比小组件',
+      description: '拖动角度观察 sin θ 与 cos θ 的几何投影（沙箱隔离演示）',
+      version: '1.0.0',
+      enabled: true,
+      config: {
+        badge: '演示沙箱',
+        suggestedSubject: 'calculus',
+        defaultHeight: 280,
+        defaultProps: { angleDeg: 30 },
+        html: '<div class="wrap"><div class="row"><label>角度 θ = <strong id="deg">30</strong>°</label><input id="slider" type="range" min="0" max="360" value="30" /></div><svg id="svg" viewBox="-120 -120 240 240" width="180" height="180"><circle cx="0" cy="0" r="88" fill="none" stroke="currentColor" stroke-opacity="0.25" stroke-width="1.5"/><line x1="-105" y1="0" x2="105" y2="0" stroke="currentColor" stroke-opacity="0.2"/><line x1="0" y1="-105" x2="0" y2="105" stroke="currentColor" stroke-opacity="0.2"/><line id="projX" x1="0" y1="0" x2="76" y2="0" stroke="rgb(var(--color-accent))" stroke-width="2.5"/><line id="projY" x1="76" y1="0" x2="76" y2="-44" stroke="#059669" stroke-width="2.5"/><line id="rad" x1="0" y1="0" x2="76" y2="-44" stroke="currentColor" stroke-width="2"/><circle id="pt" cx="76" cy="-44" r="5" fill="rgb(var(--color-accent))"/></svg><div class="info" id="info"></div><button id="insertBtn" type="button">插入当前三角比草稿</button></div>',
+        css: '.wrap{font-family:var(--font-reading,system-ui,sans-serif);padding:12px;display:flex;flex-direction:column;align-items:center;gap:8px;color:rgb(var(--color-ink));background:rgb(var(--color-canvas));}.row{width:100%;max-width:300px;display:flex;flex-direction:column;gap:4px;font-size:13px;}input[type=range]{width:100%;accent-color:rgb(var(--color-accent));}.info{font-family:ui-monospace,monospace;font-size:12px;color:rgb(var(--color-muted));}button{border:1px solid rgb(var(--color-accent));background:rgb(var(--color-accent-soft));color:rgb(var(--color-accent));border-radius:10px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer;}',
+        js: 'var slider=document.getElementById("slider"),degEl=document.getElementById("deg"),infoEl=document.getElementById("info"),projX=document.getElementById("projX"),projY=document.getElementById("projY"),rad=document.getElementById("rad"),pt=document.getElementById("pt");function draw(d){var r=d*Math.PI/180,x=Math.cos(r)*88,y=-Math.sin(r)*88;degEl.textContent=d;projX.setAttribute("x2",x.toFixed(1));projY.setAttribute("x1",x.toFixed(1));projY.setAttribute("x2",x.toFixed(1));projY.setAttribute("y2",y.toFixed(1));rad.setAttribute("x2",x.toFixed(1));rad.setAttribute("y2",y.toFixed(1));pt.setAttribute("cx",x.toFixed(1));pt.setAttribute("cy",y.toFixed(1));infoEl.textContent="cos θ ≈ "+Math.cos(r).toFixed(3)+" | sin θ ≈ "+Math.sin(r).toFixed(3);}slider.addEventListener("input",function(){draw(Number(slider.value));});document.getElementById("insertBtn").addEventListener("click",function(){var d=Number(slider.value),r=d*Math.PI/180;window.SocraticWidget&&window.SocraticWidget.insertLatex("$\\\\theta="+d+"^{\\\\circ},\\\\;\\\\cos\\\\theta\\\\approx "+Math.cos(r).toFixed(3)+",\\\\;\\\\sin\\\\theta\\\\approx "+Math.sin(r).toFixed(3)+"$");});if(window.SocraticWidget){window.SocraticWidget.onInit(function(p){var d=p&&p.props&&typeof p.props.angleDeg==="number"?p.props.angleDeg:30;slider.value=d;draw(d);});}else{draw(30);}'
+      }
+    },
+    null,
+    2
+  ),
+  bundle: JSON.stringify(
+    {
+      id: 'custom-bundle-calculus-sprint',
+      type: 'bundle',
+      name: '高数期末冲刺组合包',
+      description: '一次打包导师策略、青竹主题、常用符号、快捷指令与函数探索器引用（不自动切换当前主题）',
+      version: '1.0.0',
+      enabled: true,
+      config: {
+        gem: {
+          badge: '冲刺',
+          suggestedSubject: 'calculus',
+          strategyPrompt:
+            '专注高数期末高频题型（极限、洛必达、泰勒、换元/分部积分）：每轮先帮学生识别题型特征，再抛 1 个关键变形小问题，收尾必查回代、绝对值与积分常数 +C。'
+        },
+        theme: {
+          mode: 'light',
+          colors: {
+            frame: '#e5ece6',
+            canvas: '#f7faf7',
+            surface: '#edf3ee',
+            ink: '#1a241e',
+            muted: '#5c6b61',
+            accent: '#2f6f55'
+          }
+        },
+        'symbol-pack': {
+          groupLabel: '冲刺扩展',
+          items: [
+            {
+              id: 'taylor-o',
+              label: 'o(xⁿ)',
+              latex: '+ o(x^{})',
+              title: '皮亚诺余项',
+              slotOffset: 7
+            },
+            {
+              id: 'eq-sim',
+              label: '∼',
+              latex: ' \\sim ',
+              title: '等价无穷小符号'
+            }
+          ]
+        },
+        quickCommands: [
+          '帮我梳理本题的起手式特征（别给答案）',
+          '检查我刚才的换元回代与边界条件有没有漏'
+        ],
+        widgetIds: [BUILTIN_WIDGET_IDS.FUNCTION_PLOT]
+      }
+    },
+    null,
+    2
   )
 };
 
-function containsExecutableOrUnsafePayload(value: unknown, depth = 0): boolean {
+/**
+ * 原型污染与过深嵌套检查（对所有插件类型与所有字段绝不豁免）
+ */
+export function containsForbiddenKeysOrDeepNesting(
+  value: unknown,
+  depth = 0
+): boolean {
+  if (depth > 8) return true;
+  if (!value || typeof value !== 'object') return false;
+
+  if (Array.isArray(value)) {
+    return value.some((item) =>
+      containsForbiddenKeysOrDeepNesting(item, depth + 1)
+    );
+  }
+
+  const obj = value as Record<string, unknown>;
+  for (const forbidden of FORBIDDEN_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(obj, forbidden)) {
+      return true;
+    }
+  }
+  for (const [key, val] of Object.entries(obj)) {
+    if (FORBIDDEN_KEYS.has(key)) return true;
+    if (containsForbiddenKeysOrDeepNesting(val, depth + 1)) return true;
+  }
+  return false;
+}
+
+const WIDGET_EXEMPT_KEYS = new Set(['html', 'css', 'js']);
+
+/**
+ * 可执行脚本正则扫描：
+ * - 仅当 isWidgetRoot === true 时，对 config.html / config.css / config.js 三个顶层字符串字段豁免；
+ * - 其余所有字段（id/name/description/author/version/config.defaultProps 任意嵌套等）全部严扫。
+ */
+function containsExecutablePayload(
+  value: unknown,
+  depth = 0,
+  isWidgetRoot = false,
+  inWidgetConfig = false
+): boolean {
   if (depth > 8) return true;
   if (typeof value === 'string') {
     return EXECUTABLE_PATTERN.test(value);
   }
   if (Array.isArray(value)) {
-    return value.some((item) => containsExecutableOrUnsafePayload(item, depth + 1));
+    return value.some((item) =>
+      containsExecutablePayload(item, depth + 1, false, false)
+    );
   }
   if (value && typeof value === 'object') {
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
       if (FORBIDDEN_KEYS.has(key)) return true;
-      if (containsExecutableOrUnsafePayload(val, depth + 1)) return true;
+      if (inWidgetConfig && WIDGET_EXEMPT_KEYS.has(key) && typeof val === 'string') {
+        continue;
+      }
+      const nextInWidgetConfig = isWidgetRoot && key === 'config';
+      if (
+        containsExecutablePayload(val, depth + 1, false, nextInWidgetConfig)
+      ) {
+        return true;
+      }
     }
   }
   return false;
@@ -199,172 +422,117 @@ function sanitizeTextField(raw: unknown, maxLen: number): string {
   return Array.from(raw.trim()).slice(0, maxLen).join('');
 }
 
-export function validateDeclarativePlugin(raw: unknown): PluginValidationResult {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: '插件 JSON 根节点必须是对象。' };
-  }
-
-  if (containsExecutableOrUnsafePayload(raw)) {
+function validateGemConfig(
+  cfg: Record<string, unknown>
+): { ok: true; config: GemPluginConfig } | { ok: false; error: string } {
+  const strategyPrompt = sanitizeTextField(cfg.strategyPrompt, 1200);
+  if (!strategyPrompt) {
     return {
       ok: false,
-      error: '安全校验拦截：声明式插件仅允许纯 JSON 静态数据，严禁包含脚本或可执行片段。'
+      error: 'Gem 配置的 strategyPrompt 不能为空。'
     };
   }
-
-  const obj = raw as Record<string, unknown>;
-  const id = sanitizePluginId(obj.id);
-  if (!id) {
-    return {
-      ok: false,
-      error: '字段 id 无效：需为 2~64 位字母/数字/连字符/下划线组合。'
-    };
-  }
-
-  const type = obj.type;
-  if (type !== 'gem' && type !== 'theme' && type !== 'symbol-pack') {
-    return {
-      ok: false,
-      error: '字段 type 必须是 "gem"、"theme" 或 "symbol-pack" 之一。'
-    };
-  }
-
-  const name = sanitizeTextField(obj.name, 40);
-  if (!name) {
-    return { ok: false, error: '字段 name 不能为空。' };
-  }
-
-  const description = sanitizeTextField(obj.description, 140) || undefined;
-  const version = sanitizeTextField(obj.version, 24) || undefined;
-  const author = sanitizeTextField(obj.author, 40) || undefined;
-  const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : true;
-  const builtin = obj.builtin === true ? true : undefined;
-  const updatedAt =
-    typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
-      ? obj.updatedAt.trim()
-      : new Date().toISOString();
-
-  if (!obj.config || typeof obj.config !== 'object' || Array.isArray(obj.config)) {
-    return { ok: false, error: '缺少有效的 config 对象字段。' };
-  }
-  const cfg = obj.config as Record<string, unknown>;
-
-  if (type === 'gem') {
-    const strategyPrompt = sanitizeTextField(cfg.strategyPrompt, 1200);
-    if (!strategyPrompt) {
-      return {
-        ok: false,
-        error: 'Gem 插件的 config.strategyPrompt 不能为空。'
-      };
-    }
-    const badge = sanitizeTextField(cfg.badge, 12) || undefined;
-    const suggestedSubject =
-      cfg.suggestedSubject === 'calculus' ||
-      cfg.suggestedSubject === 'linalg' ||
-      cfg.suggestedSubject === 'all'
-        ? cfg.suggestedSubject
-        : undefined;
-    const boundRagDocIds = Array.isArray(cfg.boundRagDocIds)
-      ? cfg.boundRagDocIds
-          .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
-          .map((d) => d.trim())
-          .slice(0, 20)
+  const badge = sanitizeTextField(cfg.badge, 12) || undefined;
+  const suggestedSubject =
+    cfg.suggestedSubject === 'calculus' ||
+    cfg.suggestedSubject === 'linalg' ||
+    cfg.suggestedSubject === 'all'
+      ? cfg.suggestedSubject
       : undefined;
+  const boundRagDocIds = Array.isArray(cfg.boundRagDocIds)
+    ? cfg.boundRagDocIds
+        .filter((d): d is string => typeof d === 'string' && d.trim().length > 0)
+        .map((d) => d.trim())
+        .slice(0, 20)
+    : undefined;
 
+  return {
+    ok: true,
+    config: {
+      strategyPrompt,
+      badge,
+      suggestedSubject,
+      boundRagDocIds:
+        boundRagDocIds && boundRagDocIds.length > 0
+          ? boundRagDocIds
+          : undefined
+    }
+  };
+}
+
+function validateThemeConfig(
+  cfg: Record<string, unknown>
+): { ok: true; config: ThemePluginConfig } | { ok: false; error: string } {
+  const mode =
+    cfg.mode === 'dark' ? 'dark' : cfg.mode === 'light' ? 'light' : null;
+  if (!mode) {
     return {
-      ok: true,
-      plugin: {
-        id,
-        type: 'gem',
-        name,
-        description,
-        version,
-        author,
-        enabled,
-        builtin,
-        updatedAt,
-        config: {
-          strategyPrompt,
-          badge,
-          suggestedSubject,
-          boundRagDocIds:
-            boundRagDocIds && boundRagDocIds.length > 0
-              ? boundRagDocIds
-              : undefined
-        }
-      }
+      ok: false,
+      error: 'Theme 配置的 mode 必须是 "light" 或 "dark"。'
     };
   }
-
-  if (type === 'theme') {
-    const mode = cfg.mode === 'dark' ? 'dark' : cfg.mode === 'light' ? 'light' : null;
-    if (!mode) {
+  const rawColors = cfg.colors;
+  if (!rawColors || typeof rawColors !== 'object' || Array.isArray(rawColors)) {
+    return { ok: false, error: 'Theme 配置缺少 colors 对象。' };
+  }
+  const c = rawColors as Record<string, unknown>;
+  const requiredKeys = [
+    'frame',
+    'canvas',
+    'surface',
+    'ink',
+    'muted',
+    'accent'
+  ] as const;
+  for (const k of requiredKeys) {
+    if (!isValidHexColor(c[k])) {
       return {
         ok: false,
-        error: 'Theme 插件的 config.mode 必须是 "light" 或 "dark"。'
+        error: `Theme 配置颜色 colors.${k} 必须是标准 6 位十六进制色值（如 #efebe2）。`
       };
     }
-    const rawColors = cfg.colors;
-    if (!rawColors || typeof rawColors !== 'object' || Array.isArray(rawColors)) {
-      return { ok: false, error: 'Theme 插件缺少 config.colors 对象。' };
-    }
-    const c = rawColors as Record<string, unknown>;
-    const requiredKeys = ['frame', 'canvas', 'surface', 'ink', 'muted', 'accent'] as const;
-    for (const k of requiredKeys) {
-      if (!isValidHexColor(c[k])) {
-        return {
-          ok: false,
-          error: `Theme 插件颜色 config.colors.${k} 必须是标准 6 位十六进制色值（如 #efebe2）。`
-        };
-      }
-    }
-    const frame = String(c.frame).trim().toLowerCase();
-    const canvas = String(c.canvas).trim().toLowerCase();
-    const surface = String(c.surface).trim().toLowerCase();
-    const ink = String(c.ink).trim().toLowerCase();
-    const muted = String(c.muted).trim().toLowerCase();
-    const accent = String(c.accent).trim().toLowerCase();
-    const accentHover = isValidHexColor(c.accentHover)
-      ? String(c.accentHover).trim().toLowerCase()
-      : deriveAccentHover(accent, mode === 'dark');
-    const accentSoft = isValidHexColor(c.accentSoft)
-      ? String(c.accentSoft).trim().toLowerCase()
-      : deriveAccentSoft(accent, canvas, mode === 'dark');
-
-    return {
-      ok: true,
-      plugin: {
-        id,
-        type: 'theme',
-        name,
-        description,
-        version,
-        author,
-        enabled,
-        builtin,
-        updatedAt,
-        config: {
-          mode,
-          colors: {
-            frame,
-            canvas,
-            surface,
-            ink,
-            muted,
-            accent,
-            accentHover,
-            accentSoft
-          }
-        }
-      }
-    };
   }
+  const frame = String(c.frame).trim().toLowerCase();
+  const canvas = String(c.canvas).trim().toLowerCase();
+  const surface = String(c.surface).trim().toLowerCase();
+  const ink = String(c.ink).trim().toLowerCase();
+  const muted = String(c.muted).trim().toLowerCase();
+  const accent = String(c.accent).trim().toLowerCase();
+  const accentHover = isValidHexColor(c.accentHover)
+    ? String(c.accentHover).trim().toLowerCase()
+    : deriveAccentHover(accent, mode === 'dark');
+  const accentSoft = isValidHexColor(c.accentSoft)
+    ? String(c.accentSoft).trim().toLowerCase()
+    : deriveAccentSoft(accent, canvas, mode === 'dark');
 
-  // symbol-pack
-  const groupLabel = sanitizeTextField(cfg.groupLabel, 24) || name;
+  return {
+    ok: true,
+    config: {
+      mode,
+      colors: {
+        frame,
+        canvas,
+        surface,
+        ink,
+        muted,
+        accent,
+        accentHover,
+        accentSoft
+      }
+    }
+  };
+}
+
+function validateSymbolPackConfig(
+  cfg: Record<string, unknown>,
+  ownerId: string,
+  fallbackGroupLabel: string
+): { ok: true; config: SymbolPackPluginConfig } | { ok: false; error: string } {
+  const groupLabel = sanitizeTextField(cfg.groupLabel, 24) || fallbackGroupLabel;
   if (!Array.isArray(cfg.items) || cfg.items.length === 0) {
     return {
       ok: false,
-      error: 'Symbol-Pack 插件的 config.items 必须是非空数组。'
+      error: 'Symbol-Pack 配置的 items 必须是非空数组。'
     };
   }
 
@@ -378,8 +546,7 @@ export function validateDeclarativePlugin(raw: unknown): PluginValidationResult 
       };
     }
     const itemObj = rawItem as Record<string, unknown>;
-    const itemId =
-      sanitizePluginId(itemObj.id) ?? `${id}_item_${idx + 1}`;
+    const itemId = sanitizePluginId(itemObj.id) ?? `${ownerId}_item_${idx + 1}`;
     const label = sanitizeTextField(itemObj.label, 16);
     const latex = sanitizeTextField(itemObj.latex, 160);
     if (!label || !latex) {
@@ -415,9 +582,385 @@ export function validateDeclarativePlugin(raw: unknown): PluginValidationResult 
 
   return {
     ok: true,
+    config: {
+      groupLabel,
+      items
+    }
+  };
+}
+
+export function validateWidgetHtmlFragment(
+  html: string
+): { ok: true } | { ok: false; error: string } {
+  if (FULL_HTML_DOC_PATTERN.test(html)) {
+    return {
+      ok: false,
+      error:
+        '安全校验拦截：widget.config.html 仅允许 body 片段，严禁包含 <!doctype>、<html>、<head> 或 <body> 等完整文档标签。'
+    };
+  }
+  if (META_REFRESH_PATTERN.test(html)) {
+    return {
+      ok: false,
+      error:
+        '安全校验拦截：widget.config.html 禁止包含 <meta http-equiv="refresh"> 标签。'
+    };
+  }
+  if (BASE_TAG_PATTERN.test(html)) {
+    return {
+      ok: false,
+      error: '安全校验拦截：widget.config.html 禁止包含 <base> 标签。'
+    };
+  }
+  return { ok: true };
+}
+
+export function validateDeclarativePlugin(raw: unknown): PluginValidationResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: '插件 JSON 根节点必须是对象。' };
+  }
+
+  if (containsForbiddenKeysOrDeepNesting(raw)) {
+    return {
+      ok: false,
+      error:
+        '安全校验拦截：检测到原型污染保留键（__proto__ / constructor / prototype）或嵌套层级过深。'
+    };
+  }
+
+  const obj = raw as Record<string, unknown>;
+  const type = obj.type;
+  if (
+    type !== 'gem' &&
+    type !== 'theme' &&
+    type !== 'symbol-pack' &&
+    type !== 'widget' &&
+    type !== 'bundle'
+  ) {
+    return {
+      ok: false,
+      error:
+        '字段 type 必须是 "gem"、"theme"、"symbol-pack"、"widget" 或 "bundle" 之一。'
+    };
+  }
+
+  if (containsExecutablePayload(raw, 0, type === 'widget', false)) {
+    return {
+      ok: false,
+      error:
+        type === 'widget'
+          ? '安全校验拦截：widget 仅豁免 config.html / config.css / config.js 三个字段，其余字段严禁包含脚本或可执行片段。'
+          : '安全校验拦截：声明式插件仅允许纯 JSON 静态数据，严禁包含脚本或可执行片段。'
+    };
+  }
+
+  const id = sanitizePluginId(obj.id);
+  if (!id) {
+    return {
+      ok: false,
+      error: '字段 id 无效：需为 2~64 位字母/数字/连字符/下划线组合。'
+    };
+  }
+
+  const name = sanitizeTextField(obj.name, 40);
+  if (!name) {
+    return { ok: false, error: '字段 name 不能为空。' };
+  }
+
+  const description = sanitizeTextField(obj.description, 140) || undefined;
+  const version = sanitizeTextField(obj.version, 24) || undefined;
+  const author = sanitizeTextField(obj.author, 40) || undefined;
+  const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : true;
+  const builtin = obj.builtin === true ? true : undefined;
+  const updatedAt =
+    typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+      ? obj.updatedAt.trim()
+      : new Date().toISOString();
+
+  if (!obj.config || typeof obj.config !== 'object' || Array.isArray(obj.config)) {
+    return { ok: false, error: '缺少有效的 config 对象字段。' };
+  }
+  const cfg = obj.config as Record<string, unknown>;
+
+  if (type === 'gem') {
+    const validated = validateGemConfig(cfg);
+    if (!validated.ok) return validated;
+    return {
+      ok: true,
+      plugin: {
+        id,
+        type: 'gem',
+        name,
+        description,
+        version,
+        author,
+        enabled,
+        builtin,
+        updatedAt,
+        config: validated.config
+      }
+    };
+  }
+
+  if (type === 'theme') {
+    const validated = validateThemeConfig(cfg);
+    if (!validated.ok) return validated;
+    return {
+      ok: true,
+      plugin: {
+        id,
+        type: 'theme',
+        name,
+        description,
+        version,
+        author,
+        enabled,
+        builtin,
+        updatedAt,
+        config: validated.config
+      }
+    };
+  }
+
+  if (type === 'symbol-pack') {
+    const validated = validateSymbolPackConfig(cfg, id, name);
+    if (!validated.ok) return validated;
+    return {
+      ok: true,
+      plugin: {
+        id,
+        type: 'symbol-pack',
+        name,
+        description,
+        version,
+        author,
+        enabled,
+        builtin,
+        updatedAt,
+        config: validated.config
+      }
+    };
+  }
+
+  if (type === 'widget') {
+    const isBuiltinWidget = builtin === true && isBuiltinWidgetId(id);
+    const html = typeof cfg.html === 'string' ? cfg.html : '';
+    const css = typeof cfg.css === 'string' ? cfg.css : '';
+    const js = typeof cfg.js === 'string' ? cfg.js : '';
+
+    if (cfg.css !== undefined && typeof cfg.css !== 'string') {
+      return { ok: false, error: 'widget.config.css 必须是字符串。' };
+    }
+    if (cfg.js !== undefined && typeof cfg.js !== 'string') {
+      return { ok: false, error: 'widget.config.js 必须是字符串。' };
+    }
+
+    if (!isBuiltinWidget) {
+      if (!html.trim()) {
+        return {
+          ok: false,
+          error: 'Widget 插件的 config.html 不能为空（需提供 HTML body 片段）。'
+        };
+      }
+      const htmlCheck = validateWidgetHtmlFragment(html);
+      if (!htmlCheck.ok) return htmlCheck;
+    }
+
+    let defaultProps: Record<string, unknown> | undefined;
+    if (cfg.defaultProps !== undefined) {
+      if (
+        !cfg.defaultProps ||
+        typeof cfg.defaultProps !== 'object' ||
+        Array.isArray(cfg.defaultProps)
+      ) {
+        return { ok: false, error: 'widget.config.defaultProps 必须是对象。' };
+      }
+      const propsBytes = new TextEncoder().encode(
+        JSON.stringify(cfg.defaultProps)
+      ).byteLength;
+      if (propsBytes > MAX_WIDGET_DEFAULT_PROPS_BYTES) {
+        return {
+          ok: false,
+          error: `widget.config.defaultProps 体积超出上限（${propsBytes} > ${MAX_WIDGET_DEFAULT_PROPS_BYTES} 字节）。`
+        };
+      }
+      defaultProps = cfg.defaultProps as Record<string, unknown>;
+    }
+
+    const defaultHeight =
+      typeof cfg.defaultHeight === 'number' &&
+      Number.isFinite(cfg.defaultHeight)
+        ? Math.max(160, Math.min(680, Math.round(cfg.defaultHeight)))
+        : undefined;
+    const badge = sanitizeTextField(cfg.badge, 16) || undefined;
+    const suggestedSubject =
+      cfg.suggestedSubject === 'calculus' ||
+      cfg.suggestedSubject === 'linalg' ||
+      cfg.suggestedSubject === 'all'
+        ? cfg.suggestedSubject
+        : undefined;
+    const builtinKey =
+      isBuiltinWidget &&
+      (cfg.builtinKey === 'function-plot' || cfg.builtinKey === 'matrix-rref')
+        ? cfg.builtinKey
+        : undefined;
+
+    return {
+      ok: true,
+      plugin: {
+        id,
+        type: 'widget',
+        name,
+        description,
+        version,
+        author,
+        enabled,
+        builtin,
+        updatedAt,
+        config: {
+          html,
+          css,
+          js,
+          defaultProps,
+          defaultHeight,
+          badge,
+          suggestedSubject,
+          builtinKey
+        }
+      }
+    };
+  }
+
+  // bundle（仅允许引用 widgetIds，禁止内嵌 widget 源码）
+  if (cfg.widget !== undefined || cfg.widgets !== undefined) {
+    return {
+      ok: false,
+      error:
+        '安全校验拦截：bundle 组合包禁止内嵌 widget 源码，请改用 widgetIds 引用已安装或内置组件 ID。'
+    };
+  }
+
+  const bundleConfig: BundlePluginConfig = {};
+  let partCount = 0;
+
+  if (cfg.gem !== undefined) {
+    if (!cfg.gem || typeof cfg.gem !== 'object' || Array.isArray(cfg.gem)) {
+      return { ok: false, error: 'bundle.config.gem 必须是对象。' };
+    }
+    const res = validateGemConfig(cfg.gem as Record<string, unknown>);
+    if (!res.ok) return res;
+    bundleConfig.gem = res.config;
+    partCount += 1;
+  }
+
+  if (cfg.theme !== undefined) {
+    if (!cfg.theme || typeof cfg.theme !== 'object' || Array.isArray(cfg.theme)) {
+      return { ok: false, error: 'bundle.config.theme 必须是对象。' };
+    }
+    const res = validateThemeConfig(cfg.theme as Record<string, unknown>);
+    if (!res.ok) return res;
+    bundleConfig.theme = res.config;
+    partCount += 1;
+  }
+
+  if (cfg['symbol-pack'] !== undefined) {
+    if (
+      !cfg['symbol-pack'] ||
+      typeof cfg['symbol-pack'] !== 'object' ||
+      Array.isArray(cfg['symbol-pack'])
+    ) {
+      return { ok: false, error: 'bundle.config["symbol-pack"] 必须是对象。' };
+    }
+    const res = validateSymbolPackConfig(
+      cfg['symbol-pack'] as Record<string, unknown>,
+      `${id}_sym`,
+      name
+    );
+    if (!res.ok) return res;
+    bundleConfig['symbol-pack'] = res.config;
+    partCount += 1;
+  }
+
+  if (cfg.quickCommands !== undefined) {
+    if (!Array.isArray(cfg.quickCommands)) {
+      return {
+        ok: false,
+        error: 'bundle.config.quickCommands 必须是字符串数组。'
+      };
+    }
+    if (cfg.quickCommands.length > MAX_BUNDLE_QUICK_COMMANDS) {
+      return {
+        ok: false,
+        error: `bundle.config.quickCommands 单包最多允许 ${MAX_BUNDLE_QUICK_COMMANDS} 条。`
+      };
+    }
+    const commands: string[] = [];
+    for (let i = 0; i < cfg.quickCommands.length; i += 1) {
+      const rawCmd = cfg.quickCommands[i];
+      if (typeof rawCmd !== 'string') {
+        return {
+          ok: false,
+          error: `bundle.config.quickCommands 第 ${i + 1} 项必须是静态字符串。`
+        };
+      }
+      const trimmed = rawCmd.trim();
+      if (!trimmed) continue;
+      if (Array.from(trimmed).length > MAX_BUNDLE_QUICK_COMMAND_CHARS) {
+        return {
+          ok: false,
+          error: `bundle.config.quickCommands 第 ${i + 1} 项超出 ${MAX_BUNDLE_QUICK_COMMAND_CHARS} 字上限。`
+        };
+      }
+      if (!commands.includes(trimmed)) {
+        commands.push(trimmed);
+      }
+    }
+    if (commands.length > 0) {
+      bundleConfig.quickCommands = commands;
+      partCount += 1;
+    }
+  }
+
+  if (cfg.widgetIds !== undefined) {
+    if (!Array.isArray(cfg.widgetIds)) {
+      return {
+        ok: false,
+        error: 'bundle.config.widgetIds 必须是字符串数组。'
+      };
+    }
+    const ids: string[] = [];
+    for (const rawWid of cfg.widgetIds) {
+      const validId = sanitizePluginId(rawWid);
+      if (!validId) {
+        return {
+          ok: false,
+          error: 'bundle.config.widgetIds 含有无效的插件 ID。'
+        };
+      }
+      if (!ids.includes(validId)) {
+        ids.push(validId);
+      }
+      if (ids.length >= MAX_BUNDLE_WIDGET_IDS) break;
+    }
+    if (ids.length > 0) {
+      bundleConfig.widgetIds = ids;
+      partCount += 1;
+    }
+  }
+
+  if (partCount === 0) {
+    return {
+      ok: false,
+      error:
+        'Bundle 组合包至少需包含 gem、theme、symbol-pack、quickCommands 或 widgetIds 中的一项。'
+    };
+  }
+
+  return {
+    ok: true,
     plugin: {
       id,
-      type: 'symbol-pack',
+      type: 'bundle',
       name,
       description,
       version,
@@ -425,10 +968,7 @@ export function validateDeclarativePlugin(raw: unknown): PluginValidationResult 
       enabled,
       builtin,
       updatedAt,
-      config: {
-        groupLabel,
-        items
-      }
+      config: bundleConfig
     }
   };
 }
@@ -478,20 +1018,31 @@ function fromRecord(record: unknown): DeclarativePlugin | null {
   return checked.ok ? checked.plugin : null;
 }
 
+function isQuotaExceededError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { name?: string; code?: number };
+  return (
+    err.name === 'QuotaExceededError' ||
+    err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    err.code === 22 ||
+    err.code === 1014
+  );
+}
+
 function readFallbackPlugins(): DeclarativePlugin[] {
-  if (typeof window === 'undefined') return [...BUILTIN_GEM_PLUGINS];
+  if (typeof window === 'undefined') return [...ALL_BUILTIN_PLUGINS];
   try {
     const raw = window.localStorage.getItem(PLUGINS_FALLBACK_STORAGE_KEY);
-    if (!raw) return [...BUILTIN_GEM_PLUGINS];
+    if (!raw) return [...ALL_BUILTIN_PLUGINS];
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [...BUILTIN_GEM_PLUGINS];
+    if (!Array.isArray(parsed)) return [...ALL_BUILTIN_PLUGINS];
     const valid = parsed
       .map((item) => validateDeclarativePlugin(item))
       .filter((res): res is { ok: true; plugin: DeclarativePlugin } => res.ok)
       .map((res) => res.plugin);
     return mergeBuiltins(valid);
   } catch {
-    return [...BUILTIN_GEM_PLUGINS];
+    return [...ALL_BUILTIN_PLUGINS];
   }
 }
 
@@ -502,18 +1053,23 @@ function writeFallbackPlugins(plugins: DeclarativePlugin[]): void {
       PLUGINS_FALLBACK_STORAGE_KEY,
       JSON.stringify(plugins)
     );
-  } catch {
-    // 忽略局部存储异常
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      throw new Error(
+        '浏览器本地存储空间已满（QuotaExceededError），无法保存插件。请删除部分旧插件或清理缓存后重试。'
+      );
+    }
+    throw new Error('浏览器本地存储写入失败，插件未能保存。');
   }
 }
 
 function mergeBuiltins(existing: DeclarativePlugin[]): DeclarativePlugin[] {
   const byId = new Map<string, DeclarativePlugin>();
-  for (const builtin of BUILTIN_GEM_PLUGINS) {
+  for (const builtin of ALL_BUILTIN_PLUGINS) {
     byId.set(builtin.id, builtin);
   }
   for (const item of existing) {
-    const builtinMatch = BUILTIN_GEM_PLUGINS.find((b) => b.id === item.id);
+    const builtinMatch = ALL_BUILTIN_PLUGINS.find((b) => b.id === item.id);
     if (builtinMatch) {
       byId.set(item.id, {
         ...builtinMatch,
@@ -528,13 +1084,17 @@ function mergeBuiltins(existing: DeclarativePlugin[]): DeclarativePlugin[] {
 }
 
 /**
- * 确保 3 套内置 Gem 预置插件写入本地仓储
+ * 确保 3 套内置 Gem 与 2 套内置数学沙箱组件元信息写入本地仓储
  */
 export async function ensureBuiltinPlugins(): Promise<DeclarativePlugin[]> {
   const ready = await ensureDexieReady();
   if (!ready.ok || ready.fallbackToLocalStorage) {
     const merged = mergeBuiltins(readFallbackPlugins());
-    writeFallbackPlugins(merged);
+    try {
+      writeFallbackPlugins(merged);
+    } catch {
+      // 初始化回退仅尽力持久化内置列表
+    }
     return merged;
   }
 
@@ -544,7 +1104,7 @@ export async function ensureBuiltinPlugins(): Promise<DeclarativePlugin[]> {
     .filter((p): p is DeclarativePlugin => p !== null);
 
   const existingIds = new Set(parsed.map((p) => p.id));
-  const missingBuiltins = BUILTIN_GEM_PLUGINS.filter(
+  const missingBuiltins = ALL_BUILTIN_PLUGINS.filter(
     (b) => !existingIds.has(b.id)
   );
   if (missingBuiltins.length > 0) {
@@ -591,7 +1151,16 @@ export async function saveDeclarativePlugin(
     return saved;
   }
 
-  await db.declarativePlugins.put(toRecord(saved));
+  try {
+    await db.declarativePlugins.put(toRecord(saved));
+  } catch (err) {
+    if (isQuotaExceededError(err)) {
+      throw new Error(
+        '浏览器 IndexedDB 存储空间已满（QuotaExceededError），无法保存该插件，请清理空间后重试。'
+      );
+    }
+    throw err;
+  }
   return saved;
 }
 
@@ -611,7 +1180,11 @@ export async function deleteDeclarativePlugin(
 ): Promise<DeclarativePlugin[]> {
   const all = await listDeclarativePlugins();
   const target = all.find((p) => p.id === id);
-  if (!target || target.builtin) {
+  if (
+    !target ||
+    target.builtin ||
+    ALL_BUILTIN_PLUGINS.some((b) => b.id === target.id)
+  ) {
     return all;
   }
 
@@ -644,8 +1217,7 @@ export async function duplicatePluginAsCustom(
       ...source,
       id: customId,
       name: baseName,
-      description:
-        overrides?.description?.trim() ?? source.description,
+      description: overrides?.description?.trim() ?? source.description,
       builtin: false,
       enabled: true,
       updatedAt: new Date().toISOString(),
@@ -673,31 +1245,46 @@ export async function duplicatePluginAsCustom(
   return saveDeclarativePlugin(cloned);
 }
 
-const DEFAULT_MAX_PLUGIN_JSON_BYTES = 128 * 1024;
-
 export interface ImportPluginOptions {
+  /** 非 widget 插件体积上限（轻量 32 KB / 标准 128 KB） */
   maxBytes?: number;
+  /** widget 插件手动导入体积上限（轻量 64 KB / 标准 256 KB） */
+  maxWidgetBytes?: number;
+  /** 路径来源：ai 路径统一将 widget 硬上限收紧为 64 KB */
+  source?: 'manual' | 'ai';
 }
 
 /**
- * 声明式插件导入统一安全校验口（手动导入与 Agent install_declarative_plugin 共用）：
- * 1. 按 UTF-8 字节数校验 maxBytes（轻量 32 KB / 标准 128 KB）
- * 2. 拦截 builtin: true 声明
- * 3. 通过 validateDeclarativePlugin() Schema 与脚本注入/原型污染拦截
- * 4. 拦截 builtin- 前缀 ID，并强制置 builtin: undefined
+ * 声明式插件导入二段式统一安全校验口（手动导入与 Agent install_declarative_plugin 共用）：
+ * 1. 第一段：按较宽松硬上限（手动 maxWidgetBytes 64/256 KB；AI 统一 64 KB）防超大文本拖垮 JSON.parse
+ * 2. 解析 JSON 并校验根节点与禁止 builtin: true
+ * 3. 第二段：拿到 parsed.type 后，非 widget 类型再按 maxBytes（32/128 KB）收紧校验
+ * 4. 执行 Schema、定向脚本豁免与全字段原型污染校验，拦截 builtin- 前缀与内置 ID 冲突，强置 builtin: undefined
  */
 export function validateImportableDeclarativePluginJson(
   rawText: string,
   options: ImportPluginOptions = {}
 ): PluginValidationResult {
-  const maxBytes =
+  const source = options.source ?? 'manual';
+  const maxPluginBytes =
     typeof options.maxBytes === 'number' && options.maxBytes > 0
       ? options.maxBytes
       : DEFAULT_MAX_PLUGIN_JSON_BYTES;
+  const maxWidgetBytes =
+    source === 'ai'
+      ? AI_MAX_WIDGET_JSON_BYTES
+      : typeof options.maxWidgetBytes === 'number' && options.maxWidgetBytes > 0
+        ? options.maxWidgetBytes
+        : DEFAULT_MAX_WIDGET_JSON_BYTES;
+
+  const stage1Cap =
+    source === 'ai'
+      ? AI_MAX_WIDGET_JSON_BYTES
+      : Math.max(maxPluginBytes, maxWidgetBytes);
 
   const byteLength = new TextEncoder().encode(rawText).byteLength;
-  if (byteLength > maxBytes) {
-    const limitKb = Math.round(maxBytes / 1024);
+  if (byteLength > stage1Cap) {
+    const limitKb = Math.round(stage1Cap / 1024);
     const actualKb = (byteLength / 1024).toFixed(1);
     return {
       ok: false,
@@ -719,10 +1306,26 @@ export function validateImportableDeclarativePluginJson(
     return { ok: false, error: '插件 JSON 根节点必须是对象。' };
   }
 
-  if ((parsed as Record<string, unknown>).builtin === true) {
+  const parsedObj = parsed as Record<string, unknown>;
+  if (parsedObj.builtin === true) {
     return {
       ok: false,
       error: '安全校验拦截：禁止导入声明 builtin: true 的伪造内置插件。'
+    };
+  }
+
+  // 第二段体积收紧：非 widget 类型严格受 maxPluginBytes（32/128 KB）限制
+  const effectiveCap =
+    parsedObj.type === 'widget' ? maxWidgetBytes : maxPluginBytes;
+  if (byteLength > effectiveCap) {
+    const limitKb = Math.round(effectiveCap / 1024);
+    const actualKb = (byteLength / 1024).toFixed(1);
+    return {
+      ok: false,
+      error:
+        parsedObj.type === 'widget'
+          ? `Widget 组件体积超出当前上限（${actualKb} KB > ${limitKb} KB），请精简源码后重试。`
+          : `插件 JSON 体积超出非组件上限（${actualKb} KB > ${limitKb} KB），请精简后重试。`
     };
   }
 
@@ -733,7 +1336,7 @@ export function validateImportableDeclarativePluginJson(
 
   if (
     validation.plugin.id.toLowerCase().startsWith('builtin-') ||
-    BUILTIN_GEM_PLUGINS.some((b) => b.id === validation.plugin.id)
+    ALL_BUILTIN_PLUGINS.some((b) => b.id === validation.plugin.id)
   ) {
     return {
       ok: false,
@@ -759,17 +1362,45 @@ export async function importDeclarativePluginJson(
     return validation;
   }
 
-  const saved = await saveDeclarativePlugin({
-    ...validation.plugin,
-    builtin: undefined
-  });
-  return { ok: true, plugin: saved };
+  try {
+    const saved = await saveDeclarativePlugin({
+      ...validation.plugin,
+      builtin: undefined
+    });
+    return { ok: true, plugin: saved };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : '保存插件到本地存储时失败，请检查可用空间。'
+    };
+  }
 }
 
 export async function exportDeclarativePluginJson(
   plugin: DeclarativePlugin
 ): Promise<void> {
-  const { builtin: _ignored, ...exportable } = plugin;
+  let exportCandidate: DeclarativePlugin = plugin;
+  if (plugin.type === 'widget' && plugin.builtin) {
+    const { loadBuiltinWidgetSource } = await import(
+      '../widgets/builtinWidgetLoader'
+    );
+    const source = await loadBuiltinWidgetSource(plugin.id);
+    if (source) {
+      exportCandidate = {
+        ...plugin,
+        config: {
+          ...plugin.config,
+          html: source.html,
+          css: source.css,
+          js: source.js
+        }
+      };
+    }
+  }
+  const { builtin: _ignored, ...exportable } = exportCandidate;
   const fileName = sanitizeExportFilename(`plugin-${plugin.id}`, '.json');
   await exportFile({
     content: JSON.stringify(exportable, null, 2),
@@ -779,16 +1410,18 @@ export async function exportDeclarativePluginJson(
   });
 }
 
-export function themePluginToPresetDefinition(
-  plugin: DeclarativePlugin
-): ThemePresetDefinition | null {
-  if (plugin.type !== 'theme') return null;
-  const c = plugin.config.colors;
+export function themeConfigToPresetDefinition(params: {
+  id: string;
+  name: string;
+  description?: string;
+  config: ThemePluginConfig;
+}): ThemePresetDefinition {
+  const c = params.config.colors;
   return {
-    id: plugin.id,
-    name: plugin.name,
-    description: plugin.description || '自定义主题插件',
-    mode: plugin.config.mode,
+    id: params.id,
+    name: params.name,
+    description: params.description || '自定义主题插件',
+    mode: params.config.mode,
     isCustomPlugin: true,
     colors: {
       frame: c.frame,
@@ -798,10 +1431,177 @@ export function themePluginToPresetDefinition(
       muted: c.muted,
       accent: c.accent,
       accentHover:
-        c.accentHover ?? deriveAccentHover(c.accent, plugin.config.mode === 'dark'),
+        c.accentHover ?? deriveAccentHover(c.accent, params.config.mode === 'dark'),
       accentSoft:
         c.accentSoft ??
-        deriveAccentSoft(c.accent, c.canvas, plugin.config.mode === 'dark')
+        deriveAccentSoft(c.accent, c.canvas, params.config.mode === 'dark')
     }
   };
 }
+
+export function themePluginToPresetDefinition(
+  plugin: DeclarativePlugin
+): ThemePresetDefinition | null {
+  if (plugin.type !== 'theme') return null;
+  return themeConfigToPresetDefinition({
+    id: plugin.id,
+    name: plugin.name,
+    description: plugin.description,
+    config: plugin.config
+  });
+}
+
+export interface ExpandedActivePlugins {
+  enabledGems: GemPlugin[];
+  customThemes: ThemePresetDefinition[];
+  extraSymbolGroups: MathSymbolGroup[];
+  quickCommands: ActiveQuickCommand[];
+  enabledWidgets: WidgetPlugin[];
+  allWidgets: WidgetPlugin[];
+}
+
+/**
+ * 从单记录插件列表原子派生所有运行时能力（bundle 子项使用 <bundleId>:<part> 命名空间 ID）
+ */
+export function expandActivePlugins(
+  plugins: DeclarativePlugin[]
+): ExpandedActivePlugins {
+  const enabledGems: GemPlugin[] = [];
+  const customThemes: ThemePresetDefinition[] = [];
+  const extraSymbolGroups: MathSymbolGroup[] = [];
+  const quickCommands: ActiveQuickCommand[] = [];
+  const enabledWidgets: WidgetPlugin[] = [];
+  const allWidgets: WidgetPlugin[] = [];
+
+  for (const plugin of plugins) {
+    if (plugin.type === 'widget') {
+      allWidgets.push(plugin);
+      if (plugin.enabled) {
+        enabledWidgets.push(plugin);
+      }
+      continue;
+    }
+
+    if (!plugin.enabled) continue;
+
+    if (plugin.type === 'gem') {
+      enabledGems.push(plugin);
+      continue;
+    }
+
+    if (plugin.type === 'theme') {
+      const preset = themePluginToPresetDefinition(plugin);
+      if (preset) customThemes.push(preset);
+      continue;
+    }
+
+    if (plugin.type === 'symbol-pack') {
+      extraSymbolGroups.push({
+        id: plugin.id,
+        label: plugin.config.groupLabel,
+        items: plugin.config.items.map((item) => ({
+          id: item.id,
+          label: item.label,
+          latex: item.latex,
+          title: item.title ?? item.latex,
+          slotOffset: item.slotOffset,
+          secondSlotOffset: item.secondSlotOffset
+        }))
+      });
+      continue;
+    }
+
+    if (plugin.type === 'bundle') {
+      if (plugin.config.gem) {
+        enabledGems.push({
+          id: `${plugin.id}:gem`,
+          type: 'gem',
+          name: `${plugin.name} · 导师`,
+          description: plugin.description,
+          version: plugin.version,
+          author: plugin.author,
+          enabled: true,
+          updatedAt: plugin.updatedAt,
+          config: plugin.config.gem
+        });
+      }
+
+      if (plugin.config.theme) {
+        customThemes.push(
+          themeConfigToPresetDefinition({
+            id: `${plugin.id}:theme`,
+            name: `${plugin.name} · 主题`,
+            description: plugin.description || '组合包内含主题',
+            config: plugin.config.theme
+          })
+        );
+      }
+
+      if (plugin.config['symbol-pack']) {
+        const pack: SymbolPackPluginConfig = plugin.config['symbol-pack'];
+        extraSymbolGroups.push({
+          id: `${plugin.id}:symbol-pack`,
+          label: pack.groupLabel,
+          items: pack.items.map((item) => ({
+            id: `${plugin.id}:${item.id}`,
+            label: item.label,
+            latex: item.latex,
+            title: item.title ?? item.latex,
+            slotOffset: item.slotOffset,
+            secondSlotOffset: item.secondSlotOffset
+          }))
+        });
+      }
+
+      if (plugin.config.quickCommands && quickCommands.length < MAX_GLOBAL_QUICK_COMMANDS) {
+        for (let idx = 0; idx < plugin.config.quickCommands.length; idx += 1) {
+          if (quickCommands.length >= MAX_GLOBAL_QUICK_COMMANDS) break;
+          const text = plugin.config.quickCommands[idx].trim();
+          if (!text) continue;
+          quickCommands.push({
+            id: `${plugin.id}:cmd:${idx}`,
+            bundleId: plugin.id,
+            bundleName: plugin.name,
+            text
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    enabledGems,
+    customThemes,
+    extraSymbolGroups,
+    quickCommands,
+    enabledWidgets,
+    allWidgets
+  };
+}
+
+export function resolveBundleWidgetStatuses(
+  bundle: BundlePlugin,
+  plugins: DeclarativePlugin[]
+): BundleWidgetRefStatus[] {
+  const widgetIds = bundle.config.widgetIds ?? [];
+  if (widgetIds.length === 0) return [];
+  const widgetMap = new Map(
+    plugins
+      .filter((p): p is WidgetPlugin => p.type === 'widget')
+      .map((w) => [w.id, w])
+  );
+  return widgetIds.map((widgetId) => {
+    const found = widgetMap.get(widgetId);
+    if (!found) {
+      return { widgetId, status: 'missing' };
+    }
+    return {
+      widgetId,
+      status: found.enabled ? 'enabled' : 'disabled',
+      widgetName: found.name
+    };
+  });
+}
+
+// 保持未使用类型导出兼容性提示
+export type { SymbolPackPlugin };

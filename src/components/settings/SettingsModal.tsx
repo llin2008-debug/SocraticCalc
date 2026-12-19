@@ -870,7 +870,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {Math.round(meta.compactTriggerChars / 1000)}K / 留
                         {meta.compactKeepRecentMsgs}条 · 记忆 {meta.maxMemoryInjectCount}
                         (保底{meta.minPreferenceMemoryCount}) · 插件{' '}
-                        {Math.round(meta.maxPluginJsonBytes / 1024)}KB
+                        {Math.round(meta.maxPluginJsonBytes / 1024)}KB · 组件{' '}
+                        {Math.round(meta.maxWidgetJsonBytes / 1024)}KB
                       </p>
                     </button>
                   );

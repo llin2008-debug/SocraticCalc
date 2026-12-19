@@ -9,6 +9,9 @@ import type {
 
 export const SEARCH_CONFIG_STORAGE_KEY = 'socraticcalc_search_config_v1';
 
+/** AI 工具路径推荐 widget 插件的统一硬上限（64 KB UTF-8） */
+export const AI_MAX_WIDGET_JSON_BYTES = 64 * 1024;
+
 /**
  * 固定两档配额常量（严禁允许用户手动输入自定义上限）：
  * - lite：面向 32K–64K 小模型与省流场景
@@ -26,6 +29,7 @@ export const QUOTA_TIER_LIMITS: Record<QuotaTier, QuotaTierLimits> = {
     maxMemoryInjectCount: 10,
     minPreferenceMemoryCount: 3,
     maxPluginJsonBytes: 32 * 1024,
+    maxWidgetJsonBytes: 64 * 1024,
     compactTriggerChars: 32_000,
     compactFallbackMsgCount: 40,
     compactKeepRecentMsgs: 10
@@ -41,6 +45,7 @@ export const QUOTA_TIER_LIMITS: Record<QuotaTier, QuotaTierLimits> = {
     maxMemoryInjectCount: 20,
     minPreferenceMemoryCount: 5,
     maxPluginJsonBytes: 128 * 1024,
+    maxWidgetJsonBytes: 256 * 1024,
     compactTriggerChars: 100_000,
     compactFallbackMsgCount: 60,
     compactKeepRecentMsgs: 14

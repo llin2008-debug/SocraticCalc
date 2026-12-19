@@ -12,11 +12,13 @@ import {
   stripReadyForQuizTag
 } from '../../lib/prompts/socratic';
 import type {
+  AgentToolName,
   AgentToolStatus,
   AgentToolTraceEntry,
   PendingPluginInstallMeta,
   ToolUndoAction,
-  ToolViewAction
+  ToolViewAction,
+  WidgetRenderMeta
 } from '../../types/agent';
 import type { ChatMessage, ChatMessageContentPart } from '../../services/llm';
 import type { SubjectType } from '../../types/rag';
@@ -241,6 +243,73 @@ const ALLOWED_TOOL_STATUSES = new Set<AgentToolStatus>([
   'undone'
 ]);
 
+const ALLOWED_TOOL_NAMES = new Set<AgentToolName>([
+  'search_local_exams',
+  'query_mistakes',
+  'list_due_flashcards',
+  'web_search',
+  'create_study_doc',
+  'create_flashcards',
+  'save_learner_memory',
+  'install_declarative_plugin',
+  'render_interactive_widget'
+]);
+
+const FORBIDDEN_PROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_WIDGET_PROPS_BYTES = 2048;
+
+function hasForbiddenKeysOrDepth(value: unknown, depth = 0): boolean {
+  if (depth > 8) return true;
+  if (!value || typeof value !== 'object') return false;
+  if (Array.isArray(value)) {
+    return value.some((item) => hasForbiddenKeysOrDepth(item, depth + 1));
+  }
+  const obj = value as Record<string, unknown>;
+  for (const forbidden of FORBIDDEN_PROP_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(obj, forbidden)) return true;
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (FORBIDDEN_PROP_KEYS.has(k)) return true;
+    if (hasForbiddenKeysOrDepth(v, depth + 1)) return true;
+  }
+  return false;
+}
+
+function normalizeWidgetRender(raw: unknown): WidgetRenderMeta | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const widgetId =
+    typeof obj.widgetId === 'string' ? obj.widgetId.trim() : '';
+  const instanceKey =
+    typeof obj.instanceKey === 'string' ? obj.instanceKey.trim() : '';
+  if (!widgetId || !instanceKey) return undefined;
+  let props: Record<string, unknown> | undefined;
+  if (
+    obj.props &&
+    typeof obj.props === 'object' &&
+    !Array.isArray(obj.props) &&
+    !hasForbiddenKeysOrDepth(obj.props)
+  ) {
+    try {
+      const encoded = new TextEncoder().encode(JSON.stringify(obj.props));
+      if (encoded.byteLength <= MAX_WIDGET_PROPS_BYTES) {
+        props = obj.props as Record<string, unknown>;
+      }
+    } catch {
+      props = undefined;
+    }
+  }
+  return {
+    widgetId,
+    instanceKey,
+    title:
+      typeof obj.title === 'string' && obj.title.trim()
+        ? obj.title.trim().slice(0, 60)
+        : undefined,
+    props
+  };
+}
+
 function normalizeToolUndoAction(raw: unknown): ToolUndoAction | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const obj = raw as Record<string, unknown>;
@@ -306,7 +375,9 @@ function normalizePendingPluginInstall(
   const pluginType =
     obj.pluginType === 'gem' ||
     obj.pluginType === 'theme' ||
-    obj.pluginType === 'symbol-pack'
+    obj.pluginType === 'symbol-pack' ||
+    obj.pluginType === 'widget' ||
+    obj.pluginType === 'bundle'
       ? obj.pluginType
       : 'gem';
   const status: PendingPluginInstallMeta['status'] =
@@ -326,6 +397,7 @@ function normalizePendingPluginInstall(
       typeof obj.byteSize === 'number' && Number.isFinite(obj.byteSize)
         ? Math.max(0, Math.round(obj.byteSize))
         : rawJson.length,
+    fromWebSearch: obj.fromWebSearch === true ? true : undefined,
     status
   };
 }
@@ -338,7 +410,7 @@ function normalizeToolTrace(raw: unknown): AgentToolTraceEntry[] | undefined {
     const obj = item as Record<string, unknown>;
     const toolName =
       typeof obj.toolName === 'string' ? obj.toolName.trim() : '';
-    if (!toolName) continue;
+    if (!toolName || !ALLOWED_TOOL_NAMES.has(toolName as AgentToolName)) continue;
     const statusCandidate =
       typeof obj.status === 'string' ? (obj.status as AgentToolStatus) : 'success';
     const status: AgentToolStatus =
@@ -371,7 +443,8 @@ function normalizeToolTrace(raw: unknown): AgentToolTraceEntry[] | undefined {
       undoAction: normalizeToolUndoAction(obj.undoAction),
       undone: obj.undone === true ? true : undefined,
       viewAction: normalizeToolViewAction(obj.viewAction),
-      pendingInstall: normalizePendingPluginInstall(obj.pendingInstall)
+      pendingInstall: normalizePendingPluginInstall(obj.pendingInstall),
+      widgetRender: normalizeWidgetRender(obj.widgetRender)
     });
     if (list.length >= 24) break;
   }

@@ -25,6 +25,7 @@ export interface QuotaTierLimits {
   maxMemoryInjectCount: number;
   minPreferenceMemoryCount: number;
   maxPluginJsonBytes: number;
+  maxWidgetJsonBytes: number;
   compactTriggerChars: number;
   compactFallbackMsgCount: number;
   compactKeepRecentMsgs: number;
