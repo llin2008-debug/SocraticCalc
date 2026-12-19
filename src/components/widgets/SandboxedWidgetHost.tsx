@@ -89,7 +89,7 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
     onSendPrompt,
     className = ''
   }) => {
-    const isBuiltin = Boolean(widget.builtin);
+    const isBuiltin = Boolean(widget.builtin) && widget.id.startsWith('builtin-');
     const shouldAutoStart =
       allowAutoRun &&
       isBuiltin &&

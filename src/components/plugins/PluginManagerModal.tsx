@@ -140,18 +140,32 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
       : plugins.filter((p) => p.type === filterType);
 
   const handleToggle = async (plugin: DeclarativePlugin) => {
-    const next = await toggleDeclarativePlugin(plugin.id, !plugin.enabled);
-    onPluginsChanged(next);
+    try {
+      const next = await toggleDeclarativePlugin(plugin.id, !plugin.enabled);
+      onPluginsChanged(next);
+    } catch (err) {
+      setNotice({
+        tone: 'rose',
+        text: err instanceof Error ? err.message : '切换插件状态失败。'
+      });
+    }
   };
 
   const handleDelete = async (plugin: DeclarativePlugin) => {
     if (plugin.builtin) return;
-    const next = await deleteDeclarativePlugin(plugin.id);
-    onPluginsChanged(next);
-    setNotice({
-      tone: 'amber',
-      text: `已删除自定义插件「${plugin.name}」。`
-    });
+    try {
+      const next = await deleteDeclarativePlugin(plugin.id);
+      onPluginsChanged(next);
+      setNotice({
+        tone: 'amber',
+        text: `已删除自定义插件「${plugin.name}」。`
+      });
+    } catch (err) {
+      setNotice({
+        tone: 'rose',
+        text: err instanceof Error ? err.message : '删除自定义插件失败。'
+      });
+    }
   };
 
   const handleOpenCloneGem = (gem: GemPlugin) => {
