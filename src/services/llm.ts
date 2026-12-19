@@ -1,3 +1,8 @@
+import type {
+  LlmToolCall,
+  LlmToolChoice,
+  LlmToolDefinition
+} from '../types/agent';
 import type { ModelConfig } from '../types/settings';
 import { getApiEndpoint, isCapacitorNative } from './apiEndpoint';
 
@@ -22,7 +27,10 @@ export type ChatMessageContent = string | ChatMessageContentPart[];
 /** 统一大模型对话消息结构 */
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: ChatMessageContent;
+  content: ChatMessageContent | null;
+  tool_calls?: LlmToolCall[];
+  tool_call_id?: string;
+  name?: string;
 }
 
 export interface LlmRequestOptions {
@@ -30,6 +38,8 @@ export interface LlmRequestOptions {
   maxTokens?: number;
   topP?: number;
   responseFormat?: { type: 'text' | 'json_object' };
+  tools?: LlmToolDefinition[];
+  toolChoice?: LlmToolChoice;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -50,6 +60,9 @@ export interface LlmResponse {
   usage?: LlmUsage;
   isDemo?: boolean;
   hasChoices?: boolean;
+  toolCalls?: LlmToolCall[];
+  finishReason?: string;
+  toolsDegraded?: boolean;
 }
 
 export type LlmErrorCode =
@@ -91,12 +104,25 @@ export interface ConnectionTestOptions {
   signal?: AbortSignal;
 }
 
+interface RawOpenAIToolCall {
+  index?: number;
+  id?: unknown;
+  type?: unknown;
+  function?: {
+    name?: unknown;
+    arguments?: unknown;
+  };
+}
+
 interface RawOpenAIChoice {
+  finish_reason?: unknown;
   message?: {
     content?: unknown;
+    tool_calls?: unknown;
   };
   delta?: {
     content?: unknown;
+    tool_calls?: unknown;
   };
 }
 
@@ -298,12 +324,117 @@ function parseUsageFromRaw(
   };
 }
 
+/**
+ * 按当前配额档位截断单条 role: 'tool' 返回内容，超长追加 ...[已截断]
+ */
+export function truncateToolResultContent(raw: string, maxChars: number): string {
+  const limit = Math.max(200, Math.floor(maxChars));
+  if (raw.length <= limit) return raw;
+  const suffix = '\n...[已截断]';
+  return `${raw.slice(0, Math.max(100, limit - suffix.length))}${suffix}`;
+}
+
+function parseNonStreamToolCalls(rawToolCalls: unknown): LlmToolCall[] {
+  if (!Array.isArray(rawToolCalls)) return [];
+  const parsed: LlmToolCall[] = [];
+  for (let i = 0; i < rawToolCalls.length; i += 1) {
+    const item = rawToolCalls[i];
+    if (!item || typeof item !== 'object') continue;
+    const tc = item as RawOpenAIToolCall;
+    const fnName =
+      typeof tc.function?.name === 'string' ? tc.function.name.trim() : '';
+    if (!fnName) continue;
+    const rawArgs =
+      typeof tc.function?.arguments === 'string'
+        ? tc.function.arguments
+        : tc.function?.arguments !== undefined
+          ? JSON.stringify(tc.function.arguments)
+          : '{}';
+    const id =
+      typeof tc.id === 'string' && tc.id.trim()
+        ? tc.id.trim()
+        : `call_${Date.now()}_${i}`;
+    parsed.push({
+      id,
+      type: 'function',
+      function: {
+        name: fnName,
+        arguments: rawArgs
+      }
+    });
+  }
+  return parsed;
+}
+
+interface StreamingToolCallDraft {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
 interface SseLineState {
   accumulated: string;
   resolvedModel: string;
   hasChoices: boolean;
   usage?: LlmUsage;
   done: boolean;
+  finishReason?: string;
+  toolCallDrafts: Map<number, StreamingToolCallDraft>;
+}
+
+function mergeStreamingToolCallDeltas(
+  state: SseLineState,
+  rawDeltas: unknown
+): void {
+  if (!Array.isArray(rawDeltas)) return;
+  for (let i = 0; i < rawDeltas.length; i += 1) {
+    const entry = rawDeltas[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const tc = entry as RawOpenAIToolCall;
+    const idx =
+      typeof tc.index === 'number' && Number.isInteger(tc.index) && tc.index >= 0
+        ? tc.index
+        : i;
+    const existing = state.toolCallDrafts.get(idx) ?? {
+      id: '',
+      name: '',
+      arguments: ''
+    };
+    if (typeof tc.id === 'string' && tc.id.trim()) {
+      existing.id = tc.id.trim();
+    }
+    if (typeof tc.function?.name === 'string' && tc.function.name) {
+      existing.name += tc.function.name;
+    }
+    if (typeof tc.function?.arguments === 'string' && tc.function.arguments) {
+      existing.arguments += tc.function.arguments;
+    }
+    state.toolCallDrafts.set(idx, existing);
+  }
+}
+
+function finalizeStreamingToolCalls(state: SseLineState): LlmToolCall[] {
+  const entries = Array.from(state.toolCallDrafts.entries()).sort(
+    (a, b) => a[0] - b[0]
+  );
+  const out: LlmToolCall[] = [];
+  for (const [idx, draft] of entries) {
+    const name = draft.name.trim();
+    if (!name) continue;
+    out.push({
+      id: draft.id.trim() || `call_${Date.now()}_${idx}`,
+      type: 'function',
+      function: {
+        name,
+        arguments: draft.arguments || '{}'
+      }
+    });
+  }
+  return out;
+}
+
+function isToolsUnsupportedStatus(status: number): boolean {
+  return status === 400 || status === 422 || status === 501;
 }
 
 function consumeSingleSseLine(
@@ -361,6 +492,9 @@ function consumeSingleSseLine(
   if (hasChoicesInFrame) {
     state.hasChoices = true;
     const firstChoice = record.choices?.[0];
+    if (typeof firstChoice?.finish_reason === 'string' && firstChoice.finish_reason) {
+      state.finishReason = firstChoice.finish_reason;
+    }
     const rawDelta =
       firstChoice?.delta !== undefined
         ? firstChoice.delta.content
@@ -369,6 +503,12 @@ function consumeSingleSseLine(
     if (deltaText.length > 0) {
       state.accumulated += deltaText;
       onDelta?.(deltaText, state.accumulated);
+    }
+
+    if (firstChoice?.delta?.tool_calls !== undefined) {
+      mergeStreamingToolCallDeltas(state, firstChoice.delta.tool_calls);
+    } else if (firstChoice?.message?.tool_calls !== undefined) {
+      mergeStreamingToolCallDeltas(state, firstChoice.message.tool_calls);
     }
   }
 }
@@ -496,6 +636,7 @@ export async function sendChatCompletion(
   let response: Response;
   let rawText: string;
 
+  const hasTools = Array.isArray(options.tools) && options.tools.length > 0;
   const endpoint = getApiEndpoint('/api/chat');
   try {
     response = await fetch(endpoint, {
@@ -512,7 +653,11 @@ export async function sendChatCompletion(
         temperature: options.temperature,
         max_tokens: options.maxTokens,
         top_p: options.topP,
-        response_format: options.responseFormat
+        response_format: options.responseFormat,
+        ...(hasTools ? { tools: options.tools } : {}),
+        ...(hasTools && options.toolChoice !== undefined
+          ? { tool_choice: options.toolChoice }
+          : {})
       })
     });
 
@@ -541,6 +686,14 @@ export async function sendChatCompletion(
     parsed = rawText ? JSON.parse(rawText) : {};
   } catch {
     if (!response.ok) {
+      if (hasTools && isToolsUnsupportedStatus(response.status)) {
+        const retryRes = await sendChatCompletion(config, messages, {
+          ...options,
+          tools: undefined,
+          toolChoice: undefined
+        });
+        return { ...retryRes, toolsDegraded: true };
+      }
       throw buildFriendlyHttpError(response.status, rawText, config.apiKey);
     }
     throw new LlmServiceError(
@@ -551,6 +704,14 @@ export async function sendChatCompletion(
   }
 
   if (!response.ok) {
+    if (hasTools && isToolsUnsupportedStatus(response.status)) {
+      const retryRes = await sendChatCompletion(config, messages, {
+        ...options,
+        tools: undefined,
+        toolChoice: undefined
+      });
+      return { ...retryRes, toolsDegraded: true };
+    }
     const upstreamMsg = extractUpstreamErrorMessage(parsed, rawText);
     throw buildFriendlyHttpError(response.status, upstreamMsg, config.apiKey);
   }
@@ -559,15 +720,25 @@ export async function sendChatCompletion(
     parsed && typeof parsed === 'object' ? (parsed as RawOpenAIResponse) : {};
   const hasChoices =
     Array.isArray(openAiBody.choices) && openAiBody.choices.length > 0;
-  const content = hasChoices
-    ? extractTextContent(openAiBody.choices?.[0]?.message?.content)
+  const firstChoice = hasChoices ? openAiBody.choices?.[0] : undefined;
+  const content = firstChoice
+    ? extractTextContent(firstChoice.message?.content)
     : '';
+  const toolCalls = firstChoice
+    ? parseNonStreamToolCalls(firstChoice.message?.tool_calls)
+    : [];
+  const finishReason =
+    typeof firstChoice?.finish_reason === 'string'
+      ? firstChoice.finish_reason
+      : undefined;
 
   return {
     content,
     model: openAiBody.model || trimmedModel,
     hasChoices,
-    usage: parseUsageFromRaw(openAiBody.usage)
+    usage: parseUsageFromRaw(openAiBody.usage),
+    ...(toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(finishReason ? { finishReason } : {})
   };
 }
 
@@ -610,9 +781,11 @@ export async function sendChatCompletionStream(
     accumulated: '',
     resolvedModel: trimmedModel,
     hasChoices: false,
-    done: false
+    done: false,
+    toolCallDrafts: new Map<number, StreamingToolCallDraft>()
   };
 
+  const hasTools = Array.isArray(options.tools) && options.tools.length > 0;
   const endpoint = getApiEndpoint('/api/chat');
   try {
     const response = await fetch(endpoint, {
@@ -631,7 +804,11 @@ export async function sendChatCompletionStream(
         max_tokens: options.maxTokens,
         top_p: options.topP,
         stream: true,
-        response_format: options.responseFormat
+        response_format: options.responseFormat,
+        ...(hasTools ? { tools: options.tools } : {}),
+        ...(hasTools && options.toolChoice !== undefined
+          ? { tool_choice: options.toolChoice }
+          : {})
       })
     });
 
@@ -639,6 +816,15 @@ export async function sendChatCompletionStream(
     touch();
 
     if (!response.ok) {
+      if (hasTools && isToolsUnsupportedStatus(response.status)) {
+        cleanup();
+        const retryRes = await sendChatCompletionStream(config, messages, {
+          ...options,
+          tools: undefined,
+          toolChoice: undefined
+        });
+        return { ...retryRes, toolsDegraded: true };
+      }
       const rawErrText = await response.text();
       let parsedErr: unknown;
       try {
@@ -670,11 +856,14 @@ export async function sendChatCompletionStream(
           );
           if (state.done) break;
         }
+        const streamedTools = finalizeStreamingToolCalls(state);
         return {
           content: state.accumulated,
           model: state.resolvedModel,
           hasChoices: state.hasChoices,
-          usage: state.usage
+          usage: state.usage,
+          ...(streamedTools.length > 0 ? { toolCalls: streamedTools } : {}),
+          ...(state.finishReason ? { finishReason: state.finishReason } : {})
         };
       }
 
@@ -693,9 +882,17 @@ export async function sendChatCompletionStream(
         parsed && typeof parsed === 'object' ? (parsed as RawOpenAIResponse) : {};
       const hasChoices =
         Array.isArray(openAiBody.choices) && openAiBody.choices.length > 0;
-      const content = hasChoices
-        ? extractTextContent(openAiBody.choices?.[0]?.message?.content)
+      const firstChoice = hasChoices ? openAiBody.choices?.[0] : undefined;
+      const content = firstChoice
+        ? extractTextContent(firstChoice.message?.content)
         : '';
+      const toolCalls = firstChoice
+        ? parseNonStreamToolCalls(firstChoice.message?.tool_calls)
+        : [];
+      const finishReason =
+        typeof firstChoice?.finish_reason === 'string'
+          ? firstChoice.finish_reason
+          : undefined;
 
       if (content.length > 0) {
         options.onDelta?.(content, content);
@@ -705,7 +902,9 @@ export async function sendChatCompletionStream(
         content,
         model: openAiBody.model || trimmedModel,
         hasChoices,
-        usage: parseUsageFromRaw(openAiBody.usage)
+        usage: parseUsageFromRaw(openAiBody.usage),
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        ...(finishReason ? { finishReason } : {})
       };
     }
 
@@ -763,11 +962,14 @@ export async function sendChatCompletionStream(
       reader.releaseLock();
     }
 
+    const finalToolCalls = finalizeStreamingToolCalls(state);
     return {
       content: state.accumulated,
       model: state.resolvedModel,
       hasChoices: state.hasChoices,
-      usage: state.usage
+      usage: state.usage,
+      ...(finalToolCalls.length > 0 ? { toolCalls: finalToolCalls } : {}),
+      ...(state.finishReason ? { finishReason: state.finishReason } : {})
     };
   } catch (error) {
     if (error instanceof LlmServiceError) {

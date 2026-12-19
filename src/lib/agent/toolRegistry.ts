@@ -1,0 +1,703 @@
+import {
+  syncMistakesFromLocalStorageToDexie
+} from '../../services/mistakeStorage';
+import type {
+  AgentToolName,
+  AgentToolTraceEntry,
+  LlmToolDefinition,
+  ToolUndoAction
+} from '../../types/agent';
+import type { MemoryKind } from '../../types/memory';
+import type { SubjectType } from '../../types/rag';
+import type { SearchAndAgentConfig } from '../../types/search';
+import { createMemory, deleteMemory } from '../db/memoryRepo';
+import {
+  createFlashcards,
+  deleteFlashcard,
+  listDueFlashcards
+} from '../plugins/flashcardService';
+import { validateImportableDeclarativePluginJson } from '../plugins/pluginRepo';
+import {
+  createStudyDocAsync,
+  deleteStudyDocByIdAsync,
+  getAllExamChunks,
+  loadExamDocumentsAsync
+} from '../rag/examStorage';
+import { DEFAULT_MIN_SCORE, retrieveExamChunks } from '../rag/retriever';
+import {
+  getQuotaLimits,
+  performWebSearch
+} from '../search/searchConfigStorage';
+
+export const TOOL_LABELS: Record<AgentToolName, string> = {
+  search_local_exams: '检索本地真题库',
+  query_mistakes: '查询本地错题本',
+  list_due_flashcards: '查看待复习抽认卡',
+  web_search: '联网检索公开资料',
+  create_study_doc: '沉淀学习笔记',
+  create_flashcards: '生成抽认卡',
+  save_learner_memory: '保存长期学情记忆',
+  install_declarative_plugin: '提议安装声明式插件'
+};
+
+export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
+  {
+    type: 'function',
+    function: {
+      name: 'search_local_exams',
+      description:
+        '检索本地 Markdown 期末真题库与学习笔记（严格遵守防剧透，仅返回考点标签与核心思路提示，遵守当前 RAG 开关与 Gem 绑定文档优先级）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '检索关键词或 LaTeX 公式片段' },
+          subject: {
+            type: 'string',
+            enum: ['calculus', 'linalg'],
+            description: '可选学科过滤'
+          },
+          topK: {
+            type: 'number',
+            description: '返回条数（1~5，默认 3）'
+          }
+        },
+        required: ['query']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'query_mistakes',
+      description: '查询用户本地错题本，了解近期易错考点与错误原因。',
+      parameters: {
+        type: 'object',
+        properties: {
+          subject: {
+            type: 'string',
+            enum: ['calculus', 'linalg'],
+            description: '可选学科过滤'
+          },
+          keyword: { type: 'string', description: '可选主题或关键词过滤' },
+          limit: { type: 'number', description: '最多返回条数（默认 8）' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_due_flashcards',
+      description: '查看抽认卡插件中当前到期需要复习的卡片。',
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: { type: 'number', description: '最多返回条数（默认 8）' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'web_search',
+      description:
+        '通过受控无状态 /api/search 检索数学定理定义、论文或背景资料（BYOK 优先，无 Key 走 Wikipedia/arXiv）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '搜索关键词' },
+          limit: { type: 'number', description: '返回条数（1~10，默认 5）' }
+        },
+        required: ['query']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_study_doc',
+      description:
+        '将梳理好的方法总结或错题复盘笔记保存为本地真题库 Markdown 文档（自动补齐 # / ## 标题以便立即可被 RAG 检索，用户可一键撤销）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: '笔记标题' },
+          markdown: { type: 'string', description: 'Markdown 正文（支持 LaTeX 公式）' },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选考点标签列表'
+          },
+          subject: {
+            type: 'string',
+            enum: ['calculus', 'linalg'],
+            description: '可选学科归属'
+          }
+        },
+        required: ['title', 'markdown']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'create_flashcards',
+      description:
+        '批量创建 1~5 张复习抽认卡并写入内置抽认卡插件（支持正面提问、背面方法要点与标签，用户可一键撤销）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          cards: {
+            type: 'array',
+            description: '待创建抽认卡数组（最多 5 张）',
+            items: {
+              type: 'object',
+              properties: {
+                front: { type: 'string' },
+                back: { type: 'string' },
+                deck: { type: 'string' },
+                subject: { type: 'string', enum: ['calculus', 'linalg'] },
+                tags: { type: 'array', items: { type: 'string' } }
+              },
+              required: ['front', 'back']
+            }
+          }
+        },
+        required: ['cards']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_learner_memory',
+      description:
+        '记录一条结构化长期学情记忆（学习偏好 preference / 薄弱点 weakness / 里程碑 milestone），供后续对话精准召回，用户可一键撤销。',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: {
+            type: 'string',
+            enum: ['preference', 'weakness', 'milestone']
+          },
+          topic: { type: 'string', description: '简短主题（如：泰勒展开阶数）' },
+          insight: { type: 'string', description: '具体学情描述或偏好说明' },
+          tags: { type: 'array', items: { type: 'string' } }
+        },
+        required: ['kind', 'topic', 'insight']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'install_declarative_plugin',
+      description:
+        '提交一个纯 JSON 声明式插件（gem / theme / symbol-pack）进行安全校验并生成预览卡片，须待用户点击「确认安装」后才落库生效。严禁包含脚本、builtin: true 或 builtin- 前缀 ID。',
+      parameters: {
+        type: 'object',
+        properties: {
+          pluginJson: {
+            type: 'string',
+            description: '完整的纯 JSON 声明式插件字符串'
+          }
+        },
+        required: ['pluginJson']
+      }
+    }
+  }
+];
+
+export interface AgentToolExecutionContext {
+  sessionId: string;
+  sessionTitle: string;
+  subject: SubjectType;
+  enableRag: boolean;
+  boundRagDocIds?: string[];
+  flashcardEnabled: boolean;
+  searchConfig: SearchAndAgentConfig;
+  signal?: AbortSignal;
+  step?: number;
+}
+
+export interface AgentToolExecutionResult {
+  toolMessageContent: string;
+  trace: AgentToolTraceEntry;
+}
+
+function generateTraceId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `tr_${crypto.randomUUID()}`;
+  }
+  return `tr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function safeParseArgs(rawArgs: string): Record<string, unknown> {
+  if (!rawArgs || !rawArgs.trim()) return {};
+  try {
+    const parsed = JSON.parse(rawArgs) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function executeAgentToolCall(
+  toolName: string,
+  rawArgs: string,
+  ctx: AgentToolExecutionContext
+): Promise<AgentToolExecutionResult> {
+  const startedAt = Date.now();
+  const traceId = generateTraceId();
+  const args = safeParseArgs(rawArgs);
+  const label =
+    TOOL_LABELS[toolName as AgentToolName] ?? `工具：${toolName}`;
+
+  const finish = (
+    payload: unknown,
+    tracePatch: Omit<AgentToolTraceEntry, 'id' | 'toolName' | 'label' | 'durationMs' | 'step'>
+  ): AgentToolExecutionResult => ({
+    toolMessageContent: JSON.stringify(payload),
+    trace: {
+      id: traceId,
+      toolName,
+      label,
+      durationMs: Math.max(1, Date.now() - startedAt),
+      step: ctx.step,
+      ...tracePatch
+    }
+  });
+
+  try {
+    if (toolName === 'search_local_exams') {
+      if (!ctx.enableRag) {
+        return finish(
+          { ok: false, message: '用户已关闭本地真题库（RAG）关联开关。' },
+          { status: 'error', summary: 'RAG 开关已关闭，未检索本地真题库。' }
+        );
+      }
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) {
+        return finish(
+          { ok: false, error: 'query 不能为空' },
+          { status: 'error', summary: '缺少检索关键词 query。' }
+        );
+      }
+      const docs = await loadExamDocumentsAsync();
+      const enabledDocIds = new Set(docs.filter((d) => d.enabled).map((d) => d.id));
+      const docTitleMap = new Map(docs.map((d) => [d.id, d.title]));
+      const subjectFilter: SubjectType | undefined =
+        args.subject === 'calculus' || args.subject === 'linalg'
+          ? args.subject
+          : undefined;
+      const chunks = getAllExamChunks(docs, {
+        onlyEnabled: true,
+        subject: subjectFilter
+      });
+      const topK =
+        typeof args.topK === 'number'
+          ? Math.max(1, Math.min(5, Math.round(args.topK)))
+          : 3;
+
+      const activeBound = (ctx.boundRagDocIds ?? []).filter((id) =>
+        enabledDocIds.has(id)
+      );
+      let hits =
+        activeBound.length > 0
+          ? retrieveExamChunks(query, chunks, {
+              subject: subjectFilter,
+              topK,
+              minScore: DEFAULT_MIN_SCORE,
+              enabledDocIds: activeBound
+            })
+          : [];
+      if (hits.length === 0) {
+        hits = retrieveExamChunks(query, chunks, {
+          subject: subjectFilter,
+          topK,
+          minScore: DEFAULT_MIN_SCORE
+        });
+      }
+
+      const items = hits.map((h) => ({
+        docId: h.chunk.docId,
+        docTitle: docTitleMap.get(h.chunk.docId) ?? h.chunk.sourceFile,
+        title: h.chunk.title,
+        score: h.score,
+        tags: h.chunk.tags,
+        hintSummary: h.chunk.hintSummary
+      }));
+
+      return finish(
+        { ok: true, count: items.length, items },
+        {
+          status: 'success',
+          summary:
+            items.length > 0
+              ? `命中 ${items.length} 条真题/笔记线索（最高匹配 ${Math.round(items[0].score * 100)}%）`
+              : '未命中高相关真题或学习笔记。',
+          viewAction: { type: 'open_tab', tab: 'rag', label: '查看真题库' }
+        }
+      );
+    }
+
+    if (toolName === 'query_mistakes') {
+      const mistakes = await syncMistakesFromLocalStorageToDexie();
+      const subjectFilter =
+        args.subject === 'calculus' || args.subject === 'linalg'
+          ? args.subject
+          : undefined;
+      const kw =
+        typeof args.keyword === 'string' ? args.keyword.trim().toLowerCase() : '';
+      const limit =
+        typeof args.limit === 'number'
+          ? Math.max(1, Math.min(20, Math.round(args.limit)))
+          : 8;
+
+      const filtered = mistakes
+        .filter((m) => {
+          if (subjectFilter && m.subject !== subjectFilter) return false;
+          if (!kw) return true;
+          return (
+            m.topic.toLowerCase().includes(kw) ||
+            m.question.toLowerCase().includes(kw) ||
+            m.tags.some((t) => t.toLowerCase().includes(kw))
+          );
+        })
+        .slice(0, limit);
+
+      return finish(
+        {
+          ok: true,
+          totalCount: mistakes.length,
+          matchedCount: filtered.length,
+          items: filtered.map((m) => ({
+            id: m.id,
+            subject: m.subject,
+            topic: m.topic,
+            tags: m.tags,
+            wrongAttempt: m.wrongAttempt,
+            correctIdea: m.correctIdea
+          }))
+        },
+        {
+          status: 'success',
+          summary: `已同步错题本（共 ${mistakes.length} 题，命中 ${filtered.length} 条）。`,
+          viewAction: { type: 'open_tab', tab: 'notebook', label: '打开错题本' }
+        }
+      );
+    }
+
+    if (toolName === 'list_due_flashcards') {
+      if (!ctx.flashcardEnabled) {
+        return finish(
+          {
+            ok: false,
+            disabled: true,
+            message: '内置抽认卡插件当前已关闭，可在「个性化」弹层重新开启。'
+          },
+          {
+            status: 'error',
+            summary: '抽认卡插件已关闭，无法读取待复习卡片。'
+          }
+        );
+      }
+      const due = await listDueFlashcards();
+      const limit =
+        typeof args.limit === 'number'
+          ? Math.max(1, Math.min(20, Math.round(args.limit)))
+          : 8;
+      const sliced = due.slice(0, limit);
+      return finish(
+        {
+          ok: true,
+          dueCount: due.length,
+          items: sliced.map((c) => ({
+            id: c.id,
+            deck: c.deck,
+            subject: c.subject,
+            front: c.front,
+            tags: c.tags
+          }))
+        },
+        {
+          status: 'success',
+          summary: `当前共有 ${due.length} 张抽认卡待复习。`,
+          viewAction: { type: 'open_tab', tab: 'flashcards', label: '去复习' }
+        }
+      );
+    }
+
+    if (toolName === 'web_search') {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query) {
+        return finish(
+          { ok: false, error: 'query 不能为空' },
+          { status: 'error', summary: '缺少搜索关键词 query。' }
+        );
+      }
+      const limit =
+        typeof args.limit === 'number'
+          ? Math.max(1, Math.min(10, Math.round(args.limit)))
+          : 5;
+      const res = await performWebSearch({
+        query,
+        config: ctx.searchConfig,
+        limit,
+        signal: ctx.signal
+      });
+      return finish(res, {
+        status: res.fallback === 'local_only' ? 'error' : 'success',
+        summary:
+          res.fallback === 'local_only'
+            ? res.warning || '联网搜索超时或不可达，已降级本地模式。'
+            : `通过 ${res.provider} 检索到 ${res.results.length} 条参考结果。`
+      });
+    }
+
+    if (toolName === 'create_study_doc') {
+      const title = typeof args.title === 'string' ? args.title.trim() : '';
+      const markdown =
+        typeof args.markdown === 'string' ? args.markdown.trim() : '';
+      const tags = Array.isArray(args.tags)
+        ? args.tags.filter((t): t is string => typeof t === 'string')
+        : undefined;
+      const subjectMode =
+        args.subject === 'calculus' || args.subject === 'linalg'
+          ? args.subject
+          : 'auto';
+
+      const created = await createStudyDocAsync({
+        title,
+        markdown,
+        tags,
+        subjectMode
+      });
+      if (!created.ok) {
+        return finish(
+          { ok: false, error: created.error },
+          { status: 'error', summary: created.error }
+        );
+      }
+
+      return finish(
+        {
+          ok: true,
+          docId: created.doc.id,
+          title: created.doc.title,
+          chunkCount: created.chunks.length
+        },
+        {
+          status: 'success',
+          summary: `已沉淀笔记《${created.doc.title}》（切分 ${created.chunks.length} 块，立即可被 RAG 检索）。`,
+          undoAction: {
+            type: 'delete_study_doc',
+            docId: created.doc.id,
+            title: created.doc.title
+          },
+          viewAction: { type: 'open_tab', tab: 'rag', label: '查看真题库' }
+        }
+      );
+    }
+
+    if (toolName === 'create_flashcards') {
+      if (!ctx.flashcardEnabled) {
+        return finish(
+          {
+            ok: false,
+            disabled: true,
+            message: '内置抽认卡插件已关闭，请先在「个性化」弹层开启抽认卡插件。'
+          },
+          { status: 'error', summary: '抽认卡插件已关闭，无法创建卡片。' }
+        );
+      }
+      const rawCards = Array.isArray(args.cards) ? args.cards.slice(0, 5) : [];
+      const inputs = rawCards
+        .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+        .map((c) => ({
+          front: typeof c.front === 'string' ? c.front.trim() : '',
+          back: typeof c.back === 'string' ? c.back.trim() : '',
+          deck: typeof c.deck === 'string' ? c.deck.trim() : undefined,
+          subject: (c.subject === 'linalg'
+            ? 'linalg'
+            : c.subject === 'calculus'
+              ? 'calculus'
+              : ctx.subject) as SubjectType,
+          tags: Array.isArray(c.tags)
+            ? c.tags.filter((t): t is string => typeof t === 'string')
+            : [],
+          sourceSessionId: ctx.sessionId,
+          sourceSessionTitle: ctx.sessionTitle
+        }))
+        .filter((c) => c.front && c.back);
+
+      if (inputs.length === 0) {
+        return finish(
+          { ok: false, error: '未提供有效的正反面抽认卡内容。' },
+          { status: 'error', summary: '未提供有效抽认卡数据。' }
+        );
+      }
+
+      const created = await createFlashcards(inputs);
+      return finish(
+        {
+          ok: true,
+          count: created.length,
+          cardIds: created.map((c) => c.id)
+        },
+        {
+          status: 'success',
+          summary: `已生成 ${created.length} 张抽认卡并写入「抽认卡」插件。`,
+          undoAction: {
+            type: 'delete_flashcards',
+            cardIds: created.map((c) => c.id)
+          },
+          viewAction: { type: 'open_tab', tab: 'flashcards', label: '去复习' }
+        }
+      );
+    }
+
+    if (toolName === 'save_learner_memory') {
+      const kind: MemoryKind =
+        args.kind === 'preference' ||
+        args.kind === 'weakness' ||
+        args.kind === 'milestone'
+          ? args.kind
+          : 'weakness';
+      const topic = typeof args.topic === 'string' ? args.topic.trim() : '';
+      const insight = typeof args.insight === 'string' ? args.insight.trim() : '';
+      const tags = Array.isArray(args.tags)
+        ? args.tags.filter((t): t is string => typeof t === 'string')
+        : undefined;
+
+      if (!insight) {
+        return finish(
+          { ok: false, error: 'insight 不能为空' },
+          { status: 'error', summary: '缺少长期记忆内容 insight。' }
+        );
+      }
+
+      const saved = await createMemory({
+        kind,
+        topic: topic || '学情记录',
+        insight,
+        tags,
+        enabled: true,
+        sourceSessionId: ctx.sessionId
+      });
+
+      return finish(
+        { ok: true, memoryId: saved.id, kind: saved.kind, content: saved.content },
+        {
+          status: 'success',
+          summary: `已记录长期记忆「${saved.topic}」。`,
+          undoAction: {
+            type: 'delete_memory',
+            memoryId: saved.id,
+            topic: saved.topic
+          },
+          viewAction: { type: 'open_tab', tab: 'memory', label: '查看记忆' }
+        }
+      );
+    }
+
+    if (toolName === 'install_declarative_plugin') {
+      const rawJson =
+        typeof args.pluginJson === 'string'
+          ? args.pluginJson
+          : args.plugin && typeof args.plugin === 'object'
+            ? JSON.stringify(args.plugin, null, 2)
+            : '';
+      if (!rawJson.trim()) {
+        return finish(
+          { ok: false, error: '缺少 pluginJson 字符串参数。' },
+          { status: 'error', summary: '缺少声明式插件 JSON 内容。' }
+        );
+      }
+
+      const maxBytes = getQuotaLimits(ctx.searchConfig.quotaTier).maxPluginJsonBytes;
+      const checked = validateImportableDeclarativePluginJson(rawJson, { maxBytes });
+      if (!checked.ok) {
+        return finish(
+          { ok: false, error: checked.error },
+          { status: 'error', summary: checked.error }
+        );
+      }
+
+      const byteSize = new TextEncoder().encode(rawJson).byteLength;
+      return finish(
+        {
+          ok: true,
+          awaitingUserConfirm: true,
+          pluginId: checked.plugin.id,
+          pluginType: checked.plugin.type,
+          name: checked.plugin.name
+        },
+        {
+          status: 'pending_confirm',
+          summary: `插件「${checked.plugin.name}」已通过安全校验，等待你确认安装。`,
+          pendingInstall: {
+            pluginId: checked.plugin.id,
+            pluginType: checked.plugin.type,
+            name: checked.plugin.name,
+            description: checked.plugin.description,
+            rawJson,
+            byteSize,
+            previewPlugin: checked.plugin,
+            status: 'pending'
+          }
+        }
+      );
+    }
+
+    return finish(
+      { ok: false, error: `未知的受控工具：${toolName}` },
+      { status: 'error', summary: `已拒绝未知工具调用：${toolName}` }
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err;
+    }
+    const msg = err instanceof Error ? err.message : '工具执行异常';
+    return finish(
+      { ok: false, error: msg },
+      { status: 'error', summary: `执行失败：${msg}` }
+    );
+  }
+}
+
+/**
+ * 执行工具产出物的一键撤销（清理学习笔记/抽认卡/长期记忆）
+ */
+export async function executeToolUndo(
+  action: ToolUndoAction
+): Promise<{ ok: boolean; message: string }> {
+  if (action.type === 'delete_study_doc') {
+    const ok = await deleteStudyDocByIdAsync(action.docId);
+    return ok
+      ? { ok: true, message: `已撤销并删除学习笔记${action.title ? `《${action.title}》` : ''}（已同步清理检索缓存）。` }
+      : { ok: false, message: '未找到该学习笔记或已删除。' };
+  }
+
+  if (action.type === 'delete_flashcards') {
+    for (const cardId of action.cardIds) {
+      await deleteFlashcard(cardId);
+    }
+    return {
+      ok: true,
+      message: `已撤销并删除 ${action.cardIds.length} 张抽认卡。`
+    };
+  }
+
+  if (action.type === 'delete_memory') {
+    const ok = await deleteMemory(action.memoryId);
+    return ok
+      ? { ok: true, message: `已撤销并删除长期记忆${action.topic ? `「${action.topic}」` : ''}。` }
+      : { ok: false, message: '未找到该长期记忆或已删除。' };
+  }
+
+  return { ok: false, message: '不支持的撤销操作类型。' };
+}

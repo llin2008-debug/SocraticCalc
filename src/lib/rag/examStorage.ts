@@ -523,3 +523,93 @@ export async function restorePresetExamDocumentsAsync(
   await saveExamDocumentsAsync(nextDocs);
   return nextDocs;
 }
+
+export type CreateStudyDocResult =
+  | { ok: true; doc: ExamDocument; chunks: ExamChunk[] }
+  | { ok: false; error: string };
+
+/**
+ * 由 Agent 受控工具 create_study_doc 沉淀学习笔记：
+ * - 自动补齐 # / ## 标题与可选考点标签，保证立即可被 RAG 分块与检索命中
+ * - 同步写入 chunkCache 与 Dexie ragDocs
+ */
+export async function createStudyDocAsync(params: {
+  title: string;
+  markdown: string;
+  tags?: string[];
+  subjectMode?: 'auto' | SubjectType;
+}): Promise<CreateStudyDocResult> {
+  const cleanTitle = params.title.trim() || '未命名学习笔记';
+  const rawBody = params.markdown.replace(/\r\n/g, '\n').trim();
+  if (!rawBody) {
+    return { ok: false, error: '学习笔记正文不能为空。' };
+  }
+
+  const lines: string[] = [];
+  const hasH1 = /^#\s+.+/m.test(rawBody);
+  const hasH2OrH3 = /^#{2,3}\s+.+/m.test(rawBody);
+  const cleanTags = (params.tags ?? [])
+    .map((t) => t.trim().replace(/^#/, ''))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  if (!hasH1) {
+    lines.push(`# ${cleanTitle}`);
+    lines.push('');
+  }
+  if (!hasH2OrH3) {
+    lines.push(`## ${cleanTitle}`);
+    lines.push('');
+  }
+  if (
+    cleanTags.length > 0 &&
+    !/(?:考点标签|核心考点|考点|标签|Tags?)\s*[:：]/i.test(rawBody)
+  ) {
+    lines.push(`- 考点标签：${cleanTags.join('、')}`);
+    lines.push('');
+  }
+  lines.push(rawBody);
+
+  const normalizedMarkdown = lines.join('\n').trim();
+  const safeFileBase = cleanTitle
+    .replace(/[\\/:*?"<>|\s]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 48);
+  const fileName = `${safeFileBase || 'study-note'}.md`;
+
+  const docs = await loadExamDocumentsAsync();
+  const res = await importMarkdownExamAsync(docs, {
+    fileName,
+    rawContent: normalizedMarkdown,
+    subjectMode: params.subjectMode ?? 'auto'
+  });
+
+  if (!res.ok) {
+    return { ok: false, error: res.error };
+  }
+
+  return {
+    ok: true,
+    doc: res.addedDoc,
+    chunks: res.chunks
+  };
+}
+
+/**
+ * 按 ID 删除用户/Agent 创建的学习笔记（拒绝删除内置样卷）：
+ * 同步清理 Dexie ragDocs 与模块私有 chunkCache
+ */
+export async function deleteStudyDocByIdAsync(docId: string): Promise<boolean> {
+  if (!docId) return false;
+  const docs = await loadExamDocumentsAsync();
+  const target = docs.find((d) => d.id === docId);
+  if (!target || target.isPreset) {
+    return false;
+  }
+
+  chunkCache.delete(docId);
+  const nextDocs = docs.filter((d) => d.id !== docId);
+  const saved = await saveExamDocumentsAsync(nextDocs);
+  return saved.ok;
+}

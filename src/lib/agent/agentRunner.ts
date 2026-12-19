@@ -1,0 +1,289 @@
+import {
+  toApiChatMessagesAsync,
+  type StoredChatMessage
+} from '../../components/chat/chatStorage';
+import {
+  sendChatCompletionStream,
+  truncateToolResultContent,
+  type ChatMessage
+} from '../../services/llm';
+import type { AgentRunResult, AgentToolTraceEntry } from '../../types/agent';
+import type { SubjectType } from '../../types/rag';
+import type { SearchAndAgentConfig } from '../../types/search';
+import type { AppSettings } from '../../types/settings';
+import {
+  formatMemoryPromptLines,
+  recallRelevantMemories
+} from '../db/memoryRepo';
+import {
+  buildSocraticSystemPrompt,
+  type ActiveGemPromptConfig
+} from '../prompts/socratic';
+import { getQuotaLimits } from '../search/searchConfigStorage';
+import {
+  compactConversationHistory,
+  compactToolStepMessages,
+  ensureAlternatingAfterCompaction
+} from './contextCompactor';
+import {
+  AGENT_TOOL_DEFINITIONS,
+  executeAgentToolCall
+} from './toolRegistry';
+
+export interface RunAgentTurnParams {
+  sessionId: string;
+  sessionTitle: string;
+  subject: SubjectType;
+  historySnapshot: StoredChatMessage[];
+  settings: AppSettings;
+  searchConfig: SearchAndAgentConfig;
+  activeGem?: ActiveGemPromptConfig;
+  boundRagDocIds?: string[];
+  ragHints: string[];
+  memoryInjectionEnabled: boolean;
+  flashcardEnabled: boolean;
+  signal: AbortSignal;
+  onDelta?: (delta: string, accumulated: string) => void;
+  onTraceUpdate?: (trace: AgentToolTraceEntry[]) => void;
+  onCompacted?: (info: { summary?: string; coveredCount: number }) => void;
+}
+
+/**
+ * 真实模型多步 Tool-Calling 编排器：
+ * - 注入精准召回的长期记忆（preference 保底）与二级会话压缩摘要（AC-2 防剧透铁律恒在最前）
+ * - 每步循环内执行一级工具结果压缩，单条工具输出按档位截断（16K / 40K）
+ * - 只要 toolCalls.length > 0 即执行工具（不强依赖 finish_reason === 'tool_calls'）
+ * - 达步数上限（轻量 8 / 标准 15）仍返回 tool_calls 时，剥离 tools 做一次收尾流式总结
+ * - 400 / 422 / 501 不支持 tools 时由 llm.ts 自动精准降级并标记 toolsDegraded
+ */
+export async function runAgentTurn(
+  params: RunAgentTurnParams
+): Promise<AgentRunResult> {
+  const {
+    sessionId,
+    sessionTitle,
+    subject,
+    historySnapshot,
+    settings,
+    searchConfig,
+    activeGem,
+    boundRagDocIds,
+    ragHints,
+    memoryInjectionEnabled,
+    flashcardEnabled,
+    signal,
+    onDelta,
+    onTraceUpdate,
+    onCompacted
+  } = params;
+
+  const limits = getQuotaLimits(searchConfig.quotaTier);
+  const latestUserText =
+    [...historySnapshot]
+      .reverse()
+      .find((m) => m.role === 'user' && m.text.trim().length > 0)?.text ?? '';
+
+  // 1) 长期记忆召回（受总开关控制，纯公式输入保底 preference）
+  const recalledMemories = await recallRelevantMemories({
+    query: latestUserText,
+    subject,
+    quotaTier: searchConfig.quotaTier,
+    enabled: memoryInjectionEnabled
+  });
+  const memoryNotes = formatMemoryPromptLines(recalledMemories);
+
+  // 2) 二级会话上下文压缩（仅作用于请求消息，无损 UI 展示与 Dexie 记录）
+  const compaction = await compactConversationHistory({
+    sessionId,
+    messages: historySnapshot,
+    quotaTier: searchConfig.quotaTier,
+    modelConfig: settings.modelConfig,
+    signal
+  });
+  if (compaction.compacted) {
+    onCompacted?.({
+      summary: compaction.summary,
+      coveredCount: compaction.coveredCount
+    });
+  }
+
+  // 3) 组装 System Prompt（AC-2 防剧透铁律恒在最前）
+  const toolsEnabled = searchConfig.agentToolsEnabled;
+  const systemPrompt = buildSocraticSystemPrompt({
+    subject,
+    toneConfig: settings.toneConfig,
+    activeGem,
+    ragHints,
+    memoryNotes,
+    conversationSummary: compaction.compacted ? compaction.summary : undefined,
+    agentToolsActive: toolsEnabled
+  });
+
+  const baseApiMessages = await toApiChatMessagesAsync(
+    systemPrompt,
+    compaction.keptMessages
+  );
+  let conversationMessages: ChatMessage[] = compaction.compacted
+    ? ensureAlternatingAfterCompaction(baseApiMessages)
+    : baseApiMessages;
+
+  // 关闭 Agent 工具开关时，仍享受长期记忆召回与上下文压缩，单步流式直出
+  if (!toolsEnabled) {
+    const res = await sendChatCompletionStream(
+      settings.modelConfig,
+      conversationMessages,
+      {
+        temperature: 0.5,
+        signal,
+        onDelta
+      }
+    );
+    return {
+      content: res.content,
+      toolTrace: [],
+      compacted: compaction.compacted,
+      compactedSummary: compaction.summary,
+      compactedCount: compaction.coveredCount,
+      isDemo: res.isDemo,
+      subject
+    };
+  }
+
+  const allTraces: AgentToolTraceEntry[] = [];
+  let toolsDegraded = false;
+  let finalContent = '';
+  let isDemo = false;
+
+  for (let step = 1; step <= limits.maxAgentSteps; step += 1) {
+    const requestMessages = compactToolStepMessages(
+      conversationMessages,
+      searchConfig.quotaTier
+    );
+
+    const response = await sendChatCompletionStream(
+      settings.modelConfig,
+      requestMessages,
+      {
+        temperature: 0.5,
+        signal,
+        tools: [...AGENT_TOOL_DEFINITIONS],
+        toolChoice: 'auto',
+        onDelta
+      }
+    );
+
+    if (response.toolsDegraded) {
+      toolsDegraded = true;
+    }
+    if (response.isDemo) {
+      isDemo = true;
+    }
+
+    const toolCalls = response.toolCalls ?? [];
+    if (toolCalls.length === 0 || toolsDegraded) {
+      finalContent = response.content;
+      break;
+    }
+
+    // 记录本步 assistant 的 tool_calls 消息
+    conversationMessages = [
+      ...conversationMessages,
+      {
+        role: 'assistant',
+        content: response.content || null,
+        tool_calls: toolCalls
+      }
+    ];
+
+    for (const tc of toolCalls) {
+      const runningId = `pending_${tc.id}`;
+      allTraces.push({
+        id: runningId,
+        toolName: tc.function.name,
+        label: `正在执行 ${tc.function.name}…`,
+        status: 'running',
+        durationMs: 0,
+        summary: '执行中…',
+        step
+      });
+      onTraceUpdate?.([...allTraces]);
+
+      const execResult = await executeAgentToolCall(
+        tc.function.name,
+        tc.function.arguments,
+        {
+          sessionId,
+          sessionTitle,
+          subject,
+          enableRag: settings.enableRag,
+          boundRagDocIds,
+          flashcardEnabled,
+          searchConfig,
+          signal,
+          step
+        }
+      );
+
+      const runningIdx = allTraces.findIndex((t) => t.id === runningId);
+      if (runningIdx !== -1) {
+        allTraces[runningIdx] = execResult.trace;
+      } else {
+        allTraces.push(execResult.trace);
+      }
+      onTraceUpdate?.([...allTraces]);
+
+      const truncatedOutput = truncateToolResultContent(
+        execResult.toolMessageContent,
+        limits.maxToolOutputChars
+      );
+      conversationMessages = [
+        ...conversationMessages,
+        {
+          role: 'tool',
+          tool_call_id: tc.id,
+          name: tc.function.name,
+          content: truncatedOutput
+        }
+      ];
+    }
+
+    // 达到步数上限仍返回 tool_calls 时：先执行完本步工具，再剥离 tools 做一次收尾流式总结
+    if (step === limits.maxAgentSteps) {
+      const compactedTail = compactToolStepMessages(
+        conversationMessages,
+        searchConfig.quotaTier
+      );
+      const closingRes = await sendChatCompletionStream(
+        settings.modelConfig,
+        [
+          ...compactedTail,
+          {
+            role: 'user',
+            content:
+              '工具调用已达到本轮上限，请基于以上已获取结果用简洁苏格拉底引导口吻向学生总结并提出下一步小问题（严禁直接剧透最终答案）。'
+          }
+        ],
+        {
+          temperature: 0.45,
+          signal,
+          onDelta
+        }
+      );
+      finalContent = closingRes.content;
+    } else {
+      // 清空下一轮流式输出前的占位文本
+      onDelta?.('', '');
+    }
+  }
+
+  return {
+    content: finalContent,
+    toolTrace: allTraces,
+    toolsDegraded,
+    compacted: compaction.compacted,
+    compactedSummary: compaction.summary,
+    compactedCount: compaction.coveredCount,
+    isDemo,
+    subject
+  };
+}

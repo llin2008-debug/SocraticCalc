@@ -673,9 +673,38 @@ export async function duplicatePluginAsCustom(
   return saveDeclarativePlugin(cloned);
 }
 
-export async function importDeclarativePluginJson(
-  rawText: string
-): Promise<PluginValidationResult> {
+const DEFAULT_MAX_PLUGIN_JSON_BYTES = 128 * 1024;
+
+export interface ImportPluginOptions {
+  maxBytes?: number;
+}
+
+/**
+ * 声明式插件导入统一安全校验口（手动导入与 Agent install_declarative_plugin 共用）：
+ * 1. 按 UTF-8 字节数校验 maxBytes（轻量 32 KB / 标准 128 KB）
+ * 2. 拦截 builtin: true 声明
+ * 3. 通过 validateDeclarativePlugin() Schema 与脚本注入/原型污染拦截
+ * 4. 拦截 builtin- 前缀 ID，并强制置 builtin: undefined
+ */
+export function validateImportableDeclarativePluginJson(
+  rawText: string,
+  options: ImportPluginOptions = {}
+): PluginValidationResult {
+  const maxBytes =
+    typeof options.maxBytes === 'number' && options.maxBytes > 0
+      ? options.maxBytes
+      : DEFAULT_MAX_PLUGIN_JSON_BYTES;
+
+  const byteLength = new TextEncoder().encode(rawText).byteLength;
+  if (byteLength > maxBytes) {
+    const limitKb = Math.round(maxBytes / 1024);
+    const actualKb = (byteLength / 1024).toFixed(1);
+    return {
+      ok: false,
+      error: `插件 JSON 体积超出当前配额档位上限（${actualKb} KB > ${limitKb} KB），请精简后重试。`
+    };
+  }
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
@@ -686,21 +715,53 @@ export async function importDeclarativePluginJson(
     };
   }
 
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: '插件 JSON 根节点必须是对象。' };
+  }
+
+  if ((parsed as Record<string, unknown>).builtin === true) {
+    return {
+      ok: false,
+      error: '安全校验拦截：禁止导入声明 builtin: true 的伪造内置插件。'
+    };
+  }
+
   const validation = validateDeclarativePlugin(parsed);
   if (!validation.ok) {
     return validation;
   }
 
-  if (BUILTIN_GEM_PLUGINS.some((b) => b.id === validation.plugin.id)) {
+  if (
+    validation.plugin.id.toLowerCase().startsWith('builtin-') ||
+    BUILTIN_GEM_PLUGINS.some((b) => b.id === validation.plugin.id)
+  ) {
     return {
       ok: false,
-      error: `插件 ID "${validation.plugin.id}" 与内置预设冲突，请更换为自定义 ID。`
+      error: `安全校验拦截：插件 ID "${validation.plugin.id}" 使用了保留前缀 builtin- 或与内置预设冲突，请更换为自定义 ID。`
     };
+  }
+
+  return {
+    ok: true,
+    plugin: {
+      ...validation.plugin,
+      builtin: undefined
+    }
+  };
+}
+
+export async function importDeclarativePluginJson(
+  rawText: string,
+  options: ImportPluginOptions = {}
+): Promise<PluginValidationResult> {
+  const validation = validateImportableDeclarativePluginJson(rawText, options);
+  if (!validation.ok) {
+    return validation;
   }
 
   const saved = await saveDeclarativePlugin({
     ...validation.plugin,
-    builtin: false
+    builtin: undefined
   });
   return { ok: true, plugin: saved };
 }

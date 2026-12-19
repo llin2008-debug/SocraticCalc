@@ -22,17 +22,20 @@ import {
   toggleDeclarativePlugin
 } from '../../lib/plugins/pluginRepo';
 import { loadExamDocumentsAsync } from '../../lib/rag/examStorage';
+import { getQuotaLimits } from '../../lib/search/searchConfigStorage';
 import type {
   DeclarativePlugin,
   DeclarativePluginType,
   GemPlugin
 } from '../../types/plugin';
 import type { ExamDocument } from '../../types/rag';
+import type { QuotaTier } from '../../types/search';
 
 export interface PluginManagerModalProps {
   open: boolean;
   plugins: DeclarativePlugin[];
   activeGemId: string;
+  quotaTier?: QuotaTier;
   onSelectGem?: (gemId: string) => void;
   onPluginsChanged: (nextPlugins: DeclarativePlugin[]) => void;
   onClose: () => void;
@@ -58,10 +61,13 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
   open,
   plugins,
   activeGemId,
+  quotaTier = 'standard',
   onSelectGem,
   onPluginsChanged,
   onClose
 }) => {
+  const maxPluginJsonBytes = getQuotaLimits(quotaTier).maxPluginJsonBytes;
+  const maxPluginJsonKb = Math.round(maxPluginJsonBytes / 1024);
   const [filterType, setFilterType] = useState<'all' | DeclarativePluginType>('all');
   const [ragDocs, setRagDocs] = useState<ExamDocument[]>([]);
   const [importText, setImportText] = useState('');
@@ -212,7 +218,9 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
       setNotice({ tone: 'rose', text: '请先粘贴纯 JSON 插件配置。' });
       return;
     }
-    const res = await importDeclarativePluginJson(importText);
+    const res = await importDeclarativePluginJson(importText, {
+      maxBytes: maxPluginJsonBytes
+    });
     if (!res.ok) {
       setNotice({ tone: 'rose', text: res.error });
       return;
@@ -237,7 +245,9 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
       const text = await file.text();
       setImportText(text);
       setImportOpen(true);
-      const res = await importDeclarativePluginJson(text);
+      const res = await importDeclarativePluginJson(text, {
+        maxBytes: maxPluginJsonBytes
+      });
       if (!res.ok) {
         setNotice({ tone: 'rose', text: res.error });
         return;
@@ -379,7 +389,7 @@ export const PluginManagerModal: React.FC<PluginManagerModalProps> = ({
             <section className="rounded-2xl border border-accent/25 bg-canvas p-3.5 shadow-sm">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-ink">
-                  粘贴声明式插件 JSON（仅纯静态数据，拒绝可执行代码）
+                  粘贴声明式插件 JSON（仅纯静态数据，拒绝可执行代码 · 上限 {maxPluginJsonKb} KB）
                 </span>
                 <div className="flex flex-wrap items-center gap-1 text-[11px]">
                   <span className="text-muted">填入示例：</span>
