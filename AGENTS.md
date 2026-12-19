@@ -3,7 +3,7 @@
 你正在协助两位大一学生开发课程项目 **SocraticCalc（大一数理防剧透解题与真题复盘助手）**。修改任何代码前必须先阅读 `spec.md` 并严格遵守以下铁律。
 
 ## 1. 技术栈与架构铁律
-- **唯一技术栈**：Vite + React 18 + TypeScript + Tailwind CSS + `vite-plugin-pwa` + `react-markdown` + `remark-math` + `rehype-katex` + `katex` + `lucide-react`（`v2-next` 分支额外允许引入 `dexie` 用于 IndexedDB 结构化本地存储与 Blob 托管，以及 `pdfjs-dist` 用于整卷 PDF 本地渲染；其中 `pdfjs-dist` 严禁静态导入，仅允许动态 `import()` 懒加载、单独输出本地 Worker 不请求外部 CDN，并同步在 Workbox 中配置 `maximumFileSizeToCacheInBytes`）。
+- **唯一技术栈**：Vite + React 18 + TypeScript + Tailwind CSS + `vite-plugin-pwa` + `react-markdown` + `remark-math` + `rehype-katex` + `katex` + `lucide-react`（`v2-next` 分支额外允许引入 `dexie` 用于 IndexedDB 结构化本地存储与 Blob 托管、`pdfjs-dist` 用于整卷 PDF 本地渲染，以及 Phase 5.5 批准新增的唯一依赖 `mathlive` 用于所见即所得公式输入；其中 `pdfjs-dist` 与 `mathlive` 均严禁静态导入，仅允许动态 `import()` 按需懒加载不污染首屏主包，`pdfjs-dist` 单独输出本地 Worker 不请求外部 CDN 并同步配置 Workbox `maximumFileSizeToCacheInBytes`，`mathlive` 仅复制本地 `.woff2` 字体资源并关闭音效；提醒成员 B `git pull` 后执行 `npm install`）。
 - **禁止项**：严禁切换为 Next.js；严禁引入后端数据库、LangChain、向量数据库、Embedding SDK 或需 C++ 编译的本地分词包（如 `nodejieba`）。
 - **本地与云端统一接口中转**：
   - 部署到 Vercel 时使用根目录 `api/chat.ts` 无服务器函数转发 OpenAI 兼容请求（`v2-next` Phase 4 起允许无状态按需透传 `tools`、`tool_choice`、`assistant.tool_calls` 与 `role: 'tool'`，严禁拼装提示词或落盘密钥），并使用无状态 `api/search.ts` 提供联网搜索转发（强制 SSRF 白名单：仅限博查、Tavily、中英文 Wikipedia、arXiv；BYOK 10s 超时；开放源 4s 硬超时兜底并返回 `200 OK`）。
@@ -34,7 +34,8 @@
 - **伪向量 RAG**：中文分词统一用浏览器原生 `Intl.Segmenter('zh-CN', { granularity: 'word' })`；切片保护 `$...$`、`$$...$$` 与 `\begin{...}...\end{...}` 完整；高数权重 `0.45/0.35/0.20`，线代权重 `0.55/0.20/0.25`。
 - **插件与沙箱安全红线（`v2-next` Phase 5 起）**：
   - 严禁在**宿主上下文**执行任何第三方脚本；仅允许 `type: 'widget'` 插件的拆分 `html`/`css`/`js` 字段在无同源权限的隔离 `iframe`（`sandbox="allow-scripts"`）中运行，保持**零新增 npm 依赖**（原生 `<iframe sandbox="allow-scripts">` + `postMessage` + Canvas/SVG + 纯递归下降表达式解析器）。
-  - 诚实威胁模型：通过无同源沙箱 + `<head>` 首行严格 CSP + 二次 `load` 自导航拦截，物理隔离宿主 `localStorage`、Dexie 与所有 API Key，阻止常规 `fetch`/表单外发与宿主 XSS；但浏览器层面无法 100% 封堵 WebRTC/DNS 预取等侧信道，且组件仍可接触其自身 `props` 与用户在组件内的输入，因此第三方/AI 组件一律默认「点击运行」，且官方内置与第三方组件均不可突破 AC-2 防剧透铁律（矩阵沙盒严禁提供一键化简到 RREF 按钮；`SEND_PROMPT` 仅填入输入框草稿由用户手动发送）。
+  - 诚实威胁模型：通过无同源沙箱 + `<head>` 首行严格 CSP + 二次 `load` 自导航拦截，物理隔离宿主 `localStorage`、Dexie 与所有 API Key，阻止常规 `fetch`/表单外发与宿主 XSS；但浏览器层面无法 100% 封堵 WebRTC/DNS 预取等侧信道，且组件仍可接触其自身 `props` 与用户在组件内的输入，因此第三方/AI 组件一律默认「点击运行」，且官方内置与第三方组件均不可突破 AC-2 防剧透铁律（已下线矩阵 RREF 沙盒；`SEND_PROMPT` 仅填入输入框草稿由用户手动发送）。
+  - **`type: 'skill'` 与按需分屏 Canvas（`v2-next` Phase 5.5 起）**：声明式 `skill` 插件全字段严格走可执行脚本扫描，启用后按相关性注入 `buildSocraticSystemPrompt()` 且置于 AC-2 防剧透硬锁与 Gem 之后（绝不可覆盖防剧透规则）；第 10 个受控工具 `render_canvas_artifact` 将源码存入 Dexie `pluginData`（`builtin-canvas-artifacts`），`toolTrace` 严禁存储源码仅保留轻量元数据，AI 生成的动态 Canvas 一律默认「点击运行」，联网来源持续展示警示条。
 - **移动端优先**：按 375px 竖屏优先布局，底部固定输入栏预留 `env(safe-area-inset-bottom)` 安全距离。
 
 ## 4. 协作与带教工作流
