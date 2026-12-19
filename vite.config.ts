@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
+import { executeSearchRequest } from './api/search';
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const ALLOWED_ROLES = new Set(['system', 'user', 'assistant', 'tool']);
@@ -42,11 +43,67 @@ function isValidContentPart(part: unknown): boolean {
   return false;
 }
 
+function isValidToolCall(tc: unknown): boolean {
+  if (!tc || typeof tc !== 'object') return false;
+  const candidate = tc as Record<string, unknown>;
+  if (candidate.id !== undefined && typeof candidate.id !== 'string') {
+    return false;
+  }
+  if (candidate.type !== undefined && typeof candidate.type !== 'string') {
+    return false;
+  }
+  if (!candidate.function || typeof candidate.function !== 'object') {
+    return false;
+  }
+  const fn = candidate.function as Record<string, unknown>;
+  if (typeof fn.name !== 'string' || fn.name.trim().length === 0) {
+    return false;
+  }
+  if (fn.arguments !== undefined && typeof fn.arguments !== 'string') {
+    return false;
+  }
+  return true;
+}
+
 function isValidMessage(item: unknown): boolean {
   if (!item || typeof item !== 'object') return false;
   const msg = item as Record<string, unknown>;
   if (typeof msg.role !== 'string' || !ALLOWED_ROLES.has(msg.role)) {
     return false;
+  }
+  if (msg.role === 'tool') {
+    if (
+      typeof msg.tool_call_id !== 'string' ||
+      msg.tool_call_id.trim().length === 0
+    ) {
+      return false;
+    }
+    if (msg.name !== undefined && typeof msg.name !== 'string') {
+      return false;
+    }
+    return typeof msg.content === 'string';
+  }
+  if (msg.role === 'assistant') {
+    const hasToolCalls = Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0;
+    if (hasToolCalls) {
+      if (!(msg.tool_calls as unknown[]).every(isValidToolCall)) {
+        return false;
+      }
+      if (
+        msg.content === null ||
+        msg.content === undefined ||
+        typeof msg.content === 'string'
+      ) {
+        return true;
+      }
+      if (Array.isArray(msg.content) && msg.content.length > 0) {
+        return msg.content.every(isValidContentPart);
+      }
+      return false;
+    }
+    if (msg.tool_calls !== undefined && !Array.isArray(msg.tool_calls)) {
+      return false;
+    }
   }
   if (typeof msg.content === 'string') {
     return true;
@@ -117,6 +174,53 @@ function socraticChatProxyPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const pathname = (req.url || '').split('?')[0];
+        if (pathname === '/api/search') {
+          if (req.method === 'OPTIONS') {
+            res.statusCode = 204;
+            res.end();
+            return;
+          }
+          if (req.method !== 'POST') {
+            sendJson(res, 405, {
+              error: 'Method Not Allowed. Use POST /api/search.'
+            });
+            return;
+          }
+          let searchBody: Record<string, unknown>;
+          try {
+            const raw = await readRawBodyWithLimit(req);
+            searchBody = raw.trim()
+              ? (JSON.parse(raw) as Record<string, unknown>)
+              : {};
+          } catch (err) {
+            if (err instanceof PayloadTooLargeError) {
+              sendJson(res, 413, { error: err.message });
+              return;
+            }
+            sendJson(res, 400, { error: 'Invalid JSON request body.' });
+            return;
+          }
+          if (
+            typeof searchBody.query !== 'string' ||
+            searchBody.query.trim().length === 0
+          ) {
+            sendJson(res, 400, { error: 'Missing required field: query.' });
+            return;
+          }
+          try {
+            const result = await executeSearchRequest(searchBody);
+            sendJson(res, 200, result);
+          } catch {
+            sendJson(res, 200, {
+              provider: 'none',
+              results: [],
+              fallback: 'local_only',
+              warning: '联网搜索暂不可用，已降级为仅本地真题库模式。'
+            });
+          }
+          return;
+        }
+
         if (pathname !== '/api/chat') {
           next();
           return;
@@ -190,6 +294,12 @@ function socraticChatProxyPlugin(): Plugin {
         if (typeof body.stream === 'boolean') upstreamPayload.stream = body.stream;
         if (body.response_format !== undefined) {
           upstreamPayload.response_format = body.response_format;
+        }
+        if (Array.isArray(body.tools) && body.tools.length > 0) {
+          upstreamPayload.tools = body.tools;
+        }
+        if (body.tool_choice !== undefined) {
+          upstreamPayload.tool_choice = body.tool_choice;
         }
 
         const headers: Record<string, string> = {

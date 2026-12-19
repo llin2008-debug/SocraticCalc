@@ -29,9 +29,21 @@ interface ChatImageUrlContentPart {
 
 type ChatMessageContentPart = ChatTextContentPart | ChatImageUrlContentPart;
 
+interface ChatToolCallInput {
+  id?: string;
+  type?: string;
+  function: {
+    name: string;
+    arguments?: string;
+  };
+}
+
 interface ChatMessageInput {
   role: string;
-  content: string | ChatMessageContentPart[];
+  content?: string | null | ChatMessageContentPart[];
+  tool_calls?: ChatToolCallInput[];
+  tool_call_id?: string;
+  name?: string;
 }
 
 interface ChatProxyRequestBody {
@@ -44,6 +56,8 @@ interface ChatProxyRequestBody {
   top_p?: unknown;
   stream?: unknown;
   response_format?: unknown;
+  tools?: unknown;
+  tool_choice?: unknown;
 }
 
 interface VercelRequestLike extends IncomingMessage {
@@ -93,12 +107,71 @@ function isValidContentPart(part: unknown): part is ChatMessageContentPart {
   return false;
 }
 
+function isValidToolCall(tc: unknown): tc is ChatToolCallInput {
+  if (!tc || typeof tc !== 'object') return false;
+  const candidate = tc as Record<string, unknown>;
+  if (candidate.id !== undefined && typeof candidate.id !== 'string') {
+    return false;
+  }
+  if (candidate.type !== undefined && typeof candidate.type !== 'string') {
+    return false;
+  }
+  if (!candidate.function || typeof candidate.function !== 'object') {
+    return false;
+  }
+  const fn = candidate.function as Record<string, unknown>;
+  if (typeof fn.name !== 'string' || fn.name.trim().length === 0) {
+    return false;
+  }
+  if (fn.arguments !== undefined && typeof fn.arguments !== 'string') {
+    return false;
+  }
+  return true;
+}
+
 function isValidMessage(item: unknown): item is ChatMessageInput {
   if (!item || typeof item !== 'object') return false;
   const msg = item as Record<string, unknown>;
   if (typeof msg.role !== 'string' || !ALLOWED_ROLES.has(msg.role)) {
     return false;
   }
+
+  if (msg.role === 'tool') {
+    if (
+      typeof msg.tool_call_id !== 'string' ||
+      msg.tool_call_id.trim().length === 0
+    ) {
+      return false;
+    }
+    if (msg.name !== undefined && typeof msg.name !== 'string') {
+      return false;
+    }
+    return typeof msg.content === 'string';
+  }
+
+  if (msg.role === 'assistant') {
+    const hasToolCalls = Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0;
+    if (hasToolCalls) {
+      if (!(msg.tool_calls as unknown[]).every(isValidToolCall)) {
+        return false;
+      }
+      if (
+        msg.content === null ||
+        msg.content === undefined ||
+        typeof msg.content === 'string'
+      ) {
+        return true;
+      }
+      if (Array.isArray(msg.content) && msg.content.length > 0) {
+        return msg.content.every(isValidContentPart);
+      }
+      return false;
+    }
+    if (msg.tool_calls !== undefined && !Array.isArray(msg.tool_calls)) {
+      return false;
+    }
+  }
+
   if (typeof msg.content === 'string') {
     return true;
   }
@@ -224,6 +297,12 @@ export default async function handler(
   if (typeof body.stream === 'boolean') upstreamPayload.stream = body.stream;
   if (body.response_format !== undefined) {
     upstreamPayload.response_format = body.response_format;
+  }
+  if (Array.isArray(body.tools) && body.tools.length > 0) {
+    upstreamPayload.tools = body.tools;
+  }
+  if (body.tool_choice !== undefined) {
+    upstreamPayload.tool_choice = body.tool_choice;
   }
 
   const headers: Record<string, string> = {
