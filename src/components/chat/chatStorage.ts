@@ -15,6 +15,7 @@ import type {
   AgentToolName,
   AgentToolStatus,
   AgentToolTraceEntry,
+  CanvasArtifactMeta,
   PendingPluginInstallMeta,
   ToolUndoAction,
   ToolViewAction,
@@ -82,6 +83,12 @@ export interface ChatSession {
   id: string;
   title: string;
   subject: SubjectType;
+  /** 可选指向统一学科注册表中的自定义学科 ID */
+  subjectId?: string;
+  /** 是否已归档（默认隐藏于主列表，可切换仅看已归档查看/恢复） */
+  archived?: boolean;
+  /** 会话类型：普通学习或创造工坊 Builder 会话 */
+  sessionKind?: 'study' | 'creator';
   messages: StoredChatMessage[];
   quizState?: StoredVariantQuizState;
   ragContext?: StoredRagCitation[];
@@ -129,6 +136,9 @@ export function generateChatId(prefix: string): string {
 export function createChatSession(params?: {
   title?: string;
   subject?: SubjectType;
+  subjectId?: string;
+  archived?: boolean;
+  sessionKind?: 'study' | 'creator';
   examSetId?: string;
   questionId?: string;
 }): ChatSession {
@@ -140,6 +150,9 @@ export function createChatSession(params?: {
     id: generateChatId('sess'),
     title: trimmedTitle || SUBJECT_LABELS[subject].defaultTitle,
     subject,
+    subjectId: params?.subjectId?.trim() || subject,
+    archived: params?.archived === true ? true : undefined,
+    sessionKind: params?.sessionKind === 'creator' ? 'creator' : undefined,
     messages: [],
     examSetId: params?.examSetId?.trim() || undefined,
     questionId: params?.questionId?.trim() || undefined,
@@ -252,7 +265,8 @@ const ALLOWED_TOOL_NAMES = new Set<AgentToolName>([
   'create_flashcards',
   'save_learner_memory',
   'install_declarative_plugin',
-  'render_interactive_widget'
+  'render_interactive_widget',
+  'render_canvas_artifact'
 ]);
 
 const FORBIDDEN_PROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -307,6 +321,35 @@ function normalizeWidgetRender(raw: unknown): WidgetRenderMeta | undefined {
         ? obj.title.trim().slice(0, 60)
         : undefined,
     props
+  };
+}
+
+function normalizeCanvasArtifact(
+  raw: unknown
+): CanvasArtifactMeta | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const artifactId =
+    typeof obj.artifactId === 'string' ? obj.artifactId.trim() : '';
+  const instanceKey =
+    typeof obj.instanceKey === 'string' ? obj.instanceKey.trim() : '';
+  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+  if (!artifactId || !instanceKey || !title) return undefined;
+  // 严格只保留轻量元数据，绝不把 html/css/js 源码写入会话记录
+  return {
+    artifactId,
+    instanceKey,
+    title: title.slice(0, 60),
+    summary:
+      typeof obj.summary === 'string' && obj.summary.trim()
+        ? obj.summary.trim().slice(0, 200)
+        : undefined,
+    skillName:
+      typeof obj.skillName === 'string' && obj.skillName.trim()
+        ? obj.skillName.trim().slice(0, 48)
+        : undefined,
+    fromWebSearch: obj.fromWebSearch === true ? true : undefined,
+    isOfficialDemo: obj.isOfficialDemo === true ? true : undefined
   };
 }
 
@@ -377,7 +420,8 @@ function normalizePendingPluginInstall(
     obj.pluginType === 'theme' ||
     obj.pluginType === 'symbol-pack' ||
     obj.pluginType === 'widget' ||
-    obj.pluginType === 'bundle'
+    obj.pluginType === 'bundle' ||
+    obj.pluginType === 'skill'
       ? obj.pluginType
       : 'gem';
   const status: PendingPluginInstallMeta['status'] =
@@ -444,7 +488,8 @@ function normalizeToolTrace(raw: unknown): AgentToolTraceEntry[] | undefined {
       undone: obj.undone === true ? true : undefined,
       viewAction: normalizeToolViewAction(obj.viewAction),
       pendingInstall: normalizePendingPluginInstall(obj.pendingInstall),
-      widgetRender: normalizeWidgetRender(obj.widgetRender)
+      widgetRender: normalizeWidgetRender(obj.widgetRender),
+      canvasArtifact: normalizeCanvasArtifact(obj.canvasArtifact)
     });
     if (list.length >= 24) break;
   }
@@ -637,6 +682,12 @@ export function normalizeSession(raw: unknown): ChatSession | null {
         ? obj.title.trim()
         : SUBJECT_LABELS[subject].defaultTitle,
     subject,
+    subjectId:
+      typeof obj.subjectId === 'string' && obj.subjectId.trim()
+        ? obj.subjectId.trim()
+        : undefined,
+    archived: obj.archived === true ? true : undefined,
+    sessionKind: obj.sessionKind === 'creator' ? 'creator' : undefined,
     messages,
     quizState,
     ragContext,

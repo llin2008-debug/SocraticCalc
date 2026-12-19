@@ -1,6 +1,17 @@
 import { db, type RagDocRecord } from '../db/database';
 import { ensureDexieReady } from '../db/migration';
+import {
+  classifySubjectFromText,
+  loadSubjects
+} from '../subjects/subjectStorage';
 import type { ExamChunk, ExamDocument, SubjectType } from '../../types/rag';
+
+/**
+ * 扩展真题文档类型（不改动冻结契约 src/types/rag.ts）
+ */
+export type StoredExamDocument = ExamDocument & {
+  subjectId?: string;
+};
 import {
   chunkExamMarkdown,
   extractExamTitle,
@@ -102,11 +113,15 @@ export function normalizeExamDocument(raw: unknown): ExamDocument | null {
       ? obj.title.trim()
       : extractExamTitle(rawContent, fileName);
 
-  const doc: ExamDocument = {
+  const doc: StoredExamDocument = {
     id,
     fileName,
     title,
     subject,
+    subjectId:
+      typeof obj.subjectId === 'string' && obj.subjectId.trim()
+        ? obj.subjectId.trim()
+        : undefined,
     enabled: typeof obj.enabled === 'boolean' ? obj.enabled : true,
     rawContent,
     chunkCount: 0,
@@ -327,9 +342,10 @@ export function restorePresetExamDocuments(docs: ExamDocument[]): ExamDocument[]
   return nextDocs;
 }
 
-function toRagDocRecord(doc: ExamDocument): RagDocRecord {
+function toRagDocRecord(doc: StoredExamDocument): RagDocRecord {
   return {
     ...doc,
+    subjectId: doc.subjectId,
     updatedAt: doc.uploadedAt || new Date().toISOString()
   };
 }
@@ -406,11 +422,12 @@ export async function loadExamDocumentsAsync(): Promise<ExamDocument[]> {
 }
 
 export async function importMarkdownExamAsync(
-  docs: ExamDocument[],
+  docs: StoredExamDocument[],
   params: {
     fileName: string;
     rawContent: string;
     subjectMode: 'auto' | SubjectType;
+    subjectId?: string;
   }
 ): Promise<ImportMarkdownExamResult> {
   const trimmed = params.rawContent.trim();
@@ -421,10 +438,15 @@ export async function importMarkdownExamAsync(
     };
   }
 
-  const subject: SubjectType =
+  const autoClassified =
     params.subjectMode === 'auto'
-      ? inferSubjectFromContent(params.rawContent, params.fileName)
-      : params.subjectMode;
+      ? classifySubjectFromText(params.rawContent, loadSubjects(), params.fileName)
+      : {
+          subject: params.subjectMode,
+          subjectId: params.subjectId?.trim() || params.subjectMode
+        };
+  const subject: SubjectType = autoClassified.subject;
+  const subjectId = params.subjectId?.trim() || autoClassified.subjectId;
 
   const id = generateDocId();
   const title = extractExamTitle(params.rawContent, params.fileName);
@@ -443,11 +465,12 @@ export async function importMarkdownExamAsync(
     };
   }
 
-  const addedDoc: ExamDocument = {
+  const addedDoc: StoredExamDocument = {
     id,
     fileName: params.fileName,
     title,
     subject,
+    subjectId,
     enabled: true,
     rawContent: params.rawContent,
     chunkCount: chunks.length,
@@ -538,6 +561,7 @@ export async function createStudyDocAsync(params: {
   markdown: string;
   tags?: string[];
   subjectMode?: 'auto' | SubjectType;
+  subjectId?: string;
 }): Promise<CreateStudyDocResult> {
   const cleanTitle = params.title.trim() || '未命名学习笔记';
   const rawBody = params.markdown.replace(/\r\n/g, '\n').trim();
@@ -582,7 +606,8 @@ export async function createStudyDocAsync(params: {
   const res = await importMarkdownExamAsync(docs, {
     fileName,
     rawContent: normalizedMarkdown,
-    subjectMode: params.subjectMode ?? 'auto'
+    subjectMode: params.subjectMode ?? 'auto',
+    subjectId: params.subjectId
   });
 
   if (!res.ok) {
@@ -594,6 +619,26 @@ export async function createStudyDocAsync(params: {
     doc: res.addedDoc,
     chunks: res.chunks
   };
+}
+
+export async function updateExamDocumentSubjectAsync(
+  docs: StoredExamDocument[],
+  docId: string,
+  subject: SubjectType,
+  subjectId?: string
+): Promise<StoredExamDocument[]> {
+  const nextDocs = docs.map((doc) =>
+    doc.id === docId
+      ? {
+          ...doc,
+          subject,
+          subjectId: subjectId?.trim() || subject
+        }
+      : doc
+  );
+  chunkCache.delete(docId);
+  await saveExamDocumentsAsync(nextDocs);
+  return nextDocs;
 }
 
 /**

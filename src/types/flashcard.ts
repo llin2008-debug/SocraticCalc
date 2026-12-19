@@ -6,6 +6,8 @@ export interface FlashcardItem {
   id: string;
   deck: string;
   subject: SubjectType;
+  /** 可选指向统一学科注册表中的自定义学科 ID */
+  subjectId?: string;
   front: string;
   back: string;
   tags: string[];
@@ -24,6 +26,7 @@ export interface FlashcardItem {
 export interface FlashcardCreateInput {
   deck?: string;
   subject: SubjectType;
+  subjectId?: string;
   front: string;
   back: string;
   tags?: string[];

@@ -16,16 +16,22 @@ import {
   ensureDemoFlashcards,
   exportDeckToMarkdown,
   listFlashcards,
-  reviewFlashcard
+  reviewFlashcard,
+  updateFlashcardSubject
 } from '../../lib/plugins/flashcardService';
+import { loadSubjects } from '../../lib/subjects/subjectStorage';
 import type { FlashcardItem, FlashcardRating } from '../../types/flashcard';
 import type { ModelConfig } from '../../types/settings';
+import type { SubjectDefinition } from '../../types/subject';
 import type { MathSymbolGroup } from '../chat/MathSymbolBar';
+import { FilterSortPopover } from '../common/FilterSortPopover';
 import { MathMarkdown } from '../common/MathMarkdown';
+import { SubjectBadgePicker } from '../common/SubjectBadgePicker';
 import { FlashcardCreateModal } from './FlashcardCreateModal';
 
 export interface FlashcardViewProps {
   modelConfig: ModelConfig;
+  subjects?: ReadonlyArray<SubjectDefinition>;
   extraSymbolGroups?: MathSymbolGroup[];
   storageRevision?: number;
   onJumpToSession?: (sessionId: string) => void;
@@ -33,13 +39,19 @@ export interface FlashcardViewProps {
 
 export const FlashcardView: React.FC<FlashcardViewProps> = ({
   modelConfig,
+  subjects: subjectsProp,
   extraSymbolGroups = [],
   storageRevision = 0,
   onJumpToSession
 }) => {
+  const subjects = useMemo(
+    () => subjectsProp ?? loadSubjects(),
+    [subjectsProp]
+  );
   const [isHydrated, setIsHydrated] = useState(false);
   const [cards, setCards] = useState<FlashcardItem[]>([]);
   const [selectedDeck, setSelectedDeck] = useState<string>('all');
+  const [subjectFilterId, setSubjectFilterId] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'review' | 'all'>('review');
   const [reviewQueueIds, setReviewQueueIds] = useState<string[]>([]);
   const [isFlipped, setIsFlipped] = useState(false);
@@ -90,17 +102,25 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
       const card = cardById.get(id);
       if (!card) return false;
       if (selectedDeck !== 'all' && card.deck !== selectedDeck) return false;
+      if (subjectFilterId !== 'all' && (card.subjectId || card.subject) !== subjectFilterId) {
+        return false;
+      }
       return true;
     });
-  }, [cardById, reviewQueueIds, selectedDeck]);
+  }, [cardById, reviewQueueIds, selectedDeck, subjectFilterId]);
 
   const currentReviewCard =
     scopedQueueIds.length > 0 ? (cardById.get(scopedQueueIds[0]) ?? null) : null;
 
   const filteredAllCards = useMemo(() => {
-    if (selectedDeck === 'all') return cards;
-    return cards.filter((c) => c.deck === selectedDeck);
-  }, [cards, selectedDeck]);
+    return cards.filter((c) => {
+      if (selectedDeck !== 'all' && c.deck !== selectedDeck) return false;
+      if (subjectFilterId !== 'all' && (c.subjectId || c.subject) !== subjectFilterId) {
+        return false;
+      }
+      return true;
+    });
+  }, [cards, selectedDeck, subjectFilterId]);
 
   const handleRate = async (rating: FlashcardRating) => {
     if (!currentReviewCard || busyRating) return;
@@ -179,6 +199,14 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <FilterSortPopover
+              subjects={subjects}
+              selectedSubjectId={subjectFilterId}
+              onChangeSelectedSubjectId={setSubjectFilterId}
+              buttonLabel="学科筛选"
+              compact={false}
+              testId="flashcards"
+            />
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
@@ -412,9 +440,21 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
-                      {card.subject === 'calculus' ? '高数' : '线代'}
-                    </span>
+                    <SubjectBadgePicker
+                      subjects={subjects}
+                      subjectId={card.subjectId}
+                      fallbackSubject={card.subject}
+                      onSelect={(nextSubjectId, nextBase) => {
+                        void updateFlashcardSubject(card.id, nextBase, nextSubjectId).then(
+                          (updated) => {
+                            if (!updated) return;
+                            setCards((prev) =>
+                              prev.map((c) => (c.id === card.id ? updated : c))
+                            );
+                          }
+                        );
+                      }}
+                    />
                     <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] text-muted">
                       {card.deck}
                     </span>

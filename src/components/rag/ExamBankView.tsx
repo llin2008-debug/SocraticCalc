@@ -30,6 +30,7 @@ import {
   ensureDemoExamSet,
   listExamSetsWithStats,
   listQuestionsByExamSet,
+  updateExamSet,
   updateQuestion
 } from '../../lib/db/examSetRepo';
 import {
@@ -39,8 +40,14 @@ import {
   importMarkdownExamAsync,
   loadExamDocumentsAsync,
   restorePresetExamDocumentsAsync,
-  toggleExamDocumentEnabledAsync
+  toggleExamDocumentEnabledAsync,
+  updateExamDocumentSubjectAsync,
+  type StoredExamDocument
 } from '../../lib/rag/examStorage';
+import { loadSubjects } from '../../lib/subjects/subjectStorage';
+import type { SubjectDefinition } from '../../types/subject';
+import { FilterSortPopover } from '../common/FilterSortPopover';
+import { SubjectBadgePicker } from '../common/SubjectBadgePicker';
 import {
   DEFAULT_MIN_SCORE,
   getEffectiveWeights,
@@ -69,6 +76,8 @@ export interface PendingExamProblem {
   title: string;
   questionText: string;
   sourceDocTitle: string;
+  sessionKind?: 'study' | 'creator';
+  prefillOnly?: boolean;
 }
 
 export interface ExamBankNavigationState {
@@ -80,6 +89,7 @@ export interface ExamBankNavigationState {
 export interface ExamBankViewProps {
   enableRag: boolean;
   modelConfig: ModelConfig;
+  subjects?: ReadonlyArray<SubjectDefinition>;
   onToggleEnableRag: (next: boolean) => void;
   onStartProblemInChat: (problem: PendingExamProblem) => void;
   onStartExamQuestionInChat: (launch: PendingExamQuestionLaunch) => void;
@@ -289,6 +299,7 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
 export const ExamBankView: React.FC<ExamBankViewProps> = ({
   enableRag,
   modelConfig,
+  subjects: subjectsProp,
   onToggleEnableRag,
   onStartProblemInChat,
   onStartExamQuestionInChat,
@@ -296,12 +307,17 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   storageRevision = 0,
   onExamSetsMutated
 }) => {
+  const subjects = useMemo(
+    () => subjectsProp ?? loadSubjects(),
+    [subjectsProp]
+  );
   const [subTab, setSubTab] = useState<'exam-sets' | 'rag-docs'>('exam-sets');
   const [examSetsHydrated, setExamSetsHydrated] = useState(false);
   const [examSets, setExamSets] = useState<ExamSetWithStats[]>([]);
   const [activeExamSetId, setActiveExamSetId] = useState<string | null>(null);
   const [activeQuestions, setActiveQuestions] = useState<QuestionItem[]>([]);
   const [questionFilter, setQuestionFilter] = useState<'all' | QuestionStatus>('all');
+  const [subjectFilterId, setSubjectFilterId] = useState<string>('all');
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   const [workbenchTargetSetId, setWorkbenchTargetSetId] = useState<string | null>(
     null
@@ -313,7 +329,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   }>({ src: null, assetId: null });
 
   const [isHydrated, setIsHydrated] = useState(false);
-  const [docs, setDocs] = useState<ExamDocument[]>([]);
+  const [docs, setDocs] = useState<StoredExamDocument[]>([]);
   const [uploadSubjectMode, setUploadSubjectMode] =
     useState<UploadSubjectMode>('auto');
   const [notice, setNotice] = useState<NoticeState | null>(null);
@@ -840,14 +856,24 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleOpenWorkbench(null)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
-                  >
-                    <Crop className="h-4 w-4" />
-                    <span>导入试卷 / 切题</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <FilterSortPopover
+                      subjects={subjects}
+                      selectedSubjectId={subjectFilterId}
+                      onChangeSelectedSubjectId={setSubjectFilterId}
+                      buttonLabel="学科筛选"
+                      compact={false}
+                      testId="exam-sets"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleOpenWorkbench(null)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+                    >
+                      <Crop className="h-4 w-4" />
+                      <span>导入试卷 / 切题</span>
+                    </button>
+                  </div>
                 </div>
 
                 {examNotice && (
@@ -884,8 +910,13 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {examSets.map((setItem) => {
-                    const subjectMeta = getSubjectMeta(setItem.course);
+                  {examSets
+                    .filter((item) => {
+                      if (subjectFilterId === 'all') return true;
+                      const effectiveId = item.subjectId || item.course;
+                      return effectiveId === subjectFilterId;
+                    })
+                    .map((setItem) => {
                     const pct =
                       setItem.totalCount > 0
                         ? Math.round(
@@ -901,11 +932,31 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${subjectMeta.badgeClass}`}
-                              >
-                                {subjectMeta.short}
-                              </span>
+                              <SubjectBadgePicker
+                                subjects={subjects}
+                                subjectId={setItem.subjectId}
+                                fallbackSubject={setItem.course}
+                                onSelect={(nextSubjectId, nextBase) => {
+                                  void updateExamSet(setItem.id, {
+                                    course: nextBase,
+                                    subjectId: nextSubjectId
+                                  }).then((updated) => {
+                                    if (!updated) return;
+                                    setExamSets((prev) =>
+                                      prev.map((es) =>
+                                        es.id === setItem.id
+                                          ? {
+                                              ...es,
+                                              course: updated.course,
+                                              subjectId: updated.subjectId
+                                            }
+                                          : es
+                                      )
+                                    );
+                                    onExamSetsMutated?.();
+                                  });
+                                }}
+                              />
                               {setItem.year && (
                                 <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted">
                                   {setItem.year}
@@ -1399,9 +1450,28 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           </span>
         </div>
 
-        {docs.map((doc) => {
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2">
+            <FilterSortPopover
+              subjects={subjects}
+              selectedSubjectId={subjectFilterId}
+              onChangeSelectedSubjectId={setSubjectFilterId}
+              buttonLabel="学科筛选"
+              compact={false}
+              align="left"
+              testId="rag-docs"
+            />
+          </div>
+        </div>
+
+        {docs
+          .filter((doc) => {
+            if (subjectFilterId === 'all') return true;
+            const effectiveId = doc.subjectId || doc.subject;
+            return effectiveId === subjectFilterId;
+          })
+          .map((doc) => {
           const isExpanded = Boolean(expandedDocIds[doc.id]);
-          const subjectMeta = getSubjectMeta(doc.subject);
           const chunks = isExpanded ? getChunksForDocument(doc) : [];
 
           return (
@@ -1425,11 +1495,19 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${subjectMeta.badgeClass}`}
-                      >
-                        {subjectMeta.short}
-                      </span>
+                      <SubjectBadgePicker
+                        subjects={subjects}
+                        subjectId={doc.subjectId}
+                        fallbackSubject={doc.subject}
+                        onSelect={(nextSubjectId, nextBase) => {
+                          void updateExamDocumentSubjectAsync(
+                            docs,
+                            doc.id,
+                            nextBase,
+                            nextSubjectId
+                          ).then((nextDocs) => setDocs(nextDocs));
+                        }}
+                      />
                       {doc.isPreset ? (
                         <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                           <Sparkles className="h-2.5 w-2.5" />

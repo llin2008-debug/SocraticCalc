@@ -17,6 +17,12 @@ import {
 } from '../../services/mistakeStorage';
 import type { MistakeItem } from '../../types/mistake';
 import type { AppSettings, TutorTonePreset } from '../../types/settings';
+import type { SubjectDefinition } from '../../types/subject';
+import {
+  loadSubjects,
+  normalizeSubjects,
+  saveSubjects
+} from '../subjects/subjectStorage';
 import { normalizeExamDocument } from '../rag/examStorage';
 import { blobToDataUrl, dataUrlToBlob } from './assets';
 import {
@@ -71,6 +77,8 @@ export interface SocraticCalcBackupPayload {
   exportedAt: string;
   activeSessionId?: string;
   settings?: SanitizedBackupSettings;
+  /** Phase 5.5 顶层可选学科注册表（旧备份缺失时不报错并保留默认学科） */
+  subjects?: SubjectDefinition[];
   tables: {
     sessions: SessionRecord[];
     assets: SerializedBackupAsset[];
@@ -147,6 +155,7 @@ export async function buildFullBackupPayload(): Promise<SocraticCalcBackupPayloa
       exportedAt: new Date().toISOString(),
       activeSessionId,
       settings: sanitizedSettings,
+      subjects: loadSubjects(),
       tables: {
         sessions: [],
         assets: [],
@@ -209,6 +218,7 @@ export async function buildFullBackupPayload(): Promise<SocraticCalcBackupPayloa
     exportedAt: new Date().toISOString(),
     activeSessionId,
     settings: sanitizedSettings,
+    subjects: loadSubjects(),
     tables: {
       sessions,
       assets: serializedAssets,
@@ -376,8 +386,13 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
   for (const item of rawRagDocs) {
     const doc = normalizeExamDocument(item);
     if (!doc) continue;
+    const rawDoc = item as Record<string, unknown>;
     ragDocs.push({
       ...doc,
+      subjectId:
+        typeof rawDoc.subjectId === 'string' && rawDoc.subjectId.trim()
+          ? rawDoc.subjectId.trim()
+          : undefined,
       updatedAt: doc.uploadedAt || new Date().toISOString()
     });
   }
@@ -395,6 +410,8 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
       topic: item.topic,
       insight: item.insight,
       content: `${item.topic}：${item.insight}`,
+      subject: item.subject,
+      subjectId: item.subjectId,
       tags: item.tags,
       enabled: item.enabled,
       sourceSessionId: item.sourceSessionId,
@@ -470,6 +487,9 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
       obj.settings && typeof obj.settings === 'object'
         ? (obj.settings as SanitizedBackupSettings)
         : undefined,
+    subjects: Array.isArray(obj.subjects)
+      ? normalizeSubjects(obj.subjects)
+      : undefined,
     tables: {
       sessions,
       assets,
@@ -640,5 +660,8 @@ export async function restoreFromBackupPayload(
     : currentSettings;
 
   saveAppSettings(nextSettings);
+  if (Array.isArray(payload.subjects)) {
+    saveSubjects(payload.subjects);
+  }
   return nextSettings;
 }

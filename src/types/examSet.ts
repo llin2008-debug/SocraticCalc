@@ -6,6 +6,8 @@ export interface ExamSet {
   id: string;
   title: string;
   course: SubjectType;
+  /** 可选指向统一学科注册表中的自定义学科 ID */
+  subjectId?: string;
   year?: string;
   tags: string[];
   isDemo?: boolean;

@@ -10,6 +10,10 @@ import type { SubjectType } from '../../types/rag';
 import type { ModelConfig } from '../../types/settings';
 import { db, type PluginDataRecord } from '../db/database';
 import { ensureDexieReady } from '../db/migration';
+import {
+  classifySubjectFromText,
+  loadSubjects
+} from '../subjects/subjectStorage';
 
 export const FLASHCARD_PLUGIN_ID = 'builtin-flashcards';
 export const FLASHCARD_KEY_PREFIX = 'card:';
@@ -49,6 +53,10 @@ function normalizeFlashcard(raw: unknown): FlashcardItem | null {
           ? '高等数学核心卡组'
           : '线性代数核心卡组',
     subject,
+    subjectId:
+      typeof obj.subjectId === 'string' && obj.subjectId.trim()
+        ? obj.subjectId.trim()
+        : undefined,
     front,
     back,
     tags,
@@ -158,14 +166,23 @@ export async function createFlashcards(
       const front = input.front.trim();
       const back = input.back.trim();
       if (!front || !back) return null;
-      const subject: SubjectType =
+      const subjectFallback: SubjectType =
         input.subject === 'linalg' ? 'linalg' : 'calculus';
+      const autoSubj = input.subjectId
+        ? { subject: subjectFallback, subjectId: input.subjectId.trim() }
+        : classifySubjectFromText(
+            `${input.deck ?? ''} ${front} ${back} ${(input.tags ?? []).join(' ')}`,
+            loadSubjects()
+          );
+      const subject: SubjectType =
+        input.subjectId ? subjectFallback : autoSubj.subject;
       return {
         id: generateCardId(),
         deck:
           input.deck?.trim() ||
           (subject === 'calculus' ? '高等数学核心卡组' : '线性代数核心卡组'),
         subject,
+        subjectId: input.subjectId?.trim() || autoSubj.subjectId,
         front,
         back,
         tags: (input.tags ?? [])
@@ -292,6 +309,36 @@ export async function deleteFlashcard(id: string): Promise<void> {
     FLASHCARD_PLUGIN_ID,
     `${FLASHCARD_KEY_PREFIX}${id}`
   ]);
+}
+
+export async function updateFlashcardSubject(
+  id: string,
+  subject: SubjectType,
+  subjectId?: string
+): Promise<FlashcardItem | null> {
+  const all = await listFlashcards();
+  const target = all.find((c) => c.id === id);
+  if (!target) return null;
+  const nowIso = new Date().toISOString();
+  const updated: FlashcardItem = {
+    ...target,
+    subject,
+    subjectId: subjectId?.trim() || subject,
+    updatedAt: nowIso
+  };
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    const nextList = all.map((c) => (c.id === id ? updated : c));
+    writeFallbackCards(nextList);
+    return updated;
+  }
+  await db.pluginData.put({
+    pluginId: FLASHCARD_PLUGIN_ID,
+    key: `${FLASHCARD_KEY_PREFIX}${updated.id}`,
+    value: updated,
+    updatedAt: nowIso
+  });
+  return updated;
 }
 
 const DEMO_SAMPLE_CARDS: ReadonlyArray<FlashcardCreateInput> = [

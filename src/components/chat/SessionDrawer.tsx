@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { loadSubjects, resolveSubjectMeta } from '../../lib/subjects/subjectStorage';
 import type { SubjectType } from '../../types/rag';
 import { SUBJECT_LABELS, type ChatSession } from './chatStorage';
 
@@ -68,6 +69,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
     return null;
   }
 
+  const subjects = loadSubjects();
   const sortedSessions = [...sessions].sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
   );
@@ -231,7 +233,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                               : 'bg-surface text-ink/80 ring-1 ring-inset ring-ink/15'
                           }`}
                         >
-                          {SUBJECT_LABELS[session.subject].short}
+                          {resolveSubjectMeta(subjects, session.subjectId, session.subject).shortName}
                         </span>
                         <input
                           type="text"
@@ -283,7 +285,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                                 : 'bg-surface text-ink/80 ring-1 ring-inset ring-ink/15'
                             }`}
                           >
-                            {SUBJECT_LABELS[session.subject].short}
+                            {resolveSubjectMeta(subjects, session.subjectId, session.subject).shortName}
                           </span>
 
                           <div className="min-w-0 flex-1">

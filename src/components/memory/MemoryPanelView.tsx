@@ -18,14 +18,19 @@ import {
   updateMemory
 } from '../../lib/db/memoryRepo';
 import { getQuotaLimits } from '../../lib/search/searchConfigStorage';
+import { loadSubjects } from '../../lib/subjects/subjectStorage';
 import type { LearnerMemoryItem, MemoryKind } from '../../types/memory';
 import type { QuotaTier } from '../../types/search';
+import type { SubjectDefinition } from '../../types/subject';
+import { FilterSortPopover } from '../common/FilterSortPopover';
 import { MathMarkdown } from '../common/MathMarkdown';
+import { SubjectBadgePicker } from '../common/SubjectBadgePicker';
 
 export interface MemoryPanelViewProps {
   demoMode: boolean;
   quotaTier: QuotaTier;
   memoryInjectionEnabled: boolean;
+  subjects?: ReadonlyArray<SubjectDefinition>;
   storageRevision?: number;
   onToggleMemoryInjection: (next: boolean) => void;
   onMemoriesMutated?: () => void;
@@ -58,13 +63,19 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
   demoMode,
   quotaTier,
   memoryInjectionEnabled,
+  subjects: subjectsProp,
   storageRevision = 0,
   onToggleMemoryInjection,
   onMemoriesMutated
 }) => {
+  const subjects = useMemo(
+    () => subjectsProp ?? loadSubjects(),
+    [subjectsProp]
+  );
   const [memories, setMemories] = useState<LearnerMemoryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [filterKind, setFilterKind] = useState<'all' | MemoryKind>('all');
+  const [subjectFilterId, setSubjectFilterId] = useState<string>('all');
   const [searchText, setSearchText] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [notice, setNotice] = useState<{
@@ -106,6 +117,10 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
     const kw = searchText.trim().toLowerCase();
     return memories.filter((item) => {
       if (filterKind !== 'all' && item.kind !== filterKind) return false;
+      if (subjectFilterId !== 'all') {
+        const effectiveId = item.subjectId || item.subject || '';
+        if (effectiveId !== subjectFilterId) return false;
+      }
       if (!kw) return true;
       return (
         item.topic.toLowerCase().includes(kw) ||
@@ -113,7 +128,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
         item.tags.some((t) => t.toLowerCase().includes(kw))
       );
     });
-  }, [filterKind, memories, searchText]);
+  }, [filterKind, memories, searchText, subjectFilterId]);
 
   const enabledCount = useMemo(
     () => memories.filter((m) => m.enabled).length,
@@ -295,6 +310,14 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
               className="w-full rounded-xl border border-ink/15 bg-canvas py-1.5 pr-2.5 pl-8 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none"
             />
           </div>
+          <FilterSortPopover
+            subjects={subjects}
+            selectedSubjectId={subjectFilterId}
+            onChangeSelectedSubjectId={setSubjectFilterId}
+            buttonLabel="学科筛选"
+            compact={false}
+            testId="memory"
+          />
           <button
             type="button"
             data-memory-add-btn="true"
@@ -482,6 +505,23 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
                         >
                           {meta.short}
                         </span>
+                        <SubjectBadgePicker
+                          subjects={subjects}
+                          subjectId={item.subjectId}
+                          fallbackSubject={item.subject ?? 'calculus'}
+                          onSelect={(nextSubjectId, nextBase) => {
+                            void updateMemory(item.id, {
+                              subject: nextBase,
+                              subjectId: nextSubjectId
+                            }).then((updated) => {
+                              if (!updated) return;
+                              setMemories((prev) =>
+                                prev.map((m) => (m.id === item.id ? updated : m))
+                              );
+                              onMemoriesMutated?.();
+                            });
+                          }}
+                        />
                         <h3 className="text-xs font-semibold text-ink sm:text-sm">
                           {item.topic}
                         </h3>

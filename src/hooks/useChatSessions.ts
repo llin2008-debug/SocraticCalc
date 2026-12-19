@@ -18,10 +18,18 @@ export interface UseChatSessionsResult {
   createSession: (params?: {
     title?: string;
     subject?: SubjectType;
+    subjectId?: string;
+    sessionKind?: 'study' | 'creator';
     examSetId?: string;
     questionId?: string;
   }) => ChatSession;
   renameSession: (sessionId: string, nextRawTitle: string) => void;
+  toggleArchiveSession: (sessionId: string) => void;
+  updateSessionSubject: (
+    sessionId: string,
+    subjectId: string,
+    baseSubject: SubjectType
+  ) => void;
   deleteSession: (deletedId: string) => void;
   dismissStorageWarning: () => void;
 }
@@ -92,6 +100,8 @@ export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
     (params?: {
       title?: string;
       subject?: SubjectType;
+      subjectId?: string;
+      sessionKind?: 'study' | 'creator';
       examSetId?: string;
       questionId?: string;
     }): ChatSession => {
@@ -110,6 +120,49 @@ export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
       setSessions((prev) =>
         prev.map((session) =>
           session.id === sessionId ? { ...session, title: cleaned } : session
+        )
+      );
+    },
+    []
+  );
+
+  const toggleArchiveSession = useCallback((sessionId: string) => {
+    const currentActiveId = activeSessionIdRef.current;
+    setSessions((prev) => {
+      const target = prev.find((s) => s.id === sessionId);
+      if (!target) return prev;
+      const nextArchived = !target.archived;
+      const nextList = prev.map((s) =>
+        s.id === sessionId
+          ? { ...s, archived: nextArchived ? true : undefined }
+          : s
+      );
+      if (nextArchived && currentActiveId === sessionId) {
+        const visibleRemaining = nextList
+          .filter((s) => !s.archived)
+          .sort(
+            (a, b) =>
+              new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+          );
+        if (visibleRemaining.length > 0) {
+          setActiveSessionId(visibleRemaining[0].id);
+        }
+      }
+      return nextList;
+    });
+  }, []);
+
+  const updateSessionSubject = useCallback(
+    (sessionId: string, subjectId: string, baseSubject: SubjectType) => {
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === sessionId
+            ? {
+                ...session,
+                subject: baseSubject,
+                subjectId
+              }
+            : session
         )
       );
     },
@@ -150,6 +203,8 @@ export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
     setActiveSessionId,
     createSession,
     renameSession,
+    toggleArchiveSession,
+    updateSessionSubject,
     deleteSession,
     dismissStorageWarning
   };

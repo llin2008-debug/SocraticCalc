@@ -7,6 +7,10 @@ import {
   type QuestionStatus
 } from '../../types/examSet';
 import type { SubjectType } from '../../types/rag';
+import {
+  classifySubjectFromText,
+  loadSubjects
+} from '../subjects/subjectStorage';
 import { dataUrlToBlob, generateAssetId } from './assets';
 import { db, type AssetRecord } from './database';
 import { ensureDexieReady } from './migration';
@@ -62,6 +66,10 @@ export function normalizeExamSetRecord(raw: unknown): ExamSet | null {
     id,
     title,
     course: normalizeExamCourse(obj.course),
+    subjectId:
+      typeof obj.subjectId === 'string' && obj.subjectId.trim()
+        ? obj.subjectId.trim()
+        : undefined,
     year:
       typeof obj.year === 'string' && obj.year.trim()
         ? obj.year.trim()
@@ -483,6 +491,7 @@ export async function getExamSet(id: string): Promise<ExamSet | undefined> {
 export async function createExamSet(input: {
   title: string;
   course: SubjectType;
+  subjectId?: string;
   year?: string;
   tags?: string[];
   isDemo?: boolean;
@@ -493,10 +502,18 @@ export async function createExamSet(input: {
   }
 
   const now = new Date().toISOString();
+  const normalizedCourse = normalizeExamCourse(input.course);
+  const autoClassified = input.subjectId
+    ? { subject: normalizedCourse, subjectId: input.subjectId.trim() }
+    : classifySubjectFromText(
+        `${input.title} ${(input.tags ?? []).join(' ')}`,
+        loadSubjects()
+      );
   const record: ExamSet = {
     id: generateExamId('examset'),
     title: input.title.trim() || '未命名期末试卷',
-    course: normalizeExamCourse(input.course),
+    course: input.subjectId ? normalizedCourse : autoClassified.subject,
+    subjectId: input.subjectId?.trim() || autoClassified.subjectId,
     year: input.year?.trim() || undefined,
     tags: normalizeTags(input.tags ?? []),
     isDemo: input.isDemo ? true : undefined,
@@ -510,7 +527,7 @@ export async function createExamSet(input: {
 
 export async function updateExamSet(
   id: string,
-  patch: Partial<Pick<ExamSet, 'title' | 'course' | 'year' | 'tags'>>
+  patch: Partial<Pick<ExamSet, 'title' | 'course' | 'subjectId' | 'year' | 'tags'>>
 ): Promise<ExamSet | undefined> {
   const ready = await ensureDexieReady();
   if (!ready.ok || ready.fallbackToLocalStorage) return undefined;
@@ -528,6 +545,10 @@ export async function updateExamSet(
       patch.course !== undefined
         ? normalizeExamCourse(patch.course)
         : existing.course,
+    subjectId:
+      'subjectId' in patch
+        ? patch.subjectId?.trim() || undefined
+        : existing.subjectId,
     year:
       patch.year !== undefined
         ? patch.year.trim() || undefined

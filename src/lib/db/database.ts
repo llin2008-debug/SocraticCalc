@@ -29,6 +29,7 @@ export type ExamSetRecord = ExamSet;
 export type QuestionRecord = QuestionItem;
 
 export interface RagDocRecord extends ExamDocument {
+  subjectId?: string;
   updatedAt: string;
 }
 
@@ -38,6 +39,8 @@ export interface MemoryRecord {
   content: string;
   topic?: string;
   insight?: string;
+  subject?: 'calculus' | 'linalg';
+  subjectId?: string;
   enabled?: boolean;
   sourceSessionId?: string;
   tags?: string[];

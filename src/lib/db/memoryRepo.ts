@@ -13,6 +13,10 @@ import {
   tokenizeForRag
 } from '../rag/chunker';
 import { getQuotaLimits } from '../search/searchConfigStorage';
+import {
+  classifySubjectFromText,
+  loadSubjects
+} from '../subjects/subjectStorage';
 import { db, type MemoryRecord } from './database';
 import { ensureDexieReady } from './migration';
 
@@ -99,6 +103,14 @@ export function normalizeMemoryRecord(raw: unknown): LearnerMemoryItem | null {
     topic: finalTopic,
     insight: finalInsight,
     content,
+    subject:
+      obj.subject === 'calculus' || obj.subject === 'linalg'
+        ? obj.subject
+        : undefined,
+    subjectId:
+      typeof obj.subjectId === 'string' && obj.subjectId.trim()
+        ? obj.subjectId.trim()
+        : undefined,
     tags: normalizeTags(obj.tags),
     enabled: typeof obj.enabled === 'boolean' ? obj.enabled : true,
     sourceSessionId:
@@ -123,6 +135,8 @@ function toDbRecord(item: LearnerMemoryItem): MemoryRecord {
     topic: item.topic,
     insight: item.insight,
     content: `${item.topic}：${item.insight}`,
+    subject: item.subject,
+    subjectId: item.subjectId,
     tags: item.tags,
     enabled: item.enabled,
     sourceSessionId: item.sourceSessionId,
@@ -204,12 +218,21 @@ export async function createMemory(
   }
 
   const tags = normalizeTags(input.tags);
+  const autoSubj =
+    input.subjectId && input.subject
+      ? { subject: input.subject, subjectId: input.subjectId }
+      : classifySubjectFromText(
+          `${topic} ${insight} ${tags.join(' ')}`,
+          loadSubjects()
+        );
   const item: LearnerMemoryItem = {
     id: generateMemoryId(),
     kind,
     topic,
     insight,
     content: `${topic}：${insight}`,
+    subject: input.subject ?? autoSubj.subject,
+    subjectId: input.subjectId?.trim() || autoSubj.subjectId,
     tags: tags.length > 0 ? tags : inferTagsFromText(`${topic} ${insight}`).slice(0, 4),
     enabled: typeof input.enabled === 'boolean' ? input.enabled : true,
     sourceSessionId: input.sourceSessionId?.trim() || undefined,
@@ -256,6 +279,14 @@ export async function updateMemory(
     topic: nextTopic,
     insight: nextInsight,
     content: `${nextTopic}：${nextInsight}`,
+    subject:
+      patch.subject === 'calculus' || patch.subject === 'linalg'
+        ? patch.subject
+        : target.subject,
+    subjectId:
+      'subjectId' in patch
+        ? patch.subjectId?.trim() || undefined
+        : target.subjectId,
     tags: patch.tags !== undefined ? normalizeTags(patch.tags) : target.tags,
     enabled:
       typeof patch.enabled === 'boolean' ? patch.enabled : target.enabled,
