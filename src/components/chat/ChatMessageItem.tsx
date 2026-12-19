@@ -17,7 +17,9 @@ import {
 } from 'lucide-react';
 import { stripReadyForQuizTag } from '../../lib/prompts/socratic';
 import { useAssetObjectUrl } from '../../lib/db/assets';
+import type { AgentToolTraceEntry } from '../../types/agent';
 import { MathMarkdown } from '../common/MathMarkdown';
+import { AgentToolTraceCard } from './AgentToolTraceCard';
 import type { StoredChatMessage, StoredRagCitation } from './chatStorage';
 
 export interface RagCitationsBarProps {
@@ -132,6 +134,10 @@ export interface ChatMessageItemProps {
   onManualCollectMessage: (msg: StoredChatMessage) => void;
   onCreateFlashcard?: (msg: StoredChatMessage) => void;
   onTriggerVariantQuiz: () => void;
+  onNavigateTab?: (tab: 'rag' | 'flashcards' | 'memory' | 'notebook') => void;
+  onUndoToolAction?: (msgId: string, entry: AgentToolTraceEntry) => void;
+  onConfirmPluginInstall?: (msgId: string, entry: AgentToolTraceEntry) => void;
+  onDismissPluginInstall?: (msgId: string, entry: AgentToolTraceEntry) => void;
 }
 
 export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
@@ -148,7 +154,11 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     onCopyMessage,
     onManualCollectMessage,
     onCreateFlashcard,
-    onTriggerVariantQuiz
+    onTriggerVariantQuiz,
+    onNavigateTab,
+    onUndoToolAction,
+    onConfirmPluginInstall,
+    onDismissPluginInstall
   }) => {
     const resolvedImageUrl = useAssetObjectUrl(
       msg.role === 'user' ? msg.assetId : undefined,
@@ -240,9 +250,20 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     const stripped = stripReadyForQuizTag(msg.text);
     const isCompleted = Boolean(msg.readyForQuiz || stripped.readyForQuiz);
     const ragCitations = msg.ragCitations ?? [];
+    const toolTrace = msg.toolTrace ?? [];
 
     return (
       <div className="flex min-w-0 flex-col items-start gap-1.5">
+        {toolTrace.length > 0 && (
+          <AgentToolTraceCard
+            msgId={msg.id}
+            toolTrace={toolTrace}
+            onNavigateTab={onNavigateTab}
+            onUndoToolAction={onUndoToolAction}
+            onConfirmPluginInstall={onConfirmPluginInstall}
+            onDismissPluginInstall={onDismissPluginInstall}
+          />
+        )}
         <RagCitationsBar
           msgId={msg.id}
           ragCitations={ragCitations}

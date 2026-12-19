@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Brain,
   Layers,
   Library,
   Loader2,
@@ -36,6 +37,11 @@ import {
   listExamSetsWithStats
 } from './lib/db/examSetRepo';
 import { ensureDemoFlashcards } from './lib/plugins/flashcardService';
+import { ensureDemoMemories } from './lib/db/memoryRepo';
+import {
+  loadSearchConfig,
+  saveSearchConfig
+} from './lib/search/searchConfigStorage';
 import {
   listDeclarativePlugins,
   themePluginToPresetDefinition
@@ -61,6 +67,7 @@ import type {
   SymbolPackPlugin
 } from './types/plugin';
 import type { SubjectType } from './types/rag';
+import type { SearchAndAgentConfig } from './types/search';
 import type { AppSettings } from './types/settings';
 
 const LazyExamBankView = React.lazy(() =>
@@ -73,17 +80,26 @@ const LazyFlashcardView = React.lazy(() =>
     default: m.FlashcardView
   }))
 );
+const LazyMemoryPanelView = React.lazy(() =>
+  import('./components/memory/MemoryPanelView').then((m) => ({
+    default: m.MemoryPanelView
+  }))
+);
 
 const BASE_TABS: AppSidebarNavItem[] = [
   { id: 'chat', label: '解题对话', shortLabel: '解题', icon: MessageSquare },
   { id: 'notebook', label: '错题本', shortLabel: '错题本', icon: BookOpen },
   { id: 'rag', label: '真题库', shortLabel: '真题库', icon: Library },
-  { id: 'flashcards', label: '抽认卡', shortLabel: '抽认卡', icon: Layers }
+  { id: 'flashcards', label: '抽认卡', shortLabel: '抽认卡', icon: Layers },
+  { id: 'memory', label: '长期记忆', shortLabel: '记忆', icon: Brain }
 ];
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppSidebarTabId>('chat');
   const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
+  const [searchConfig, setSearchConfig] = useState<SearchAndAgentConfig>(() =>
+    loadSearchConfig()
+  );
   const [appearance, setAppearance] = useState<AppearanceConfig>(() =>
     loadAppearanceConfig()
   );
@@ -132,6 +148,10 @@ export default function App() {
   }, [settings]);
 
   useEffect(() => {
+    saveSearchConfig(searchConfig);
+  }, [searchConfig]);
+
+  useEffect(() => {
     let cancelled = false;
     void listDeclarativePlugins().then((loaded) => {
       if (!cancelled) {
@@ -163,6 +183,12 @@ export default function App() {
       void ensureDemoFlashcards(true);
     }
   }, [demoMode, appearance.flashcardPluginEnabled, storageRevision]);
+
+  useEffect(() => {
+    if (demoMode && storageRevision === 0) {
+      void ensureDemoMemories(true);
+    }
+  }, [demoMode, storageRevision]);
 
   useEffect(() => {
     if (!mobileSidebarOpen) return;
@@ -504,6 +530,15 @@ export default function App() {
               onOpenPluginManager={() => setPluginManagerOpen(true)}
               extraSymbolGroups={extraSymbolGroups}
               flashcardEnabled={appearance.flashcardPluginEnabled}
+              searchConfig={searchConfig}
+              memoryInjectionEnabled={appearance.memoryInjectionEnabled}
+              onChangeSearchConfig={setSearchConfig}
+              onNavigateTab={(tab) => {
+                setActiveTab(tab);
+                setMobileSidebarOpen(false);
+              }}
+              onStorageMutated={() => setStorageRevision((prev) => prev + 1)}
+              onPluginsChanged={setPlugins}
               pendingSessionJump={pendingSessionJump}
               onConsumePendingSessionJump={() => setPendingSessionJump(null)}
               pendingExamProblem={pendingExamProblem}
@@ -590,6 +625,35 @@ export default function App() {
                   />
                 </React.Suspense>
               )}
+
+              {activeTab === 'memory' && (
+                <React.Suspense
+                  fallback={
+                    <div className="rounded-2xl border border-ink/10 bg-surface/60 p-5 shadow-sm">
+                      <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                        <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                        <span>正在加载长期记忆面板…</span>
+                      </div>
+                    </div>
+                  }
+                >
+                  <LazyMemoryPanelView
+                    demoMode={demoMode}
+                    quotaTier={searchConfig.quotaTier}
+                    memoryInjectionEnabled={appearance.memoryInjectionEnabled}
+                    storageRevision={storageRevision}
+                    onToggleMemoryInjection={(next) =>
+                      setAppearance((prev) => ({
+                        ...prev,
+                        memoryInjectionEnabled: next
+                      }))
+                    }
+                    onMemoriesMutated={() =>
+                      setStorageRevision((prev) => prev + 1)
+                    }
+                  />
+                </React.Suspense>
+              )}
             </main>
           )}
         </div>
@@ -609,6 +673,7 @@ export default function App() {
         open={pluginManagerOpen}
         plugins={plugins}
         activeGemId={activeGem?.id ?? appearance.activeGemId}
+        quotaTier={searchConfig.quotaTier}
         onSelectGem={(gemId) =>
           setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
         }
@@ -619,7 +684,10 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         settings={settings}
+        searchConfig={searchConfig}
+        storageRevision={storageRevision}
         onChange={setSettings}
+        onChangeSearchConfig={setSearchConfig}
         onClose={() => setSettingsOpen(false)}
         onDataRestored={(restoredSettings) => {
           setSettings(restoredSettings);

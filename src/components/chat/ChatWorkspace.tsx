@@ -18,6 +18,7 @@ import {
   Sparkles,
   Square,
   StepForward,
+  Wrench,
   X
 } from 'lucide-react';
 import {
@@ -29,10 +30,20 @@ import {
   type VariantQuiz
 } from '../../lib/prompts/quiz';
 import {
-  buildSocraticSystemPrompt,
   sanitizeStreamingAssistantText,
   stripReadyForQuizTag
 } from '../../lib/prompts/socratic';
+import { runAgentTurn } from '../../lib/agent/agentRunner';
+import { compactConversationHistory } from '../../lib/agent/contextCompactor';
+import { executeToolUndo } from '../../lib/agent/toolRegistry';
+import {
+  importDeclarativePluginJson,
+  listDeclarativePlugins
+} from '../../lib/plugins/pluginRepo';
+import {
+  DEFAULT_SEARCH_CONFIG,
+  getQuotaLimits
+} from '../../lib/search/searchConfigStorage';
 import { saveDataUrlAsAsset } from '../../lib/db/assets';
 import {
   getExamSet,
@@ -64,12 +75,15 @@ import type {
   QuestionItem,
   QuestionStatus
 } from '../../types/examSet';
+import type { AgentToolTraceEntry } from '../../types/agent';
 import type { RetrievalResult, SubjectType } from '../../types/rag';
-import type { GemPlugin } from '../../types/plugin';
+import type { DeclarativePlugin, GemPlugin } from '../../types/plugin';
+import type { SearchAndAgentConfig } from '../../types/search';
 import type { AppSettings } from '../../types/settings';
 import { MathMarkdown } from '../common/MathMarkdown';
 import type { PendingExamProblem } from '../rag/ExamBankView';
 import { TUTOR_TONE_PRESETS } from '../settings/settingsStorage';
+import { AgentToolTraceCard } from './AgentToolTraceCard';
 import { ChatMessageItem, RagCitationsBar } from './ChatMessageItem';
 import {
   ExamQuestionContextBar,
@@ -81,7 +95,6 @@ import {
   generateChatId,
   sessionContainsImages,
   SUBJECT_LABELS,
-  toApiChatMessagesAsync,
   type ChatSession,
   type SocraticActionType,
   type StoredChatMessage,
@@ -92,7 +105,11 @@ import {
   generateDemoRemedialReply,
   generateDemoSocraticReply,
   generateDemoVariantQuiz,
+  matchDemoAgentScenario,
+  runDemoAgentTurn,
+  WELCOME_AGENT_DEMOS,
   WELCOME_SAMPLE_PROBLEMS,
+  type WelcomeAgentDemoItem,
   type WelcomeSampleProblem
 } from './demoScript';
 import { ImageLightbox } from './ImageLightbox';
@@ -144,6 +161,12 @@ export interface ChatWorkspaceProps {
   onOpenPluginManager?: () => void;
   extraSymbolGroups?: MathSymbolGroup[];
   flashcardEnabled?: boolean;
+  searchConfig?: SearchAndAgentConfig;
+  memoryInjectionEnabled?: boolean;
+  onChangeSearchConfig?: (next: SearchAndAgentConfig) => void;
+  onNavigateTab?: (tab: 'rag' | 'flashcards' | 'memory' | 'notebook') => void;
+  onStorageMutated?: () => void;
+  onPluginsChanged?: (nextPlugins: DeclarativePlugin[]) => void;
   pendingSessionJump?: { sessionId: string; nonce: number } | null;
   onConsumePendingSessionJump?: () => void;
   pendingExamProblem?: PendingExamProblem | null;
@@ -179,6 +202,7 @@ interface StreamingDraftState {
   isDemo: boolean;
   isRemedial?: boolean;
   ragCitations?: StoredRagCitation[];
+  toolTrace?: AgentToolTraceEntry[];
   relatedExamTitle?: string;
 }
 
@@ -437,6 +461,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onOpenPluginManager,
   extraSymbolGroups = [],
   flashcardEnabled = false,
+  searchConfig = DEFAULT_SEARCH_CONFIG,
+  memoryInjectionEnabled = true,
+  onChangeSearchConfig,
+  onNavigateTab,
+  onStorageMutated,
+  onPluginsChanged,
   pendingSessionJump,
   onConsumePendingSessionJump,
   pendingExamProblem,
@@ -473,6 +503,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [failedRemedial, setFailedRemedial] =
     useState<FailedRemedialContext | null>(null);
   const [toastNotice, setToastNotice] = useState<ToastNoticeState | null>(null);
+  const [compactedNotice, setCompactedNotice] = useState<{
+    sessionId: string;
+    coveredCount: number;
+  } | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [flashcardDraft, setFlashcardDraft] = useState<{
     subject: SubjectType;
@@ -1084,6 +1118,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         scheduleStreamingDraftFlush();
       };
 
+      const handleTraceUpdate = (nextTrace: AgentToolTraceEntry[]) => {
+        if (controller.signal.aborted) return;
+        if (streamingDraftRef.current?.id !== draftId) return;
+        streamingDraftRef.current = {
+          ...streamingDraftRef.current,
+          toolTrace: nextTrace
+        };
+        scheduleStreamingDraftFlush();
+      };
+
       try {
         const ragHints = activeCitations.map((item) => {
           const tagLabel =
@@ -1095,23 +1139,73 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
         let rawContent = '';
         let isDemoReply = false;
+        let finalToolTrace: AgentToolTraceEntry[] = [];
+        const latestUserText =
+          [...historySnapshot]
+            .reverse()
+            .find((m) => m.role === 'user' && m.text.trim().length > 0)?.text ?? '';
 
         if (settings.modelConfig.demoMode) {
-          rawContent = await generateDemoSocraticReply({
-            subject,
-            toneConfig: settings.toneConfig,
-            activeGemId: activeGem?.id,
-            activeGemName: activeGem?.name,
+          const demoCompaction = await compactConversationHistory({
+            sessionId: targetSessionId,
             messages: historySnapshot,
-            ragCitations: activeCitations,
-            signal: controller.signal,
-            onDelta: handleStreamDelta
+            quotaTier: searchConfig.quotaTier,
+            modelConfig: settings.modelConfig,
+            signal: controller.signal
           });
+          if (demoCompaction.compacted) {
+            setCompactedNotice({
+              sessionId: targetSessionId,
+              coveredCount: demoCompaction.coveredCount
+            });
+          } else {
+            setCompactedNotice((prev) =>
+              prev?.sessionId === targetSessionId ? null : prev
+            );
+          }
+
+          const matchedScenario = searchConfig.agentToolsEnabled
+            ? matchDemoAgentScenario(latestUserText)
+            : null;
+          if (matchedScenario) {
+            const targetSessionObj = sessions.find((s) => s.id === targetSessionId);
+            const demoAgentRes = await runDemoAgentTurn({
+              scenario: matchedScenario,
+              sessionId: targetSessionId,
+              sessionTitle: targetSessionObj?.title || SUBJECT_LABELS[subject].defaultTitle,
+              subject,
+              enableRag: settings.enableRag,
+              flashcardEnabled,
+              searchConfig,
+              signal: controller.signal,
+              onTraceUpdate: handleTraceUpdate,
+              onDelta: handleStreamDelta
+            });
+            rawContent = demoAgentRes.content;
+            finalToolTrace = demoAgentRes.toolTrace;
+            onStorageMutated?.();
+          } else {
+            rawContent = await generateDemoSocraticReply({
+              subject,
+              toneConfig: settings.toneConfig,
+              activeGemId: activeGem?.id,
+              activeGemName: activeGem?.name,
+              messages: demoCompaction.keptMessages,
+              ragCitations: activeCitations,
+              signal: controller.signal,
+              onDelta: handleStreamDelta
+            });
+          }
           isDemoReply = true;
         } else {
-          const systemPrompt = buildSocraticSystemPrompt({
+          const targetSessionObj = sessions.find((s) => s.id === targetSessionId);
+          const agentRes = await runAgentTurn({
+            sessionId: targetSessionId,
+            sessionTitle: targetSessionObj?.title || SUBJECT_LABELS[subject].defaultTitle,
             subject,
-            toneConfig: settings.toneConfig,
+            historySnapshot,
+            settings,
+            searchConfig,
             activeGem: activeGem
               ? {
                   id: activeGem.id,
@@ -1119,31 +1213,46 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   strategyPrompt: activeGem.config.strategyPrompt
                 }
               : undefined,
-            ragHints
-          });
-          const apiMessages = await toApiChatMessagesAsync(
-            systemPrompt,
-            historySnapshot
-          );
-          const response = await sendChatCompletionStream(
-            settings.modelConfig,
-            apiMessages,
-            {
-              temperature: 0.5,
-              signal: controller.signal,
-              onDelta: handleStreamDelta
+            boundRagDocIds: activeGem?.config.boundRagDocIds,
+            ragHints,
+            memoryInjectionEnabled,
+            flashcardEnabled,
+            signal: controller.signal,
+            onDelta: handleStreamDelta,
+            onTraceUpdate: handleTraceUpdate,
+            onCompacted: (info) => {
+              setCompactedNotice({
+                sessionId: targetSessionId,
+                coveredCount: info.coveredCount
+              });
             }
-          );
+          });
 
-          if (!response.content.trim()) {
+          if (!agentRes.compacted) {
+            setCompactedNotice((prev) =>
+              prev?.sessionId === targetSessionId ? null : prev
+            );
+          }
+
+          if (!agentRes.content.trim()) {
             throw new LlmServiceError(
               'INVALID_RESPONSE',
               '模型返回了空内容，请点击重试或检查模型配置。'
             );
           }
 
-          rawContent = response.content;
-          isDemoReply = Boolean(response.isDemo);
+          rawContent = agentRes.content;
+          finalToolTrace = agentRes.toolTrace;
+          isDemoReply = Boolean(agentRes.isDemo);
+          if (agentRes.toolsDegraded) {
+            showToast(
+              '当前模型接口不支持 Tool Calling，已自动降级为纯对话模式。',
+              'amber'
+            );
+          }
+          if (finalToolTrace.length > 0) {
+            onStorageMutated?.();
+          }
         }
 
         const draftSnapshot =
@@ -1171,6 +1280,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           isDemo: isDemoReply ? true : undefined,
           ragCitations:
             activeCitations.length > 0 ? activeCitations : undefined,
+          toolTrace: finalToolTrace.length > 0 ? finalToolTrace : undefined,
           createdAt: new Date().toISOString()
         };
 
@@ -1247,10 +1357,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       activeGem,
       clearStreamingDraft,
       commitStoppedPartialDraft,
+      flashcardEnabled,
+      memoryInjectionEnabled,
+      onStorageMutated,
       scheduleStreamingDraftFlush,
-      settings.enableRag,
-      settings.modelConfig,
-      settings.toneConfig
+      searchConfig,
+      sessions,
+      settings,
+      showToast
     ]
   );
 
@@ -2223,6 +2337,153 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     void executeAssistantRequest(targetSession.id, sample.subject, nextMessages);
   };
 
+  const handlePickAgentDemo = (demo: WelcomeAgentDemoItem) => {
+    if (isSendingAny || isCompressingImage || !activeSession) return;
+    if (!searchConfig.agentToolsEnabled && onChangeSearchConfig) {
+      onChangeSearchConfig({ ...searchConfig, agentToolsEnabled: true });
+    }
+    const targetSession = activeSession;
+    const userMsg: StoredChatMessage = {
+      id: generateChatId('msg'),
+      role: 'user',
+      text: demo.promptText,
+      createdAt: new Date().toISOString()
+    };
+    const nextMessages = [...targetSession.messages, userMsg];
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+    setSessions((prev) =>
+      prev.map((session) =>
+        session.id === targetSession.id
+          ? {
+              ...session,
+              subject: demo.subject,
+              title: demo.sessionTitle,
+              messages: nextMessages,
+              updatedAt: userMsg.createdAt
+            }
+          : session
+      )
+    );
+    setComposerNotice(null);
+    void executeAssistantRequest(targetSession.id, demo.subject, nextMessages);
+  };
+
+  const handleUndoToolAction = useCallback(
+    async (msgId: string, entry: AgentToolTraceEntry) => {
+      if (!entry.undoAction || entry.undone || !activeSession) return;
+      const result = await executeToolUndo(entry.undoAction);
+      setSessions((prev) =>
+        prev.map((session) => {
+          if (session.id !== activeSession.id) return session;
+          return {
+            ...session,
+            messages: session.messages.map((m) => {
+              if (m.id !== msgId || !m.toolTrace) return m;
+              return {
+                ...m,
+                toolTrace: m.toolTrace.map((t) =>
+                  t.id === entry.id
+                    ? { ...t, status: 'undone', undone: true }
+                    : t
+                )
+              };
+            })
+          };
+        })
+      );
+      onStorageMutated?.();
+      showToast(result.message, result.ok ? 'emerald' : 'amber');
+    },
+    [activeSession, onStorageMutated, showToast, setSessions]
+  );
+
+  const handleConfirmPluginInstall = useCallback(
+    async (msgId: string, entry: AgentToolTraceEntry) => {
+      if (!entry.pendingInstall || !activeSession) return;
+      const maxBytes = getQuotaLimits(searchConfig.quotaTier).maxPluginJsonBytes;
+      const res = await importDeclarativePluginJson(entry.pendingInstall.rawJson, {
+        maxBytes
+      });
+      if (!res.ok) {
+        showToast(res.error, 'amber');
+        return;
+      }
+      const nextPlugins = await listDeclarativePlugins();
+      onPluginsChanged?.(nextPlugins);
+      onStorageMutated?.();
+
+      setSessions((prev) =>
+        prev.map((session) => {
+          if (session.id !== activeSession.id) return session;
+          return {
+            ...session,
+            messages: session.messages.map((m) => {
+              if (m.id !== msgId || !m.toolTrace) return m;
+              return {
+                ...m,
+                toolTrace: m.toolTrace.map((t) =>
+                  t.id === entry.id
+                    ? {
+                        ...t,
+                        status: 'installed',
+                        summary: `已安全安装插件「${res.plugin.name}」并即时生效。`,
+                        pendingInstall: t.pendingInstall
+                          ? { ...t.pendingInstall, status: 'installed' }
+                          : undefined
+                      }
+                    : t
+                )
+              };
+            })
+          };
+        })
+      );
+      showToast(`已安全安装插件「${res.plugin.name}」，无需刷新立即生效。`, 'emerald');
+    },
+    [
+      activeSession,
+      onPluginsChanged,
+      onStorageMutated,
+      searchConfig.quotaTier,
+      setSessions,
+      showToast
+    ]
+  );
+
+  const handleDismissPluginInstall = useCallback(
+    (msgId: string, entry: AgentToolTraceEntry) => {
+      if (!entry.pendingInstall || !activeSession) return;
+      setSessions((prev) =>
+        prev.map((session) => {
+          if (session.id !== activeSession.id) return session;
+          return {
+            ...session,
+            messages: session.messages.map((m) => {
+              if (m.id !== msgId || !m.toolTrace) return m;
+              return {
+                ...m,
+                toolTrace: m.toolTrace.map((t) =>
+                  t.id === entry.id
+                    ? {
+                        ...t,
+                        status: 'dismissed',
+                        summary: `已取消安装插件「${entry.pendingInstall!.name}」。`,
+                        pendingInstall: t.pendingInstall
+                          ? { ...t.pendingInstall, status: 'dismissed' }
+                          : undefined
+                      }
+                    : t
+                )
+              };
+            })
+          };
+        })
+      );
+    },
+    [activeSession, setSessions]
+  );
+
   const handleRetryLastTurn = () => {
     if (isSendingAny || !activeSession) return;
     if (failedRemedial && failedRemedial.sessionId === activeSession.id) {
@@ -2664,6 +2925,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </div>
         )}
 
+        {/* 二级上下文自动压缩低调状态提示（原聊天记录完整保留） */}
+        {compactedNotice && compactedNotice.sessionId === activeSession.id && (
+          <div
+            data-context-compacted-notice="true"
+            role="status"
+            className="flex items-center justify-between gap-2 rounded-xl border border-ink/10 bg-surface/65 px-3 py-1.5 text-[11px] text-muted"
+          >
+            <span>
+              已自动压缩早期 {compactedNotice.coveredCount} 条上下文以节省 Token（原聊天记录完整保留，防剧透铁律恒生效）。
+            </span>
+            <button
+              type="button"
+              aria-label="关闭压缩提示"
+              onClick={() => setCompactedNotice(null)}
+              className="shrink-0 rounded p-0.5 hover:bg-ink/5 hover:text-ink"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
+
         {/* 空会话欢迎态（若绑定了整卷单题则优先展示题目卡片 + 一键引导） */}
         {activeSession.messages.length === 0 ? (
           examContext ? (
@@ -2774,6 +3056,41 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 ))}
               </div>
             </div>
+            {demoMode && (
+              <div className="space-y-2 pt-1">
+                <p className="px-1 text-xs font-semibold text-muted">
+                  一键体验免 Key 多步 Agent 工具流（真实写库，可刷新保留与一键撤销）：
+                </p>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {WELCOME_AGENT_DEMOS.map((demo) => (
+                    <button
+                      key={demo.id}
+                      type="button"
+                      data-agent-demo-btn={demo.id}
+                      disabled={isSendingAny || isCompressingImage}
+                      onClick={() => handlePickAgentDemo(demo)}
+                      className="group flex min-w-0 flex-col justify-between rounded-2xl border border-accent/25 bg-accent-soft/35 p-3 text-left shadow-sm transition-all hover:border-accent/55 hover:bg-accent-soft/55 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-canvas px-1.5 py-0.5 text-[10px] font-semibold text-accent ring-1 ring-inset ring-accent/20">
+                          <Wrench className="h-2.5 w-2.5" />
+                          {demo.badge}
+                        </span>
+                        <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                          体验 →
+                        </span>
+                      </div>
+                      <h3 className="mt-1.5 text-xs font-semibold text-ink">
+                        {demo.title}
+                      </h3>
+                      <p className="mt-1 text-[11px] leading-snug text-muted">
+                        {demo.description}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
           )
         ) : (
@@ -2830,6 +3147,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         onManualCollectMessage={handleManualCollectMessage}
                         onCreateFlashcard={handleCreateFlashcardFromMessage}
                         onTriggerVariantQuiz={handleTriggerVariantQuizCb}
+                        onNavigateTab={onNavigateTab}
+                        onUndoToolAction={(mId, entry) =>
+                          void handleUndoToolAction(mId, entry)
+                        }
+                        onConfirmPluginInstall={(mId, entry) =>
+                          void handleConfirmPluginInstall(mId, entry)
+                        }
+                        onDismissPluginInstall={handleDismissPluginInstall}
                       />
                     );
 
@@ -2857,6 +3182,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     const streamCitations = activeStreamingDraft.ragCitations ?? [];
                     return (
                       <div className="flex min-w-0 flex-col items-start gap-1.5">
+                        {activeStreamingDraft.toolTrace &&
+                          activeStreamingDraft.toolTrace.length > 0 && (
+                            <AgentToolTraceCard
+                              msgId={activeStreamingDraft.id}
+                              toolTrace={activeStreamingDraft.toolTrace}
+                              onNavigateTab={onNavigateTab}
+                            />
+                          )}
                         <RagCitationsBar
                           msgId={activeStreamingDraft.id}
                           ragCitations={streamCitations}
@@ -3060,6 +3393,31 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <StepForward className="h-3.5 w-3.5 shrink-0 text-accent" />
                 <span>看当前步解析</span>
               </button>
+
+              {onChangeSearchConfig && (
+                <button
+                  type="button"
+                  role="switch"
+                  data-agent-tools-toggle="true"
+                  aria-checked={searchConfig.agentToolsEnabled}
+                  aria-label="切换 Agent 工具开关"
+                  onClick={() =>
+                    onChangeSearchConfig({
+                      ...searchConfig,
+                      agentToolsEnabled: !searchConfig.agentToolsEnabled
+                    })
+                  }
+                  title="开启后 AI 可按需调用 8 个受控工具（检索真题/查错题/制卡/写笔记/记记忆/提议插件）"
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    searchConfig.agentToolsEnabled
+                      ? 'border-accent/35 bg-accent-soft/80 text-accent'
+                      : 'border-ink/15 bg-surface/65 text-muted hover:text-ink'
+                  }`}
+                >
+                  <Wrench className="h-3.5 w-3.5 shrink-0" />
+                  <span>Agent 工具</span>
+                </button>
+              )}
 
               {hasAssistantReply && (
                 <button

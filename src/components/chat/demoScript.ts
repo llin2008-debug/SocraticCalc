@@ -1,7 +1,10 @@
+import { executeAgentToolCall } from '../../lib/agent/toolRegistry';
 import type { QuizOptionKey, VariantQuiz } from '../../lib/prompts/quiz';
 import { READY_FOR_QUIZ_TAG } from '../../lib/prompts/socratic';
 import { LlmServiceError } from '../../services/llm';
+import type { AgentToolTraceEntry } from '../../types/agent';
 import type { SubjectType } from '../../types/rag';
+import type { SearchAndAgentConfig } from '../../types/search';
 import type { TutorToneConfig, TutorTonePreset } from '../../types/settings';
 import type { StoredChatMessage, StoredRagCitation } from './chatStorage';
 
@@ -805,4 +808,223 @@ export async function generateDemoRemedialReply({
 
   const finalReply = `${opener}你误选 **${selectedOption}** 项主要是因为：${wrongReason}\n\n通向正确答案 **${quiz.correctOption}**（${quiz.options[quiz.correctOption]}）的关键思路是：${quiz.correctIdea}\n\n${checkRule}`;
   return streamDemoReplyText(finalReply, signal, onDelta);
+}
+
+export interface WelcomeAgentDemoItem {
+  id: 'agent-review-taylor' | 'agent-note-plugin';
+  badge: string;
+  sessionTitle: string;
+  title: string;
+  description: string;
+  subject: SubjectType;
+  promptText: string;
+}
+
+export const WELCOME_AGENT_DEMOS: ReadonlyArray<WelcomeAgentDemoItem> = [
+  {
+    id: 'agent-review-taylor',
+    badge: 'Agent 演示',
+    sessionTitle: '错题复盘 · 泰勒抽认卡与记忆',
+    title: '查错题 → 建 2 张泰勒卡 → 记记忆',
+    description: '零 Key 真实执行多步受控工具，支持刷新保留与一键撤销。',
+    subject: 'calculus',
+    promptText:
+      '【Agent 演示】请先查一下我的本地错题本，再针对泰勒展开加减项陷阱生成 2 张复习抽认卡，并帮我记一条长期学情记忆。'
+  },
+  {
+    id: 'agent-note-plugin',
+    badge: 'Agent 演示',
+    sessionTitle: '沉淀笔记 · 推荐符号包插件',
+    title: '沉淀学习笔记 → 推荐纯 JSON 插件',
+    description: '写入带标题可检索笔记，并生成待确认安装的声明式插件预览卡。',
+    subject: 'calculus',
+    promptText:
+      '【Agent 演示】请帮我沉淀一份泰勒展开比阶学习笔记到真题库，并推荐一个纯 JSON 高数极限符号包插件供我确认安装。'
+  }
+];
+
+export function matchDemoAgentScenario(
+  text: string
+): 'review-taylor' | 'note-plugin' | null {
+  if (!text) return null;
+  if (
+    /(沉淀.{0,8}笔记|学习笔记|推荐.{0,8}插件|安装.{0,8}插件|符号包)/.test(text)
+  ) {
+    return 'note-plugin';
+  }
+  if (
+    /(查.{0,6}错题|错题本).*(抽认卡|制卡|记忆)|(抽认卡|制卡).*(记忆|泰勒)|【Agent 演示】.*泰勒/.test(
+      text
+    )
+  ) {
+    return 'review-taylor';
+  }
+  return null;
+}
+
+export interface RunDemoAgentTurnParams {
+  scenario: 'review-taylor' | 'note-plugin';
+  sessionId: string;
+  sessionTitle: string;
+  subject: SubjectType;
+  enableRag: boolean;
+  flashcardEnabled: boolean;
+  searchConfig: SearchAndAgentConfig;
+  signal: AbortSignal;
+  onTraceUpdate?: (trace: AgentToolTraceEntry[]) => void;
+  onDelta?: (delta: string, accumulated: string) => void;
+}
+
+/**
+ * AC-6 免 Key 多步 Agent 工具演示剧本：
+ * 真实调用受控工具写入抽认卡、长期记忆或学习笔记，并产出可刷新保留、可一键撤销的工具时间线。
+ */
+export async function runDemoAgentTurn(
+  params: RunDemoAgentTurnParams
+): Promise<{ content: string; toolTrace: AgentToolTraceEntry[] }> {
+  const {
+    scenario,
+    sessionId,
+    sessionTitle,
+    subject,
+    enableRag,
+    flashcardEnabled,
+    searchConfig,
+    signal,
+    onTraceUpdate,
+    onDelta
+  } = params;
+
+  const toolCalls: Array<{ name: string; args: Record<string, unknown> }> =
+    scenario === 'note-plugin'
+      ? [
+          {
+            name: 'create_study_doc',
+            args: {
+              title: '泰勒展开极限比阶速查笔记',
+              subject: 'calculus',
+              tags: ['泰勒展开', '等价无穷小', '极限比阶'],
+              markdown:
+                '遇到加减相消型 $\\frac{0}{0}$ 未定式时，先观察分母最低阶无穷小，再将分子常见初等函数（如 $\\sin x$、$\\ln(1+x)$、$e^x$）麦克劳林展开至与分母同阶，保留皮亚诺余项 $o(x^n)$。\n\n常见三阶展开：$\\sin x = x - \\frac{x^3}{6} + o(x^3)$，$\\tan x = x + \\frac{x^3}{3} + o(x^3)$。'
+            }
+          },
+          {
+            name: 'install_declarative_plugin',
+            args: {
+              pluginJson: JSON.stringify(
+                {
+                  id: 'custom-symbols-taylor-demo',
+                  type: 'symbol-pack',
+                  name: '泰勒极限快捷符号包',
+                  description: '一键插入泰勒展开余项、极限趋近与等价符号',
+                  version: '1.0.0',
+                  enabled: true,
+                  config: {
+                    groupLabel: '极限扩展',
+                    items: [
+                      {
+                        id: 'peano-o',
+                        label: 'o(xⁿ)',
+                        latex: '+ o(x^{})',
+                        title: '皮亚诺余项',
+                        slotOffset: 7
+                      },
+                      {
+                        id: 'sim',
+                        label: '∼',
+                        latex: ' \\sim ',
+                        title: '等价无穷小符号'
+                      }
+                    ]
+                  }
+                },
+                null,
+                2
+              )
+            }
+          }
+        ]
+      : [
+          {
+            name: 'query_mistakes',
+            args: { subject: 'calculus', limit: 5 }
+          },
+          {
+            name: 'create_flashcards',
+            args: {
+              cards: [
+                {
+                  deck: '高数泰勒演示卡组',
+                  subject: 'calculus',
+                  front:
+                    '加减项极限 $\\lim_{x\\to 0}\\frac{\\tan x - \\sin x}{x^3}$ 能否直接把分子两项都等价替换为 $x$？',
+                  back:
+                    '**不能！** 相减主部抵消为 $0$，需展开到 $x^3$ 阶：$\\tan x = x + \\frac{x^3}{3} + o(x^3)$，$\\sin x = x - \\frac{x^3}{6} + o(x^3)$。',
+                  tags: ['泰勒展开', '等价无穷小陷阱']
+                },
+                {
+                  deck: '高数泰勒演示卡组',
+                  subject: 'calculus',
+                  front:
+                    '使用泰勒展开求 $\\frac{0}{0}$ 极限时，如何快速判定应该展开到第几阶？',
+                  back:
+                    '遵循**「上下同阶」原则**：先看分母（或已知非零主部项）的最低幂次 $n$，将分子参与加减抵消的各项展开到 $x^n$ 阶并补写 $+o(x^n)$。',
+                  tags: ['泰勒展开', '极限比阶']
+                }
+              ]
+            }
+          },
+          {
+            name: 'save_learner_memory',
+            args: {
+              kind: 'weakness',
+              topic: '泰勒展开上下同阶判定',
+              insight:
+                '做 $\\frac{0}{0}$ 加减相消极限题时容易过早使用等价无穷小，引导时应先追问分母最低阶数再动手展开。',
+              tags: ['泰勒展开', '极限比阶']
+            }
+          }
+        ];
+
+  const traces: AgentToolTraceEntry[] = [];
+  for (let i = 0; i < toolCalls.length; i += 1) {
+    const call = toolCalls[i];
+    if (signal.aborted) {
+      throw new LlmServiceError('ABORTED', '已取消当前请求。');
+    }
+    const pendingId = `demo_pending_${i}`;
+    traces.push({
+      id: pendingId,
+      toolName: call.name,
+      label: `正在执行 ${call.name}…`,
+      status: 'running',
+      durationMs: 0,
+      summary: '演示模式执行中…',
+      step: i + 1,
+      isDemo: true
+    });
+    onTraceUpdate?.([...traces]);
+    await waitWithAbort(220, signal);
+
+    const exec = await executeAgentToolCall(call.name, JSON.stringify(call.args), {
+      sessionId,
+      sessionTitle,
+      subject,
+      enableRag,
+      flashcardEnabled,
+      searchConfig,
+      signal,
+      step: i + 1
+    });
+    traces[i] = { ...exec.trace, isDemo: true };
+    onTraceUpdate?.([...traces]);
+  }
+
+  const replyText =
+    scenario === 'note-plugin'
+      ? '已为你把**泰勒展开极限比阶速查笔记**沉淀进本地真题库（已自动补齐 `#` / `##` 标题，立即可被 RAG 检索命中，也可以在上方卡片一键撤销）。\n\n同时我提交了一份纯 JSON **「泰勒极限快捷符号包」**插件预览，点击上方卡片的**「确认安装」**即可免刷新生效。\n\n为了检验理解，先试着回答一个小问题：遇到 $\\lim_{x\\to 0}\\frac{x - \\sin x}{x^3}$ 时，为什么我们必须展开到 $x^3$ 而不是 $x$ 阶？'
+      : '我已经按顺序完成了 3 步受控工具操作（均可在上方时间线卡片**查看**或**一键撤销**）：\n\n1. 已同步并查阅本地错题本；\n2. 已为你生成 **2 张泰勒展开复习抽认卡**（可在「抽认卡」页立即复习）；\n3. 已记录一条关于「泰勒展开上下同阶判定」的**长期学情记忆**。\n\n不过防剧透铁律依然生效——趁热打铁，遇到 $\\lim_{x\\to 0}\\frac{\\tan x - \\sin x}{x^3}$ 时，你会先看分母还是分子来决定展开到第几阶？';
+
+  const streamed = await streamDemoReplyText(replyText, signal, onDelta);
+  return { content: streamed, toolTrace: traces };
 }

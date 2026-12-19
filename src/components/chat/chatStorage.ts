@@ -11,6 +11,13 @@ import {
   SOCRATIC_ACTION_TAGS,
   stripReadyForQuizTag
 } from '../../lib/prompts/socratic';
+import type {
+  AgentToolStatus,
+  AgentToolTraceEntry,
+  PendingPluginInstallMeta,
+  ToolUndoAction,
+  ToolViewAction
+} from '../../types/agent';
 import type { ChatMessage, ChatMessageContentPart } from '../../services/llm';
 import type { SubjectType } from '../../types/rag';
 
@@ -53,6 +60,7 @@ export interface StoredChatMessage {
   stopped?: boolean;
   manualCollected?: boolean;
   ragCitations?: StoredRagCitation[];
+  toolTrace?: AgentToolTraceEntry[];
   createdAt: string;
 }
 
@@ -223,6 +231,153 @@ function normalizeRagCitations(raw: unknown): StoredRagCitation[] | undefined {
   return list.length > 0 ? list : undefined;
 }
 
+const ALLOWED_TOOL_STATUSES = new Set<AgentToolStatus>([
+  'running',
+  'success',
+  'error',
+  'pending_confirm',
+  'installed',
+  'dismissed',
+  'undone'
+]);
+
+function normalizeToolUndoAction(raw: unknown): ToolUndoAction | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (
+    obj.type === 'delete_study_doc' &&
+    typeof obj.docId === 'string' &&
+    obj.docId.trim()
+  ) {
+    return {
+      type: 'delete_study_doc',
+      docId: obj.docId.trim(),
+      title: typeof obj.title === 'string' ? obj.title.trim() : undefined
+    };
+  }
+  if (obj.type === 'delete_flashcards' && Array.isArray(obj.cardIds)) {
+    const cardIds = obj.cardIds
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+      .map((id) => id.trim());
+    if (cardIds.length === 0) return undefined;
+    return { type: 'delete_flashcards', cardIds };
+  }
+  if (
+    obj.type === 'delete_memory' &&
+    typeof obj.memoryId === 'string' &&
+    obj.memoryId.trim()
+  ) {
+    return {
+      type: 'delete_memory',
+      memoryId: obj.memoryId.trim(),
+      topic: typeof obj.topic === 'string' ? obj.topic.trim() : undefined
+    };
+  }
+  return undefined;
+}
+
+function normalizeToolViewAction(raw: unknown): ToolViewAction | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (obj.type !== 'open_tab') return undefined;
+  if (
+    obj.tab !== 'rag' &&
+    obj.tab !== 'flashcards' &&
+    obj.tab !== 'memory' &&
+    obj.tab !== 'notebook'
+  ) {
+    return undefined;
+  }
+  const label =
+    typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim() : '查看';
+  return { type: 'open_tab', tab: obj.tab, label };
+}
+
+function normalizePendingPluginInstall(
+  raw: unknown
+): PendingPluginInstallMeta | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const pluginId =
+    typeof obj.pluginId === 'string' ? obj.pluginId.trim() : '';
+  const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+  const rawJson = typeof obj.rawJson === 'string' ? obj.rawJson : '';
+  if (!pluginId || !name || !rawJson) return undefined;
+  const pluginType =
+    obj.pluginType === 'gem' ||
+    obj.pluginType === 'theme' ||
+    obj.pluginType === 'symbol-pack'
+      ? obj.pluginType
+      : 'gem';
+  const status: PendingPluginInstallMeta['status'] =
+    obj.status === 'installed' || obj.status === 'dismissed'
+      ? obj.status
+      : 'pending';
+  return {
+    pluginId,
+    pluginType,
+    name,
+    description:
+      typeof obj.description === 'string' && obj.description.trim()
+        ? obj.description.trim()
+        : undefined,
+    rawJson,
+    byteSize:
+      typeof obj.byteSize === 'number' && Number.isFinite(obj.byteSize)
+        ? Math.max(0, Math.round(obj.byteSize))
+        : rawJson.length,
+    status
+  };
+}
+
+function normalizeToolTrace(raw: unknown): AgentToolTraceEntry[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const list: AgentToolTraceEntry[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const toolName =
+      typeof obj.toolName === 'string' ? obj.toolName.trim() : '';
+    if (!toolName) continue;
+    const statusCandidate =
+      typeof obj.status === 'string' ? (obj.status as AgentToolStatus) : 'success';
+    const status: AgentToolStatus =
+      statusCandidate === 'running'
+        ? 'error'
+        : ALLOWED_TOOL_STATUSES.has(statusCandidate)
+          ? statusCandidate
+          : 'success';
+    list.push({
+      id:
+        typeof obj.id === 'string' && obj.id.trim()
+          ? obj.id.trim()
+          : generateChatId('tr'),
+      toolName,
+      label:
+        typeof obj.label === 'string' && obj.label.trim()
+          ? obj.label.trim()
+          : toolName,
+      status,
+      durationMs:
+        typeof obj.durationMs === 'number' && Number.isFinite(obj.durationMs)
+          ? Math.max(0, Math.round(obj.durationMs))
+          : 0,
+      summary: typeof obj.summary === 'string' ? obj.summary.trim() : '',
+      step:
+        typeof obj.step === 'number' && Number.isFinite(obj.step)
+          ? Math.max(1, Math.round(obj.step))
+          : undefined,
+      isDemo: obj.isDemo === true ? true : undefined,
+      undoAction: normalizeToolUndoAction(obj.undoAction),
+      undone: obj.undone === true ? true : undefined,
+      viewAction: normalizeToolViewAction(obj.viewAction),
+      pendingInstall: normalizePendingPluginInstall(obj.pendingInstall)
+    });
+    if (list.length >= 24) break;
+  }
+  return list.length > 0 ? list : undefined;
+}
+
 function normalizeMessage(raw: unknown): StoredChatMessage | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Record<string, unknown>;
@@ -263,6 +418,7 @@ function normalizeMessage(raw: unknown): StoredChatMessage | null {
     stopped: item.stopped === true ? true : undefined,
     manualCollected: item.manualCollected === true ? true : undefined,
     ragCitations: normalizeRagCitations(item.ragCitations),
+    toolTrace: normalizeToolTrace(item.toolTrace),
     createdAt:
       typeof item.createdAt === 'string' && item.createdAt
         ? item.createdAt
