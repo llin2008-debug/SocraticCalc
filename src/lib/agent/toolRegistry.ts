@@ -30,7 +30,11 @@ import {
   getAllExamChunks,
   loadExamDocumentsAsync
 } from '../rag/examStorage';
-import { DEFAULT_MIN_SCORE, retrieveExamChunks } from '../rag/retriever';
+import {
+  DEFAULT_MIN_SCORE,
+  retrieveExamChunks
+} from '../rag/retriever';
+import { lookupLocalMathTheorems } from '../rag/mathTheorems';
 import {
   getQuotaLimits,
   performWebSearch
@@ -63,7 +67,7 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'search_local_exams',
       description:
-        '检索本地 Markdown 期末真题库与学习笔记（严格遵守防剧透，仅返回考点标签与核心思路提示，遵守当前 RAG 开关与 Gem 绑定文档优先级）。',
+        '检索本地 Markdown 期末真题库与学习笔记，并同步匹配内置高频数理定理速查库（严格遵守防剧透，仅返回考点标签、定理条件与核心思路提示，遵守当前 RAG 开关与 Gem 绑定文档优先级）。',
       parameters: {
         type: 'object',
         properties: {
@@ -119,7 +123,7 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'web_search',
       description:
-        '通过受控无状态 /api/search 检索数学定理定义、论文或背景资料（BYOK 优先，无 Key 走 Wikipedia/arXiv）。',
+        '优先 0ms 匹配内置本科数理高频定理速查库，并通过受控无状态 /api/search 检索数学定理定义、论文或背景资料（BYOK 博查/Tavily 优先，无 Key 走大陆直连 OpenAlex / 精确 arXiv，Wikipedia 低优先级兜底）。',
       parameters: {
         type: 'object',
         properties: {
@@ -452,14 +456,43 @@ export async function executeAgentToolCall(
         hintSummary: h.chunk.hintSummary
       }));
 
+      const localTheorems = lookupLocalMathTheorems(query, 3).map((t) => ({
+        id: t.id,
+        title: t.title,
+        subject: t.subject,
+        statement: t.statement,
+        conditions: t.conditions,
+        commonPitfall: t.commonPitfall
+      }));
+
+      const summaryParts: string[] = [];
+      if (items.length > 0) {
+        summaryParts.push(
+          `命中 ${items.length} 条真题/笔记线索（最高匹配 ${Math.round(items[0].score * 100)}%）`
+        );
+      }
+      if (localTheorems.length > 0) {
+        summaryParts.push(`本地数理定理速查命中 ${localTheorems.length} 条`);
+      }
+
       return finish(
-        { ok: true, count: items.length, items },
+        {
+          ok: true,
+          count: items.length,
+          items,
+          ...(localTheorems.length > 0
+            ? {
+                localTheorems,
+                note: '已附带权威「本地数理定理速查」条目；回答具体解题仍严守 AC-2 防剧透铁律。'
+              }
+            : {})
+        },
         {
           status: 'success',
           summary:
-            items.length > 0
-              ? `命中 ${items.length} 条真题/笔记线索（最高匹配 ${Math.round(items[0].score * 100)}%）`
-              : '未命中高相关真题或学习笔记。',
+            summaryParts.length > 0
+              ? summaryParts.join('，')
+              : '未命中高相关真题、学习笔记或本地定理。',
           viewAction: { type: 'open_tab', tab: 'rag', label: '查看真题库' }
         }
       );
@@ -564,18 +597,44 @@ export async function executeAgentToolCall(
         typeof args.limit === 'number'
           ? Math.max(1, Math.min(10, Math.round(args.limit)))
           : 5;
+      const localTheorems = lookupLocalMathTheorems(query, 3).map((t) => ({
+        id: t.id,
+        title: t.title,
+        subject: t.subject,
+        statement: t.statement,
+        conditions: t.conditions,
+        commonPitfall: t.commonPitfall
+      }));
       const res = await performWebSearch({
         query,
         config: ctx.searchConfig,
         limit,
         signal: ctx.signal
       });
-      return finish(res, {
-        status: res.fallback === 'local_only' ? 'error' : 'success',
-        summary:
-          res.fallback === 'local_only'
-            ? res.warning || '联网搜索超时或不可达，已降级本地模式。'
-            : `通过 ${res.provider} 检索到 ${res.results.length} 条参考结果。`
+      const hasLocalHits = localTheorems.length > 0;
+      const isLocalOnly = res.fallback === 'local_only';
+      const payload = hasLocalHits
+        ? {
+            ...res,
+            localTheorems,
+            note: '已优先匹配权威「本地数理定理速查」条目，请核对定理前提条件后再作引导。'
+          }
+        : res;
+
+      let summaryText: string;
+      if (isLocalOnly && hasLocalHits) {
+        summaryText = `本地定理速查命中 ${localTheorems.length} 条（联网源暂不可达，已自动兜底）。`;
+      } else if (isLocalOnly) {
+        summaryText = res.warning || '联网搜索超时或不可达，已降级本地模式。';
+      } else if (hasLocalHits) {
+        summaryText = `本地定理速查命中 ${localTheorems.length} 条，并通过 ${res.provider} 检索到 ${res.results.length} 条参考结果。`;
+      } else {
+        summaryText = `通过 ${res.provider} 检索到 ${res.results.length} 条参考结果。`;
+      }
+
+      return finish(payload, {
+        status: isLocalOnly && !hasLocalHits ? 'error' : 'success',
+        summary: summaryText
       });
     }
 

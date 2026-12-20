@@ -12,6 +12,8 @@ import {
   Layers,
   Lightbulb,
   Loader2,
+  Pencil,
+  RotateCcw,
   StepForward,
   ZoomIn
 } from 'lucide-react';
@@ -167,6 +169,11 @@ export interface ChatMessageItemProps {
   msg: StoredChatMessage;
   isRagExpanded: boolean;
   isCopied: boolean;
+  isLastAssistantMessage?: boolean;
+  isRegenerateDisabled?: boolean;
+  isEditDisabled?: boolean;
+  isEditing?: boolean;
+  editingDraft?: string;
   quizReady: boolean;
   isQuizGenerating: boolean;
   isQuizTriggerDisabled: boolean;
@@ -184,6 +191,11 @@ export interface ChatMessageItemProps {
   onCopyMessage: (msg: StoredChatMessage) => void;
   onManualCollectMessage: (msg: StoredChatMessage) => void;
   onCreateFlashcard?: (msg: StoredChatMessage) => void;
+  onRegenerateAssistantMessage?: (msg: StoredChatMessage) => void;
+  onStartEditUserMessage?: (msg: StoredChatMessage) => void;
+  onChangeEditingDraft?: (value: string) => void;
+  onCancelEditUserMessage?: () => void;
+  onConfirmEditUserMessage?: (msg: StoredChatMessage) => void;
   onTriggerVariantQuiz: () => void;
   onNavigateTab?: (tab: 'rag' | 'flashcards' | 'memory' | 'notebook') => void;
   onUndoToolAction?: (msgId: string, entry: AgentToolTraceEntry) => void;
@@ -196,6 +208,11 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     msg,
     isRagExpanded,
     isCopied,
+    isLastAssistantMessage = false,
+    isRegenerateDisabled = false,
+    isEditDisabled = false,
+    isEditing = false,
+    editingDraft = '',
     quizReady,
     isQuizGenerating,
     isQuizTriggerDisabled,
@@ -213,6 +230,11 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     onCopyMessage,
     onManualCollectMessage,
     onCreateFlashcard,
+    onRegenerateAssistantMessage,
+    onStartEditUserMessage,
+    onChangeEditingDraft,
+    onCancelEditUserMessage,
+    onConfirmEditUserMessage,
     onTriggerVariantQuiz,
     onNavigateTab,
     onUndoToolAction,
@@ -239,8 +261,11 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
             ? '请仅演示当前卡住的这一小步，下一步交给我自己来算。'
             : '';
 
+      const canSubmitEdit =
+        Boolean(editingDraft.trim()) || Boolean(resolvedImageUrl || msg.assetId || msg.imageDataUrl);
+
       return (
-        <div className="flex min-w-0 justify-end">
+        <div className="flex min-w-0 flex-col items-end gap-1">
           <div className="min-w-0 max-w-[90%] rounded-2xl rounded-tr-md border border-accent/25 bg-accent-soft/80 px-3.5 py-2.5 text-ink shadow-sm sm:max-w-[82%]">
             {actionLabel && (
               <div className="mb-1.5 flex items-center gap-1.5">
@@ -286,7 +311,51 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               </p>
             )}
 
-            {msg.text.trim() ? (
+            {isEditing ? (
+              <div className="min-w-[220px] space-y-2 sm:min-w-[320px]">
+                <textarea
+                  value={editingDraft}
+                  onChange={(e) => onChangeEditingDraft?.(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onCancelEditUserMessage?.();
+                      return;
+                    }
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && canSubmitEdit) {
+                      e.preventDefault();
+                      onConfirmEditUserMessage?.(msg);
+                    }
+                  }}
+                  rows={3}
+                  autoFocus
+                  data-edit-message-textarea="true"
+                  aria-label="编辑用户消息"
+                  placeholder="修改提问内容后保存并重发（将截断后续旧轮次）"
+                  className="w-full resize-y rounded-xl border border-accent/40 bg-canvas px-2.5 py-2 text-xs leading-6 text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
+                />
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onCancelEditUserMessage?.()}
+                    className="rounded-lg border border-ink/15 bg-canvas px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    data-edit-message-confirm="true"
+                    disabled={!canSubmitEdit}
+                    onClick={() => onConfirmEditUserMessage?.(msg)}
+                    className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    保存并重发
+                  </button>
+                </div>
+              </div>
+            ) : msg.text.trim() ? (
               <MathMarkdown
                 content={msg.text}
                 className="text-ink"
@@ -301,6 +370,23 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               </p>
             ) : null}
           </div>
+
+          {!isEditing && onStartEditUserMessage && (
+            <div className="flex items-center justify-end pr-0.5">
+              <button
+                type="button"
+                data-edit-message-btn="true"
+                disabled={isEditDisabled}
+                aria-label="编辑并重发该消息"
+                title="编辑此消息并重新生成后续回复"
+                onClick={() => onStartEditUserMessage(msg)}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-ink/5 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Pencil className="h-3 w-3 shrink-0" />
+                <span>编辑</span>
+              </button>
+            </div>
+          )}
         </div>
       );
     }
@@ -476,7 +562,22 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
             </div>
           )}
 
-          <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t border-ink/10 pt-2">
+          <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-ink/10 pt-2">
+            {isLastAssistantMessage && onRegenerateAssistantMessage && (
+              <button
+                type="button"
+                data-regenerate-message-btn="true"
+                disabled={isRegenerateDisabled}
+                aria-label="重新生成回复"
+                title="按当前模型设置与导师策略重新生成此回复"
+                onClick={() => onRegenerateAssistantMessage(msg)}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-accent-soft/70 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>重新生成</span>
+              </button>
+            )}
+
             <button
               type="button"
               aria-label="复制含 LaTeX 的 Markdown 原文"

@@ -314,6 +314,7 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();

@@ -104,6 +104,7 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
   useEffect(() => {
     if (!artifact) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
         onClose();
       }
@@ -250,6 +251,7 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
       <div
         role="dialog"
         aria-modal="true"
+        data-canvas-modal="true"
         aria-label={artifact.title}
         className="fixed inset-0 z-50 flex flex-col bg-canvas"
       >
@@ -273,6 +275,7 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
     <div
       role="dialog"
       aria-modal="true"
+      data-canvas-modal="true"
       aria-label={artifact.title}
       className="fixed inset-0 z-40 flex flex-col justify-end"
     >

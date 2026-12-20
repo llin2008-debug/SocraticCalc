@@ -217,7 +217,7 @@ function socraticChatProxyPlugin(): Plugin {
               provider: 'none',
               results: [],
               fallback: 'local_only',
-              warning: '联网搜索暂不可用，已降级为仅本地真题库模式。'
+              warning: '联网搜索暂不可用，已降级为仅本地定理库与真题库模式。'
             });
           }
           return;

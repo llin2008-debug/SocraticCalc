@@ -1007,8 +1007,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </div>
               </div>
-              <p className="text-[10px] leading-relaxed text-muted">
-                无 Key 或 BYOK 超时时自动并行查询 Wikipedia（中文优先）与 arXiv，最长 4 秒兜底降级为仅本地真题库，绝不报错中断。
+              <p
+                data-cn-search-hint="true"
+                className="text-[10px] leading-relaxed text-muted"
+              >
+                中国大陆网络推荐配置博查（Bocha）API Key；未配置时自动优先命中本地高频定理库 + 大陆直连学术源（OpenAlex / arXiv），最长 4 秒兜底降级为仅本地模式，绝不报错中断。
               </p>
             </div>
           </section>

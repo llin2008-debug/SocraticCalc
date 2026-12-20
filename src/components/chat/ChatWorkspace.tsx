@@ -142,11 +142,13 @@ import { PostSolveReviewCard } from './PostSolveReviewCard';
 import { FlashcardCreateModal } from '../plugins/FlashcardCreateModal';
 import { buildPostSolveReviewSummary } from '../../lib/chat/reviewSummary';
 import {
-  compressImageFile,
   extractImageFileFromClipboard,
-  formatByteSize,
-  type CompressedImageResult
+  formatByteSize
 } from './imageUtils';
+import {
+  compressImageFile,
+  type CompressedImageData
+} from '../../lib/media/imageCompress';
 import { SessionDrawer } from './SessionDrawer';
 import {
   computeMathTemplateInsertion,
@@ -287,7 +289,12 @@ interface StreamingDraftState {
   relatedExamTitle?: string;
 }
 
-type AbortReason = 'user_stop' | 'session_switch' | 'session_delete' | 'unmount';
+type AbortReason =
+  | 'user_stop'
+  | 'session_switch'
+  | 'session_delete'
+  | 'unmount'
+  | 'regenerate';
 
 const AUTO_TITLE_MAX_CHARS = 14;
 
@@ -829,9 +836,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   }>({ src: null, assetId: null });
 
   const [inputText, setInputText] = useState('');
-  const [pendingImage, setPendingImage] = useState<CompressedImageResult | null>(null);
+  const [pendingImage, setPendingImage] = useState<CompressedImageData | null>(null);
   const [isCompressingImage, setIsCompressingImage] = useState(false);
   const [composerNotice, setComposerNotice] = useState<string | null>(null);
+  const [isDragOverComposer, setIsDragOverComposer] = useState(false);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
 
   const [sendingSessionId, setSendingSessionId] = useState<string | null>(null);
   const [requestKind, setRequestKind] = useState<
@@ -903,6 +913,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const firstImageMsgWrapperRef = useRef<HTMLDivElement | null>(null);
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const gemMenuRef = useRef<HTMLDivElement | null>(null);
+  const dragCounterRef = useRef(0);
 
   const showToast = useCallback(
     (text: string, tone: 'emerald' | 'amber' = 'emerald') => {
@@ -1046,6 +1057,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setComposerNotice(null);
       setActiveCanvas(null);
       setCanvasFullscreen(false);
+      setEditingMsgId(null);
+      setEditingDraft('');
+      setIsDragOverComposer(false);
+      dragCounterRef.current = 0;
     }
   }, [activeSessionId]);
 
@@ -1348,6 +1363,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setHeaderMenuOpen(false);
       setGemMenuOpen(false);
       setLightboxState({ src: null, assetId: null });
+      setEditingMsgId(null);
+      setEditingDraft('');
+      setIsDragOverComposer(false);
+      dragCounterRef.current = 0;
       if (typeof window !== 'undefined') {
         const vk = (
           window as unknown as { mathVirtualKeyboard?: { hide?: () => void } }
@@ -2678,26 +2697,45 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     [showToast]
   );
 
-  const handleImageFile = useCallback(async (file: File) => {
-    setComposerNotice(null);
-    setIsCompressingImage(true);
-    try {
-      const compressed = await compressImageFile(file);
-      setPendingImage(compressed);
-    } catch (error) {
-      setComposerNotice(
-        error instanceof Error ? error.message : '图片处理失败，请重试。'
-      );
-    } finally {
-      setIsCompressingImage(false);
-    }
-  }, []);
+  const handleImageFile = useCallback(
+    async (file: File, source: 'upload' | 'paste' | 'drop' = 'upload') => {
+      setComposerNotice(null);
+      setIsCompressingImage(true);
+      try {
+        const compressed = await compressImageFile(file);
+        setPendingImage(compressed);
+        const sizeLabel = formatByteSize(compressed.compressedBytes);
+        if (source === 'paste') {
+          showToast(
+            compressed.passthrough
+              ? `已粘贴截图（原图无损 ${sizeLabel}）`
+              : `已粘贴截图（优化至 ${sizeLabel}）`,
+            'emerald'
+          );
+        } else if (source === 'drop') {
+          showToast(
+            compressed.passthrough
+              ? `已拖入图片（原图无损 ${sizeLabel}）`
+              : `已拖入图片（优化至 ${sizeLabel}）`,
+            'emerald'
+          );
+        }
+      } catch (error) {
+        setComposerNotice(
+          error instanceof Error ? error.message : '图片处理失败，请重试。'
+        );
+      } finally {
+        setIsCompressingImage(false);
+      }
+    },
+    [showToast]
+  );
 
   const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (file) {
-      void handleImageFile(file);
+      void handleImageFile(file, 'upload');
     }
   };
 
@@ -2705,7 +2743,48 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const imageFile = extractImageFileFromClipboard(event.clipboardData);
     if (!imageFile) return;
     event.preventDefault();
-    void handleImageFile(imageFile);
+    void handleImageFile(imageFile, 'paste');
+  };
+
+  const handleComposerDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragCounterRef.current += 1;
+    setIsDragOverComposer(true);
+  };
+
+  const handleComposerDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleComposerDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) {
+      setIsDragOverComposer(false);
+    }
+  };
+
+  const handleComposerDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    dragCounterRef.current = 0;
+    setIsDragOverComposer(false);
+    if (isSendingAny || isCompressingImage) return;
+
+    const files = Array.from(event.dataTransfer.files ?? []);
+    const imageFile = files.find((f) => f.type.startsWith('image/'));
+    if (!imageFile) {
+      setComposerNotice('拖入的文件不是图片，请选择 PNG / JPG / WebP 等题目截图。');
+      return;
+    }
+    void handleImageFile(imageFile, 'drop');
   };
 
   const handleSendMessage = async () => {
@@ -3078,6 +3157,216 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   }, [activeSession, showToast]);
 
+  const handleRegenerateAssistantMessage = useCallback(
+    (targetMsg: StoredChatMessage) => {
+      if (!activeSession || targetMsg.role !== 'assistant' || isSendingAny) return;
+
+      const targetSession = activeSession;
+      const targetIdx = targetSession.messages.findIndex(
+        (m) => m.id === targetMsg.id
+      );
+      if (targetIdx === -1) return;
+
+      if (requestAbortRef.current) {
+        abortActiveRequest('regenerate');
+      }
+
+      const nextMessages = targetSession.messages.slice(0, targetIdx);
+      const removedMessages = targetSession.messages.slice(targetIdx);
+      const removedCanvasIds = new Set(
+        removedMessages.flatMap((m) =>
+          (m.toolTrace ?? [])
+            .map((t) => t.canvasArtifact?.artifactId)
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      if (activeCanvas && removedCanvasIds.has(activeCanvas.artifactId)) {
+        setActiveCanvas(null);
+        setCanvasFullscreen(false);
+      }
+
+      clearCompactionCache(targetSession.id);
+      setCompactedNotice((prev) =>
+        prev?.sessionId === targetSession.id ? null : prev
+      );
+      setEditingMsgId(null);
+      setEditingDraft('');
+
+      const shouldKeepQuiz = Boolean(
+        targetSession.quizState?.anchorMessageId &&
+          nextMessages.some((m) => m.id === targetSession.quizState!.anchorMessageId)
+      );
+      if (!shouldKeepQuiz && targetSession.quizState) {
+        lockedQuizSessionsRef.current.delete(targetSession.id);
+      }
+
+      const nowIso = new Date().toISOString();
+      shouldAutoScrollRef.current = true;
+      setShowScrollToBottom(false);
+
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === targetSession.id
+            ? {
+                ...session,
+                messages: nextMessages,
+                quizState: shouldKeepQuiz ? session.quizState : undefined,
+                updatedAt: nowIso
+              }
+            : session
+        )
+      );
+
+      // 末尾为定向纠偏回复且存在有效变式题作答态时，重跑定向纠偏
+      if (
+        targetMsg.isRemedial &&
+        targetSession.quizState?.quiz &&
+        targetSession.quizState.selectedOption
+      ) {
+        void executeRemedialRequest(
+          targetSession.id,
+          targetSession.subject,
+          targetSession.quizState.quiz,
+          targetSession.quizState.selectedOption
+        );
+        return;
+      }
+
+      if (nextMessages.length === 0) return;
+
+      void executeAssistantRequest(
+        targetSession.id,
+        targetSession.subject,
+        nextMessages,
+        targetSession.ragContext
+      );
+    },
+    [
+      abortActiveRequest,
+      activeCanvas,
+      activeSession,
+      executeAssistantRequest,
+      executeRemedialRequest,
+      isSendingAny,
+      setSessions
+    ]
+  );
+
+  const handleStartEditUserMessage = useCallback(
+    (targetMsg: StoredChatMessage) => {
+      if (isSendingAny || targetMsg.role !== 'user') return;
+      setEditingMsgId(targetMsg.id);
+      setEditingDraft(targetMsg.text);
+    },
+    [isSendingAny]
+  );
+
+  const handleCancelEditUserMessage = useCallback(() => {
+    setEditingMsgId(null);
+    setEditingDraft('');
+  }, []);
+
+  const handleConfirmEditUserMessage = useCallback(
+    (targetMsg: StoredChatMessage) => {
+      if (!activeSession || targetMsg.role !== 'user' || isSendingAny) return;
+      const trimmedDraft = editingDraft.trim();
+      const hasAttachment = Boolean(targetMsg.assetId || targetMsg.imageDataUrl);
+      if (!trimmedDraft && !hasAttachment) return;
+
+      const targetSession = activeSession;
+      const targetIdx = targetSession.messages.findIndex(
+        (m) => m.id === targetMsg.id
+      );
+      if (targetIdx === -1) return;
+
+      if (requestAbortRef.current) {
+        abortActiveRequest('regenerate');
+      }
+
+      const nowIso = new Date().toISOString();
+      const updatedUserMsg: StoredChatMessage = {
+        ...targetMsg,
+        text: trimmedDraft,
+        createdAt: nowIso
+      };
+      const nextMessages = [
+        ...targetSession.messages.slice(0, targetIdx),
+        updatedUserMsg
+      ];
+      const removedMessages = targetSession.messages.slice(targetIdx + 1);
+      const removedCanvasIds = new Set(
+        removedMessages.flatMap((m) =>
+          (m.toolTrace ?? [])
+            .map((t) => t.canvasArtifact?.artifactId)
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+      if (activeCanvas && removedCanvasIds.has(activeCanvas.artifactId)) {
+        setActiveCanvas(null);
+        setCanvasFullscreen(false);
+      }
+
+      clearCompactionCache(targetSession.id);
+      setCompactedNotice((prev) =>
+        prev?.sessionId === targetSession.id ? null : prev
+      );
+
+      const shouldKeepQuiz = Boolean(
+        targetSession.quizState?.anchorMessageId &&
+          nextMessages.some((m) => m.id === targetSession.quizState!.anchorMessageId)
+      );
+      if (!shouldKeepQuiz && targetSession.quizState) {
+        lockedQuizSessionsRef.current.delete(targetSession.id);
+      }
+
+      // 编辑的是首条用户提问时，清空旧 ragContext 以便按新题干重新检索真题
+      const isEditingFirstUserMsg =
+        targetSession.messages.findIndex((m) => m.role === 'user') === targetIdx;
+      const nextRagContext = isEditingFirstUserMsg
+        ? undefined
+        : targetSession.ragContext;
+      const nextRelatedExamTitle = isEditingFirstUserMsg
+        ? undefined
+        : targetSession.relatedExamTitle;
+
+      setEditingMsgId(null);
+      setEditingDraft('');
+      shouldAutoScrollRef.current = true;
+      setShowScrollToBottom(false);
+
+      setSessions((prev) =>
+        prev.map((session) =>
+          session.id === targetSession.id
+            ? {
+                ...session,
+                messages: nextMessages,
+                quizState: shouldKeepQuiz ? session.quizState : undefined,
+                ragContext: nextRagContext,
+                relatedExamTitle: nextRelatedExamTitle,
+                updatedAt: nowIso
+              }
+            : session
+        )
+      );
+
+      void executeAssistantRequest(
+        targetSession.id,
+        targetSession.subject,
+        nextMessages,
+        nextRagContext
+      );
+    },
+    [
+      abortActiveRequest,
+      activeCanvas,
+      activeSession,
+      editingDraft,
+      executeAssistantRequest,
+      isSendingAny,
+      setSessions
+    ]
+  );
+
   const handleToggleRagExpand = useCallback((msgId: string) => {
     setExpandedRagMsgIds((prev) => ({
       ...prev,
@@ -3292,6 +3581,88 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   }, [inputText, slashDismissed]);
 
   const slashMenuOpen = slashMatches.length > 0;
+
+  // 轻量不冲突快捷键（严格遵守 isVisible 后台守卫与高层弹窗隔离）
+  useEffect(() => {
+    if (!isVisible) return;
+    const onGlobalKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || isComposingRef.current) return;
+
+      const hasBlockingModal =
+        drawerOpen ||
+        Boolean(lightboxState.src || lightboxState.assetId) ||
+        Boolean(flashcardDraft) ||
+        Boolean(
+          document.querySelector(
+            '[role="dialog"][aria-modal="true"]:not([data-canvas-modal="true"])'
+          )
+        );
+      if (hasBlockingModal) return;
+
+      const isShiftM =
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'm';
+
+      if (isShiftM) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSymbolBarOpen((prev) => !prev);
+        return;
+      }
+
+      if (event.key !== 'Escape') return;
+
+      if (editingMsgId !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        setEditingMsgId(null);
+        setEditingDraft('');
+        return;
+      }
+      if (symbolBarOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSymbolBarOpen(false);
+        return;
+      }
+      if (slashMenuOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSlashDismissed(true);
+        return;
+      }
+      if (headerMenuOpen || gemMenuOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setHeaderMenuOpen(false);
+        setGemMenuOpen(false);
+        return;
+      }
+      if (activeCanvas) {
+        event.preventDefault();
+        event.stopPropagation();
+        setActiveCanvas(null);
+        setCanvasFullscreen(false);
+      }
+    };
+
+    window.addEventListener('keydown', onGlobalKeyDown, true);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown, true);
+  }, [
+    activeCanvas,
+    drawerOpen,
+    editingMsgId,
+    flashcardDraft,
+    gemMenuOpen,
+    headerMenuOpen,
+    isVisible,
+    lightboxState.assetId,
+    lightboxState.src,
+    slashMenuOpen,
+    symbolBarOpen
+  ]);
 
   const handleSelectSlashCommand = useCallback(
     (cmd: SlashCommandItem) => {
@@ -3880,6 +4251,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   </div>
                 ) : null;
 
+              let lastAssistantMsgId: string | null = null;
+              for (let i = activeSession.messages.length - 1; i >= 0; i -= 1) {
+                if (activeSession.messages[i].role === 'assistant') {
+                  lastAssistantMsgId = activeSession.messages[i].id;
+                  break;
+                }
+              }
+
               return (
                 <>
                   {activeSession.messages.map((msg) => {
@@ -3887,12 +4266,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       anchorMatched &&
                       activeQuizState?.anchorMessageId === msg.id;
                     const isFirstImgTarget = msg.id === firstImageMsgId;
+                    const isLastAssistantMsg =
+                      !activeStreamingDraft &&
+                      msg.role === 'assistant' &&
+                      msg.id === lastAssistantMsgId;
 
                     const msgNode = (
                       <ChatMessageItem
                         msg={msg}
                         isRagExpanded={Boolean(expandedRagMsgIds[msg.id])}
                         isCopied={copiedMsgId === msg.id}
+                        isLastAssistantMessage={isLastAssistantMsg}
+                        isRegenerateDisabled={isSendingAny || isCompressingImage}
+                        isEditDisabled={isSendingAny || isCompressingImage}
+                        isEditing={editingMsgId === msg.id}
+                        editingDraft={editingMsgId === msg.id ? editingDraft : ''}
                         quizReady={activeQuizState?.status === 'ready'}
                         isQuizGenerating={isQuizGeneratingForActive}
                         isQuizTriggerDisabled={quizTriggerDisabled}
@@ -3910,6 +4298,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         onCopyMessage={handleCopyMessageCb}
                         onManualCollectMessage={handleManualCollectMessage}
                         onCreateFlashcard={handleCreateFlashcardFromMessage}
+                        onRegenerateAssistantMessage={handleRegenerateAssistantMessage}
+                        onStartEditUserMessage={handleStartEditUserMessage}
+                        onChangeEditingDraft={setEditingDraft}
+                        onCancelEditUserMessage={handleCancelEditUserMessage}
+                        onConfirmEditUserMessage={handleConfirmEditUserMessage}
                         onTriggerVariantQuiz={handleTriggerVariantQuizCb}
                         onNavigateTab={onNavigateTab}
                         onUndoToolAction={(mId, entry) =>
@@ -4260,8 +4653,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         已就绪 · 可直接点发送或补充说明
                       </p>
                       <p className="text-[11px] text-muted">
-                        {pendingImage.width}×{pendingImage.height} · 约{' '}
-                        {formatByteSize(pendingImage.approxBytes)}（JPEG 已压缩）
+                        {pendingImage.width > 0 && pendingImage.height > 0
+                          ? `${pendingImage.width}×${pendingImage.height} · `
+                          : ''}
+                        约 {formatByteSize(pendingImage.compressedBytes)}
+                        {pendingImage.passthrough ? '（原图无损保留）' : '（JPEG 智能压缩）'}
                       </p>
                     </div>
                     <button
@@ -4360,10 +4756,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </React.Suspense>
           )}
 
-          {/* 上文下键两层全宽主输入卡片（消除多行输入左右留白） */}
+          {/* 上文下键两层全宽主输入卡片（消除多行输入左右留白，支持拖拽图片高亮） */}
           <div
             data-composer-card="true"
-            className="flex flex-col rounded-2xl border border-ink/15 bg-surface/80 transition-colors focus-within:border-accent focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/15"
+            onDragEnter={handleComposerDragEnter}
+            onDragOver={handleComposerDragOver}
+            onDragLeave={handleComposerDragLeave}
+            onDrop={handleComposerDrop}
+            className={`flex flex-col rounded-2xl border transition-colors ${
+              isDragOverComposer
+                ? 'border-dashed border-accent bg-accent-soft/35 ring-2 ring-accent/20'
+                : 'border-ink/15 bg-surface/80 focus-within:border-accent focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/15'
+            }`}
           >
             {/* 卡内嵌 KaTeX 实时预览条（MathLive 打开时自动隐藏，不干涉外侧提示条与弹窗） */}
             {composerFormulaPreview && (
@@ -4466,7 +4870,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <button
                   type="button"
                   aria-label="上传题目截图"
-                  title="上传题目图片（也支持 Ctrl+V 粘贴截图）"
+                  title="上传题目图片（支持 Ctrl+V 粘贴截图或拖拽入框）"
                   disabled={isCompressingImage || isSendingAny}
                   onClick={() => fileInputRef.current?.click()}
                   className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:w-9"
@@ -4480,7 +4884,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   tabIndex={-1}
                   aria-label={symbolBarOpen ? '收起公式编辑器' : '打开公式编辑器'}
                   aria-expanded={symbolBarOpen}
-                  title={symbolBarOpen ? '收起公式编辑器' : '打开 MathLive 所见即所得公式编辑器'}
+                  title={
+                    symbolBarOpen
+                      ? '收起公式编辑器（Ctrl+Shift+M）'
+                      : '打开 MathLive 所见即所得公式编辑器（Ctrl+Shift+M）'
+                  }
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={handleToggleSymbolBar}
                   className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors sm:h-9 sm:w-9 ${

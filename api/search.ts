@@ -1,14 +1,17 @@
 import type { IncomingMessage } from 'node:http';
+import { translateMathQueryForAcademicSearch } from '../src/lib/search/cnMathTerms';
 
 const MAX_BODY_BYTES = 256 * 1024;
 const BYOK_TIMEOUT_MS = 10_000;
 const OPEN_SOURCE_TIMEOUT_MS = 4_000;
+const WIKI_TIMEOUT_MS = 1_500;
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 10;
 
 const ALLOWED_SEARCH_HOSTS = new Set<string>([
   'api.bochaai.com',
   'api.tavily.com',
+  'api.openalex.org',
   'zh.wikipedia.org',
   'en.wikipedia.org',
   'export.arxiv.org'
@@ -269,9 +272,134 @@ async function searchWithTavily(
   return results;
 }
 
+const ARXIV_STOPWORDS = new Set<string>([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'of',
+  'in',
+  'on',
+  'to',
+  'by',
+  'law',
+  'rule',
+  'theorem',
+  'formula',
+  'method'
+]);
+
+/**
+ * 安全还原 OpenAlex abstract_inverted_index 倒排索引摘要（限制位置上界防畸形数据）
+ */
+export function reconstructOpenAlexAbstract(
+  invertedIndex: unknown,
+  maxChars = 240
+): string {
+  if (!invertedIndex || typeof invertedIndex !== 'object' || Array.isArray(invertedIndex)) {
+    return '';
+  }
+
+  const maxPos = 180;
+  const wordMap = new Map<number, string>();
+  const entries = Object.entries(invertedIndex as Record<string, unknown>);
+
+  for (const [word, positions] of entries) {
+    if (!word || !Array.isArray(positions)) continue;
+    for (const rawPos of positions) {
+      if (typeof rawPos !== 'number' || !Number.isInteger(rawPos)) continue;
+      if (rawPos < 0 || rawPos > maxPos) continue;
+      if (!wordMap.has(rawPos)) {
+        wordMap.set(rawPos, word);
+      }
+    }
+  }
+
+  if (wordMap.size === 0) return '';
+  const ordered = Array.from(wordMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, w]) => w);
+  const joined = ordered.join(' ').replace(/\s+/g, ' ').trim();
+  if (joined.length <= maxChars) return joined;
+  return `${joined.slice(0, maxChars).trimEnd()}...`;
+}
+
+async function searchOpenAlex(
+  academicQuery: string,
+  limit: number,
+  timeoutMs = OPEN_SOURCE_TIMEOUT_MS
+): Promise<SearchResultEntry[]> {
+  const perPage = Math.max(1, Math.min(5, limit));
+  const url = `https://api.openalex.org/works?search=${encodeURIComponent(academicQuery)}&per-page=${perPage}`;
+
+  const response = await fetchWithTimeout(
+    url,
+    {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'SocraticCalc/2.0 (Educational Math Assistant)'
+      }
+    },
+    timeoutMs
+  );
+
+  if (!response.ok) {
+    throw new Error(`OpenAlex HTTP ${response.status}`);
+  }
+
+  const data = (await response.json()) as Record<string, unknown>;
+  const rawList = Array.isArray(data.results) ? data.results : [];
+  const results: SearchResultEntry[] = [];
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const rawTitle =
+      typeof obj.display_name === 'string'
+        ? obj.display_name
+        : typeof obj.title === 'string'
+          ? obj.title
+          : '';
+    const year =
+      typeof obj.publication_year === 'number' && Number.isFinite(obj.publication_year)
+        ? obj.publication_year
+        : undefined;
+    const abstractText = reconstructOpenAlexAbstract(obj.abstract_inverted_index, 240);
+    const primaryLocation =
+      obj.primary_location && typeof obj.primary_location === 'object'
+        ? (obj.primary_location as Record<string, unknown>)
+        : null;
+    const landingUrl =
+      typeof primaryLocation?.landing_page_url === 'string'
+        ? primaryLocation.landing_page_url
+        : typeof obj.doi === 'string'
+          ? obj.doi
+          : typeof obj.id === 'string'
+            ? obj.id
+            : '';
+
+    const displayTitle = year ? `${rawTitle} (${year})` : rawTitle;
+    const normalized = sanitizeResultEntry({
+      title: displayTitle,
+      snippet: abstractText || 'OpenAlex 学术文献参考',
+      url: landingUrl
+    });
+
+    if (normalized) {
+      results.push(normalized);
+    }
+    if (results.length >= limit) break;
+  }
+
+  return results;
+}
+
 async function searchWikipedia(
   query: string,
-  limit: number
+  limit: number,
+  timeoutMs = WIKI_TIMEOUT_MS
 ): Promise<SearchResultEntry[]> {
   const hasChinese = /[\u4e00-\u9fff]/.test(query);
   const host = hasChinese ? 'zh.wikipedia.org' : 'en.wikipedia.org';
@@ -286,7 +414,7 @@ async function searchWikipedia(
         'User-Agent': 'SocraticCalc/2.0 (Educational Math Assistant)'
       }
     },
-    OPEN_SOURCE_TIMEOUT_MS
+    timeoutMs
   );
 
   if (!response.ok) {
@@ -323,11 +451,46 @@ async function searchWikipedia(
   return results;
 }
 
+function buildArxivSearchExpression(
+  academicQuery: string,
+  matchedTerms: string[]
+): string | null {
+  const cleanPhrases = matchedTerms
+    .slice(0, 2)
+    .map((t) => t.replace(/["\\]/g, '').trim())
+    .filter((t) => /[a-zA-Z]{2,}/.test(t));
+
+  if (cleanPhrases.length > 0) {
+    const clauses = cleanPhrases.map(
+      (phrase) => `(ti:"${phrase}" OR abs:"${phrase}")`
+    );
+    return clauses.join(' AND ');
+  }
+
+  const asciiWords = (academicQuery.match(/[A-Za-z][A-Za-z0-9-]{2,}/g) ?? [])
+    .filter((w) => !ARXIV_STOPWORDS.has(w.toLowerCase()))
+    .slice(0, 4);
+
+  if (asciiWords.length === 0) {
+    return null;
+  }
+
+  const joined = asciiWords.join(' ');
+  return `(ti:"${joined}" OR abs:"${joined}")`;
+}
+
 async function searchArxiv(
-  query: string,
-  limit: number
+  academicQuery: string,
+  matchedTerms: string[],
+  limit: number,
+  timeoutMs = OPEN_SOURCE_TIMEOUT_MS
 ): Promise<SearchResultEntry[]> {
-  const url = `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(query)}&start=0&max_results=${limit}`;
+  const expr = buildArxivSearchExpression(academicQuery, matchedTerms);
+  if (!expr) {
+    return [];
+  }
+
+  const url = `https://export.arxiv.org/api/query?search_query=${encodeURIComponent(expr)}&start=0&max_results=${limit}`;
 
   const response = await fetchWithTimeout(
     url,
@@ -337,7 +500,7 @@ async function searchArxiv(
         Accept: 'application/atom+xml, application/xml, text/xml'
       }
     },
-    OPEN_SOURCE_TIMEOUT_MS
+    timeoutMs
   );
 
   if (!response.ok) {
@@ -346,6 +509,9 @@ async function searchArxiv(
 
   const xml = await response.text();
   const entryRegex = /<entry>([\s\S]*?)<\/entry>/gi;
+  const relevanceWords = (academicQuery.match(/[A-Za-z]{3,}/g) ?? [])
+    .map((w) => w.toLowerCase())
+    .filter((w) => !ARXIV_STOPWORDS.has(w));
   const results: SearchResultEntry[] = [];
 
   let match: RegExpExecArray | null = entryRegex.exec(xml);
@@ -362,7 +528,13 @@ async function searchArxiv(
     });
 
     if (normalized) {
-      results.push(normalized);
+      const hay = `${normalized.title} ${normalized.snippet}`.toLowerCase();
+      const isRelevant =
+        relevanceWords.length === 0 ||
+        relevanceWords.some((word) => hay.includes(word));
+      if (isRelevant) {
+        results.push(normalized);
+      }
     }
     match = entryRegex.exec(xml);
   }
@@ -392,7 +564,8 @@ function mergeUniqueResults(
 /**
  * 无状态联网搜索执行核心（供 Vercel api/search.ts 与 Vite /api/search 中间件共用）：
  * - BYOK（博查 / Tavily）使用独立 10s 超时
- * - 无 Key 开放源（Wikipedia + arXiv）并行请求 + 各自独立 4s 硬超时
+ * - 无 Key 开放源：先做中英术语翻译，再并行请求大陆更稳的 OpenAlex + 精确 arXiv
+ * - 若前两者合计不足 2 条且剩余 4s 预算 >= 300ms，再尝试低优先级 Wikipedia（上限 1.5s）
  * - 全部超时/不可达时返回 { provider: 'none', results: [], fallback: 'local_only' }，绝不抛 500
  */
 export async function executeSearchRequest(
@@ -435,25 +608,52 @@ export async function executeSearchRequest(
           results: byokResults
         };
       }
-      warning = `${chosenByok === 'tavily' ? 'Tavily' : '博查'} 未返回结果，已尝试开放知识源兜底。`;
+      warning = `${chosenByok === 'tavily' ? 'Tavily' : '博查'} 未返回结果，已尝试大陆友好学术源兜底。`;
     } catch (error) {
       const rawErr = error instanceof Error ? error.message : '请求失败或超时';
       warning = sanitizeSearchWarning(
-        `${chosenByok === 'tavily' ? 'Tavily' : '博查'} 搜索异常（${rawErr}），已尝试开放源兜底。`,
+        `${chosenByok === 'tavily' ? 'Tavily' : '博查'} 搜索异常（${rawErr}），已尝试大陆友好学术源兜底。`,
         apiKey
       );
     }
   }
 
-  const wikiLimit = Math.min(limit, 5);
-  const [wikiSettled, arxivSettled] = await Promise.allSettled([
-    searchWikipedia(query, wikiLimit),
-    searchArxiv(query, wikiLimit)
+  const openStartMs = Date.now();
+  const { translated, matchedTerms } = translateMathQueryForAcademicSearch(query);
+  const academicQuery = translated || query;
+  const openLimit = Math.min(limit, 5);
+
+  const [openAlexSettled, arxivSettled] = await Promise.allSettled([
+    searchOpenAlex(academicQuery, openLimit, OPEN_SOURCE_TIMEOUT_MS),
+    searchArxiv(academicQuery, matchedTerms, openLimit, OPEN_SOURCE_TIMEOUT_MS)
   ]);
 
-  const wikiResults = wikiSettled.status === 'fulfilled' ? wikiSettled.value : [];
-  const arxivResults = arxivSettled.status === 'fulfilled' ? arxivSettled.value : [];
-  const merged = mergeUniqueResults([wikiResults, arxivResults], limit);
+  const openAlexResults =
+    openAlexSettled.status === 'fulfilled' ? openAlexSettled.value : [];
+  const arxivResults =
+    arxivSettled.status === 'fulfilled' ? arxivSettled.value : [];
+  let wikiResults: SearchResultEntry[] = [];
+
+  const primaryMerged = mergeUniqueResults([openAlexResults, arxivResults], limit);
+  if (primaryMerged.length < 2) {
+    const remainingMs = OPEN_SOURCE_TIMEOUT_MS - (Date.now() - openStartMs);
+    if (remainingMs >= 300) {
+      try {
+        wikiResults = await searchWikipedia(
+          query,
+          openLimit,
+          Math.min(WIKI_TIMEOUT_MS, remainingMs)
+        );
+      } catch {
+        wikiResults = [];
+      }
+    }
+  }
+
+  const merged = mergeUniqueResults(
+    [openAlexResults, arxivResults, wikiResults],
+    limit
+  );
 
   if (merged.length > 0) {
     return {
@@ -468,7 +668,7 @@ export async function executeSearchRequest(
     results: [],
     fallback: 'local_only',
     warning: sanitizeSearchWarning(
-      warning || '开放知识源暂不可达或超时，已降级为仅本地真题库模式。',
+      warning || '开放学术源暂不可达或超时，已降级为仅本地定理库与真题库模式。',
       apiKey
     )
   };
