@@ -16,6 +16,7 @@ import type {
   AgentToolStatus,
   AgentToolTraceEntry,
   CanvasArtifactMeta,
+  MathVerificationMeta,
   PendingPluginInstallMeta,
   ToolUndoAction,
   ToolViewAction,
@@ -280,7 +281,8 @@ const ALLOWED_TOOL_NAMES = new Set<AgentToolName>([
   'save_learner_memory',
   'install_declarative_plugin',
   'render_interactive_widget',
-  'render_canvas_artifact'
+  'render_canvas_artifact',
+  'verify_math_numerically'
 ]);
 
 const FORBIDDEN_PROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -460,6 +462,44 @@ function normalizePendingPluginInstall(
   };
 }
 
+function normalizeMathVerification(
+  obj: Record<string, unknown>,
+  toolName: string
+): MathVerificationMeta | undefined {
+  const nested =
+    obj.mathVerification &&
+    typeof obj.mathVerification === 'object' &&
+    !Array.isArray(obj.mathVerification)
+      ? (obj.mathVerification as Record<string, unknown>)
+      : null;
+
+  const source =
+    nested ??
+    (toolName === 'verify_math_numerically' && typeof obj.verified === 'boolean'
+      ? obj
+      : null);
+
+  if (!source || typeof source.verified !== 'boolean') {
+    return undefined;
+  }
+
+  return {
+    verified: source.verified,
+    mode:
+      typeof source.mode === 'string' && source.mode.trim()
+        ? source.mode.trim().slice(0, 48)
+        : 'unknown',
+    validPoints:
+      typeof source.validPoints === 'number' && Number.isFinite(source.validPoints)
+        ? Math.max(0, Math.round(source.validPoints))
+        : undefined,
+    maxError:
+      typeof source.maxError === 'number' && Number.isFinite(source.maxError)
+        ? source.maxError
+        : undefined
+  };
+}
+
 function normalizeToolTrace(raw: unknown): AgentToolTraceEntry[] | undefined {
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   const list: AgentToolTraceEntry[] = [];
@@ -503,7 +543,8 @@ function normalizeToolTrace(raw: unknown): AgentToolTraceEntry[] | undefined {
       viewAction: normalizeToolViewAction(obj.viewAction),
       pendingInstall: normalizePendingPluginInstall(obj.pendingInstall),
       widgetRender: normalizeWidgetRender(obj.widgetRender),
-      canvasArtifact: normalizeCanvasArtifact(obj.canvasArtifact)
+      canvasArtifact: normalizeCanvasArtifact(obj.canvasArtifact),
+      mathVerification: normalizeMathVerification(obj, toolName)
     });
     if (list.length >= 24) break;
   }

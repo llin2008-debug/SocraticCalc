@@ -896,8 +896,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 return (
                   <p className="mt-2 rounded-xl border border-ink/10 bg-surface/55 px-2.5 py-1.5 font-mono text-[10px] leading-relaxed text-ink/80">
                     当前（{activeMeta.label}）：≤ {activeMeta.maxAgentSteps} 步 · 工具{' '}
-                    {Math.round(activeMeta.maxToolOutputChars / 1000)}K · 压缩{' '}
-                    {Math.round(activeMeta.compactTriggerChars / 1000)}K / 留{' '}
+                    {Math.round(activeMeta.maxToolOutputChars / 1000)}K · 约{' '}
+                    {Math.round(activeMeta.compactTriggerTokens / 1000)}K 估算 Token
+                    触发压缩（含系统提示与工具预留） / 留{' '}
                     {activeMeta.compactKeepRecentMsgs} 条 · 记忆{' '}
                     {activeMeta.maxMemoryInjectCount}（保底 {activeMeta.minPreferenceMemoryCount}） · 插件{' '}
                     {Math.round(activeMeta.maxPluginJsonBytes / 1024)} KB · 组件{' '}

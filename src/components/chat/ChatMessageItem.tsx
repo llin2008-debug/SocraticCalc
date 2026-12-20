@@ -26,6 +26,45 @@ import { SandboxedWidgetHost } from '../widgets/SandboxedWidgetHost';
 import { AgentToolTraceCard } from './AgentToolTraceCard';
 import type { StoredChatMessage, StoredRagCitation } from './chatStorage';
 
+export interface MathVerificationBadgeMeta {
+  verified: boolean;
+  tooltip: string;
+}
+
+/**
+ * 从持久化 toolTrace 中提取最后一次有效 verify_math_numerically 结果（多步以最后一次为准；语法报错 ok:false 不误标偏差）
+ */
+export function getMathVerificationBadgeMeta(
+  toolTrace?: AgentToolTraceEntry[]
+): MathVerificationBadgeMeta | null {
+  if (!toolTrace || toolTrace.length === 0) return null;
+
+  for (let i = toolTrace.length - 1; i >= 0; i -= 1) {
+    const entry = toolTrace[i];
+    if (entry.toolName !== 'verify_math_numerically') continue;
+    if (entry.status === 'error' || entry.status === 'running') continue;
+
+    const meta = entry.mathVerification;
+    const flatVerified =
+      typeof (entry as { verified?: unknown }).verified === 'boolean'
+        ? (entry as { verified?: boolean }).verified
+        : undefined;
+    const verified = meta ? meta.verified : flatVerified;
+    if (typeof verified !== 'boolean') continue;
+
+    const mode = meta?.mode ?? 'numeric';
+    const maxError = meta?.maxError;
+    const tooltip =
+      typeof maxError === 'number' && Number.isFinite(maxError)
+        ? `${mode} · maxError ${maxError.toExponential(1)}`
+        : entry.summary || mode;
+
+    return { verified, tooltip };
+  }
+
+  return null;
+}
+
 export interface RagCitationsBarProps {
   msgId: string;
   ragCitations: StoredRagCitation[];
@@ -277,6 +316,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     const canvasArtifacts = toolTrace.filter(
       (entry) => Boolean(entry.canvasArtifact)
     );
+    const verifyBadge = getMathVerificationBadgeMeta(toolTrace);
 
     return (
       <div className="flex min-w-0 flex-col items-start gap-1.5">
@@ -374,6 +414,19 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               {msg.isRemedial && (
                 <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300">
                   定向纠偏
+                </span>
+              )}
+              {verifyBadge && (
+                <span
+                  data-math-verify-badge={verifyBadge.verified ? 'verified' : 'mismatch'}
+                  title={verifyBadge.tooltip}
+                  className={
+                    verifyBadge.verified
+                      ? 'rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-500/25 dark:text-emerald-300'
+                      : 'rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300'
+                  }
+                >
+                  {verifyBadge.verified ? '数值抽点验算通过' : '数值验算发现偏差'}
                 </span>
               )}
               {msg.stopped && (

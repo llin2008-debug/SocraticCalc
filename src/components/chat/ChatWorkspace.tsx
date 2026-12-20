@@ -36,8 +36,14 @@ import {
   stripReadyForQuizTag
 } from '../../lib/prompts/socratic';
 import { runAgentTurn } from '../../lib/agent/agentRunner';
-import { compactConversationHistory } from '../../lib/agent/contextCompactor';
-import { executeToolUndo } from '../../lib/agent/toolRegistry';
+import {
+  clearCompactionCache,
+  compactConversationHistory
+} from '../../lib/agent/contextCompactor';
+import {
+  AGENT_TOOL_DEFINITIONS,
+  executeToolUndo
+} from '../../lib/agent/toolRegistry';
 import {
   importDeclarativePluginJson,
   listDeclarativePlugins
@@ -98,7 +104,11 @@ import { SubjectBadgePicker } from '../common/SubjectBadgePicker';
 import type { PendingExamProblem } from '../rag/ExamBankView';
 import { TUTOR_TONE_PRESETS } from '../settings/settingsStorage';
 import { AgentToolTraceCard } from './AgentToolTraceCard';
-import { ChatMessageItem, RagCitationsBar } from './ChatMessageItem';
+import {
+  ChatMessageItem,
+  getMathVerificationBadgeMeta,
+  RagCitationsBar
+} from './ChatMessageItem';
 import {
   ExamQuestionContextBar,
   ExamQuestionStarterCard
@@ -1157,6 +1167,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       },
       getSendingSessionId: () => sendingSessionIdRef.current,
       clearDeletedSessionState: (deletedId: string) => {
+        clearCompactionCache(deletedId);
         lockedQuizSessionsRef.current.delete(deletedId);
         setErrorState((prev) => (prev?.sessionId === deletedId ? null : prev));
         setFailedRemedial((prev) => (prev?.sessionId === deletedId ? null : prev));
@@ -1563,6 +1574,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             messages: historySnapshot,
             quotaTier: searchConfig.quotaTier,
             modelConfig: settings.modelConfig,
+            tools: searchConfig.agentToolsEnabled
+              ? AGENT_TOOL_DEFINITIONS
+              : undefined,
             signal: controller.signal
           });
           if (demoCompaction.compacted) {
@@ -3870,6 +3884,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       activeStreamingDraft.rawText
                     );
                     const streamCitations = activeStreamingDraft.ragCitations ?? [];
+                    const streamVerifyBadge = getMathVerificationBadgeMeta(
+                      activeStreamingDraft.toolTrace
+                    );
                     return (
                       <div className="flex min-w-0 flex-col items-start gap-1.5">
                         {activeStreamingDraft.toolTrace &&
@@ -3909,6 +3926,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               {activeStreamingDraft.isRemedial && (
                                 <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300">
                                   定向纠偏
+                                </span>
+                              )}
+                              {streamVerifyBadge && (
+                                <span
+                                  data-math-verify-badge={
+                                    streamVerifyBadge.verified ? 'verified' : 'mismatch'
+                                  }
+                                  title={streamVerifyBadge.tooltip}
+                                  className={
+                                    streamVerifyBadge.verified
+                                      ? 'rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-500/25 dark:text-emerald-300'
+                                      : 'rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300'
+                                  }
+                                >
+                                  {streamVerifyBadge.verified
+                                    ? '数值抽点验算通过'
+                                    : '数值验算发现偏差'}
                                 </span>
                               )}
                               <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">

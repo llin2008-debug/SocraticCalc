@@ -28,6 +28,7 @@ export interface QuotaTierLimits {
   maxWidgetJsonBytes: number;
   /** AI 生成组件 / 分屏 Canvas 的单条上限（lite/standard 为 64 KB，heavy 为 128 KB） */
   maxAiWidgetJsonBytes: number;
+  compactTriggerTokens: number;
   compactTriggerChars: number;
   compactFallbackMsgCount: number;
   compactKeepRecentMsgs: number;

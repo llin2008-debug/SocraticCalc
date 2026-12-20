@@ -32,6 +32,7 @@ export const QUOTA_TIER_LIMITS: Record<QuotaTier, QuotaTierLimits> = {
     maxPluginJsonBytes: 32 * 1024,
     maxWidgetJsonBytes: 64 * 1024,
     maxAiWidgetJsonBytes: 64 * 1024,
+    compactTriggerTokens: 24_000,
     compactTriggerChars: 32_000,
     compactFallbackMsgCount: 40,
     compactKeepRecentMsgs: 10
@@ -49,6 +50,7 @@ export const QUOTA_TIER_LIMITS: Record<QuotaTier, QuotaTierLimits> = {
     maxPluginJsonBytes: 128 * 1024,
     maxWidgetJsonBytes: 256 * 1024,
     maxAiWidgetJsonBytes: 64 * 1024,
+    compactTriggerTokens: 96_000,
     compactTriggerChars: 100_000,
     compactFallbackMsgCount: 60,
     compactKeepRecentMsgs: 14
@@ -66,6 +68,7 @@ export const QUOTA_TIER_LIMITS: Record<QuotaTier, QuotaTierLimits> = {
     maxPluginJsonBytes: 256 * 1024,
     maxWidgetJsonBytes: 512 * 1024,
     maxAiWidgetJsonBytes: 128 * 1024,
+    compactTriggerTokens: 240_000,
     compactTriggerChars: 240_000,
     compactFallbackMsgCount: 90,
     compactKeepRecentMsgs: 20

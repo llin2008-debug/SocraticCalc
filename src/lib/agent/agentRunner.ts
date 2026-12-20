@@ -99,22 +99,7 @@ export async function runAgentTurn(
   });
   const memoryNotes = formatMemoryPromptLines(recalledMemories);
 
-  // 2) 二级会话上下文压缩（仅作用于请求消息，无损 UI 展示与 Dexie 记录）
-  const compaction = await compactConversationHistory({
-    sessionId,
-    messages: historySnapshot,
-    quotaTier: searchConfig.quotaTier,
-    modelConfig: settings.modelConfig,
-    signal
-  });
-  if (compaction.compacted) {
-    onCompacted?.({
-      summary: compaction.summary,
-      coveredCount: compaction.coveredCount
-    });
-  }
-
-  // 3) 组装 System Prompt（AC-2 防剧透铁律恒在最前；按相关性注入启用中的自定义 Skill）
+  // 2) 先解析扩展 Skill 并组装基础 System Prompt（不含摘要），便于精确估算 Token 预算
   let activeSkills: Array<{ id: string; name: string; instructions: string }> = [];
   try {
     const allPlugins = await listDeclarativePlugins();
@@ -130,7 +115,7 @@ export async function runAgentTurn(
   }
 
   const toolsEnabled = searchConfig.agentToolsEnabled;
-  const systemPrompt = buildSocraticSystemPrompt({
+  const baseSystemPrompt = buildSocraticSystemPrompt({
     subject,
     toneConfig: settings.toneConfig,
     activeGem,
@@ -138,9 +123,40 @@ export async function runAgentTurn(
     sessionKind,
     ragHints,
     memoryNotes,
-    conversationSummary: compaction.compacted ? compaction.summary : undefined,
     agentToolsActive: toolsEnabled
   });
+
+  // 3) 二级会话上下文压缩（纳入 systemPrompt 与 tools 估算 Token，无损 UI 展示与 Dexie 记录）
+  const compaction = await compactConversationHistory({
+    sessionId,
+    messages: historySnapshot,
+    quotaTier: searchConfig.quotaTier,
+    modelConfig: settings.modelConfig,
+    systemPrompt: baseSystemPrompt,
+    tools: toolsEnabled ? AGENT_TOOL_DEFINITIONS : undefined,
+    signal
+  });
+  if (compaction.compacted) {
+    onCompacted?.({
+      summary: compaction.summary,
+      coveredCount: compaction.coveredCount
+    });
+  }
+
+  const systemPrompt =
+    compaction.compacted && compaction.summary
+      ? buildSocraticSystemPrompt({
+          subject,
+          toneConfig: settings.toneConfig,
+          activeGem,
+          activeSkills,
+          sessionKind,
+          ragHints,
+          memoryNotes,
+          conversationSummary: compaction.summary,
+          agentToolsActive: toolsEnabled
+        })
+      : baseSystemPrompt;
 
   const baseApiMessages = await toApiChatMessagesAsync(
     systemPrompt,

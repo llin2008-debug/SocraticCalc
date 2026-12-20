@@ -40,7 +40,8 @@ export type AgentToolName =
   | 'save_learner_memory'
   | 'install_declarative_plugin'
   | 'render_interactive_widget'
-  | 'render_canvas_artifact';
+  | 'render_canvas_artifact'
+  | 'verify_math_numerically';
 
 export type AgentToolStatus =
   | 'running'
@@ -106,6 +107,14 @@ export interface CanvasArtifactMeta {
   isOfficialDemo?: boolean;
 }
 
+/** 仅持久化轻量数学数值验算元数据 */
+export interface MathVerificationMeta {
+  verified: boolean;
+  mode: string;
+  validPoints?: number;
+  maxError?: number;
+}
+
 export interface AgentToolTraceEntry {
   id: string;
   toolName: AgentToolName | string;
@@ -121,6 +130,7 @@ export interface AgentToolTraceEntry {
   pendingInstall?: PendingPluginInstallMeta;
   widgetRender?: WidgetRenderMeta;
   canvasArtifact?: CanvasArtifactMeta;
+  mathVerification?: MathVerificationMeta;
 }
 
 export interface AgentRunResult {

@@ -41,6 +41,7 @@ import {
   saveCanvasArtifact
 } from '../widgets/canvasArtifactStorage';
 import { markWidgetFreshlyInvoked } from '../widgets/widgetRuntimeManager';
+import { verifyMathNumerically, type VerifyMathInput } from './mathVerifier';
 
 export const TOOL_LABELS: Record<AgentToolName, string> = {
   search_local_exams: '检索本地真题库',
@@ -52,7 +53,8 @@ export const TOOL_LABELS: Record<AgentToolName, string> = {
   save_learner_memory: '保存长期学情记忆',
   install_declarative_plugin: '提议安装声明式插件',
   render_interactive_widget: '呼出交互式数学沙箱',
-  render_canvas_artifact: '生成分屏交互 Canvas'
+  render_canvas_artifact: '生成分屏交互 Canvas',
+  verify_math_numerically: '数值抽点验算'
 };
 
 export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
@@ -277,6 +279,48 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
           }
         },
         required: ['title', 'html', 'css', 'js']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'verify_math_numerically',
+      description:
+        '零依赖确定性数学数值验算器（纯安全解析，支持 equivalence / derivative / indefinite_integral / definite_integral / equation_root；ln 与 log 均取自然对数，log10 与 lg 取常用对数；expectedValue/root/lower/upper 支持数字或常量表达式如 "pi/4"、"sqrt(2)"）。最小示例：{"mode":"indefinite_integral","integrand":"2x","antiderivative":"x^2 + C"}。用于核对学生提交结果或分步/最终解析验算（严守 AC-2，第 1 轮具体解题不得剧透最终答案）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          mode: {
+            type: 'string',
+            enum: [
+              'equivalence',
+              'derivative',
+              'indefinite_integral',
+              'definite_integral',
+              'equation_root'
+            ],
+            description: '验算模式'
+          },
+          exprA: { type: 'string', description: 'equivalence 表达式 A（或 expr）' },
+          exprB: { type: 'string', description: 'equivalence 表达式 B（或 expected）' },
+          expr: { type: 'string', description: 'derivative 原函数 f(x)' },
+          expected: { type: 'string', description: 'derivative 期望导数 f\'(x)' },
+          integrand: { type: 'string', description: '被积函数' },
+          antiderivative: { type: 'string', description: '原函数（自动兼容 + C）' },
+          lower: { type: ['number', 'string'], description: '定积分下限（如 0 或 "pi/6"）' },
+          upper: { type: ['number', 'string'], description: '定积分上限（如 1 或 "pi"）' },
+          expectedValue: { type: ['number', 'string'], description: '定积分期望值（如 0.5 或 "pi/4"）' },
+          lhs: { type: 'string', description: '方程左侧表达式' },
+          rhs: { type: 'string', description: '方程右侧表达式（默认 "0"）' },
+          root: { type: ['number', 'string'], description: '方程候选根（如 1.414 或 "sqrt(2)"）' },
+          domain: {
+            type: 'array',
+            items: { type: 'number' },
+            description: '可选抽样区间 [min, max]'
+          }
+        },
+        required: ['mode']
       }
     }
   }
@@ -932,6 +976,28 @@ export async function executeAgentToolCall(
           }
         }
       );
+    }
+
+    if (toolName === 'verify_math_numerically') {
+      const verifyResult = verifyMathNumerically(
+        args as unknown as VerifyMathInput
+      );
+      if (!verifyResult.ok) {
+        return finish(verifyResult, {
+          status: 'error',
+          summary: verifyResult.summary
+        });
+      }
+      return finish(verifyResult, {
+        status: 'success',
+        summary: verifyResult.summary,
+        mathVerification: {
+          verified: verifyResult.verified,
+          mode: verifyResult.mode,
+          validPoints: verifyResult.validPoints,
+          maxError: verifyResult.maxError
+        }
+      });
     }
 
     return finish(
