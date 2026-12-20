@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CornerDownLeft,
   Keyboard,
@@ -135,6 +135,27 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
   const [latexValue, setLatexValue] = useState('');
   const [wrapMode, setWrapMode] = useState<'inline' | 'block'>('inline');
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [activeSymbolTab, setActiveSymbolTab] = useState<string>('common');
+
+  const validExtraGroups = useMemo(
+    () => extraGroups.filter((group) => group.items.length > 0),
+    [extraGroups]
+  );
+
+  useEffect(() => {
+    if (activeSymbolTab === 'common') return;
+    if (!validExtraGroups.some((group) => group.id === activeSymbolTab)) {
+      setActiveSymbolTab('common');
+    }
+  }, [activeSymbolTab, validExtraGroups]);
+
+  const activeExtraGroup = useMemo(
+    () =>
+      activeSymbolTab === 'common'
+        ? null
+        : validExtraGroups.find((group) => group.id === activeSymbolTab) ?? null,
+    [activeSymbolTab, validExtraGroups]
+  );
 
   const handleInsertRef = useRef<() => void>(() => {});
   const onCloseRef = useRef(onClose);
@@ -427,34 +448,82 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
         </div>
       </div>
 
-      {/* 常用结构快捷槽 + 符号包插件扩展 */}
-      <div className="flex min-w-0 items-center gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {QUICK_MATH_SLOTS.map((slot) => (
-          <button
-            key={slot.id}
-            type="button"
-            disabled={disabled || loadState !== 'ready'}
-            title={slot.title}
-            onClick={() => handleInsertSlot(slot.latex)}
-            className="shrink-0 rounded-lg border border-ink/15 bg-surface px-2 py-1 font-mono text-[11px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft hover:text-accent disabled:opacity-45"
+      {/* 常用结构快捷槽 + 符号包插件收编（有已启用符号包时显示分组 Tab，统一多行自适应网格） */}
+      <div className="min-w-0 space-y-1.5">
+        {validExtraGroups.length > 0 && (
+          <div
+            role="tablist"
+            aria-label="快捷符号分组"
+            data-mathlive-symbol-tabs="true"
+            className="flex min-w-0 flex-wrap items-center gap-1 border-b border-ink/10 pb-1"
           >
-            {slot.label}
-          </button>
-        ))}
-        {extraGroups.map((group) =>
-          group.items.map((item) => (
             <button
-              key={`${group.id}:${item.id}`}
               type="button"
-              disabled={disabled || loadState !== 'ready'}
-              title={item.title}
-              onClick={() => handleInsertSlot(item.latex)}
-              className="shrink-0 rounded-lg border border-accent/25 bg-accent-soft/50 px-2 py-1 font-mono text-[11px] font-medium text-accent transition-colors hover:bg-accent-soft disabled:opacity-45"
+              role="tab"
+              aria-selected={activeSymbolTab === 'common'}
+              data-mathlive-symbol-tab="common"
+              onClick={() => setActiveSymbolTab('common')}
+              className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                activeSymbolTab === 'common'
+                  ? 'bg-accent text-white shadow-sm'
+                  : 'bg-surface text-muted hover:text-ink'
+              }`}
             >
-              {item.label}
+              常用结构
             </button>
-          ))
+            {validExtraGroups.map((group) => {
+              const isSelected = activeSymbolTab === group.id;
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  data-mathlive-symbol-tab={group.id}
+                  onClick={() => setActiveSymbolTab(group.id)}
+                  className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                    isSelected
+                      ? 'bg-accent text-white shadow-sm'
+                      : 'bg-accent-soft/60 text-accent hover:bg-accent-soft'
+                  }`}
+                >
+                  {group.label}
+                </button>
+              );
+            })}
+          </div>
         )}
+
+        <div
+          data-mathlive-symbol-grid="true"
+          className="flex max-h-[108px] min-w-0 flex-wrap gap-1.5 overflow-y-auto pb-0.5"
+        >
+          {activeExtraGroup
+            ? activeExtraGroup.items.map((item) => (
+                <button
+                  key={`${activeExtraGroup.id}:${item.id}`}
+                  type="button"
+                  disabled={disabled || loadState !== 'ready'}
+                  title={item.title}
+                  onClick={() => handleInsertSlot(item.latex)}
+                  className="shrink-0 rounded-lg border border-accent/25 bg-accent-soft/50 px-2 py-1 font-mono text-[11px] font-medium text-accent transition-colors hover:bg-accent-soft disabled:opacity-45"
+                >
+                  {item.label}
+                </button>
+              ))
+            : QUICK_MATH_SLOTS.map((slot) => (
+                <button
+                  key={slot.id}
+                  type="button"
+                  disabled={disabled || loadState !== 'ready'}
+                  title={slot.title}
+                  onClick={() => handleInsertSlot(slot.latex)}
+                  className="shrink-0 rounded-lg border border-ink/15 bg-surface px-2 py-1 font-mono text-[11px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft hover:text-accent disabled:opacity-45"
+                >
+                  {slot.label}
+                </button>
+              ))}
+        </div>
       </div>
 
       {/* MathLive 可视化输入容器 */}

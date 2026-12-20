@@ -346,14 +346,15 @@ export default function App() {
       starterPrompt: string,
       title: string,
       subject?: SubjectType,
-      subjectId?: string
+      subjectId?: string,
+      options?: { autoSend?: boolean }
     ) => {
       if (chatControlRef.current?.getSendingSessionId()) {
         chatControlRef.current.abortActiveRequest('session_switch');
       }
       setActiveTab('chat');
       setMobileSidebarOpen(false);
-      // 交由 ChatWorkspace 统一创建单个 creator 会话并预填充输入，避免重复建会话
+      // 交由 ChatWorkspace 统一创建单个 creator 会话（预设模板仅预填；自由创造可直接自动发送）
       setPendingExamProblem({
         id: `creator_${Date.now()}`,
         subject: subject ?? 'calculus',
@@ -362,7 +363,7 @@ export default function App() {
         questionText: starterPrompt,
         sourceDocTitle: '创造工坊',
         sessionKind: 'creator',
-        prefillOnly: true
+        prefillOnly: !options?.autoSend
       });
     },
     []

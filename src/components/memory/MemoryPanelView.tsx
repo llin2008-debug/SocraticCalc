@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Brain,
   Check,
+  Clock,
   Pencil,
   Plus,
   Search,
@@ -58,6 +59,28 @@ const KIND_META: Record<
       'bg-emerald-500/15 text-emerald-700 ring-1 ring-inset ring-emerald-500/25 dark:text-emerald-300'
   }
 };
+
+function formatMemoryTimestamp(iso: string): {
+  short: string;
+  full: string;
+  ms: number;
+} | null {
+  const date = new Date(iso);
+  const ms = date.getTime();
+  if (!Number.isFinite(ms)) return null;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const y = date.getFullYear();
+  const m = pad(date.getMonth() + 1);
+  const d = pad(date.getDate());
+  const hh = pad(date.getHours());
+  const mm = pad(date.getMinutes());
+  const ss = pad(date.getSeconds());
+  return {
+    short: `${y}-${m}-${d} ${hh}:${mm}`,
+    full: `${y}-${m}-${d} ${hh}:${mm}:${ss}`,
+    ms
+  };
+}
 
 export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
   demoMode,
@@ -537,18 +560,40 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
                           className="text-[13px] leading-6"
                         />
                       </div>
-                      {item.tags.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          {item.tags.map((tag) => (
-                            <span
-                              key={tag}
-                              className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] text-muted ring-1 ring-inset ring-ink/10"
-                            >
-                              #{tag}
+                      <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        {item.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] text-muted ring-1 ring-inset ring-ink/10"
+                          >
+                            #{tag}
+                          </span>
+                        ))}
+                        {(() => {
+                          const createdFmt = formatMemoryTimestamp(item.createdAt);
+                          if (!createdFmt) return null;
+                          const updatedFmt = formatMemoryTimestamp(item.updatedAt);
+                          const showUpdated =
+                            updatedFmt !== null && updatedFmt.ms - createdFmt.ms > 60_000;
+                          return (
+                            <span className="inline-flex items-center gap-1 text-[10px] text-muted/85">
+                              <Clock className="h-3 w-3 shrink-0" />
+                              <time
+                                dateTime={item.createdAt}
+                                data-memory-created-at={item.createdAt}
+                                title={`入档时间：${createdFmt.full}`}
+                              >
+                                入档 {createdFmt.short}
+                              </time>
+                              {showUpdated && updatedFmt && (
+                                <span title={`最近更新：${updatedFmt.full}`}>
+                                  · 更新于 {updatedFmt.short}
+                                </span>
+                              )}
                             </span>
-                          ))}
-                        </div>
-                      )}
+                          );
+                        })()}
+                      </div>
                     </div>
 
                     <div className="flex shrink-0 items-center gap-1">

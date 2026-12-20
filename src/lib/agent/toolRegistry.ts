@@ -215,7 +215,8 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
         properties: {
           pluginJson: {
             type: 'string',
-            description: '完整的插件 JSON 字符串（非 widget 受配额上限 32/128/256 KB，AI widget 上限 64/64/128 KB）'
+            description:
+              '完整的插件 JSON 字符串（顶层必填 id（2~64位字母/数字/-/_，严禁 builtin- 前缀）、type、name（≤40字）、config；非 widget 受配额上限 32/128/256 KB，AI widget 上限 64/64/128 KB）。最小合法示例：\n- symbol-pack（items 1~30项，label≤16字，latex≤160字）：{"id":"custom-sym-prob","type":"symbol-pack","name":"概率符号包","config":{"groupLabel":"概率","items":[{"id":"pa","label":"P(A)","latex":"P(A)","title":"事件概率"}]}}\n- theme（mode 须为 "light" 或 "dark"，colors 6个6位HEX色值全必填）：{"id":"custom-theme-warm","type":"theme","name":"自定义主题","config":{"mode":"light","colors":{"frame":"#efebe2","canvas":"#fbf9f5","surface":"#f5f1e8","ink":"#1c1a17","muted":"#6b655c","accent":"#a65d37"}}}\n- gem（strategyPrompt 必填）：{"id":"custom-gem-coach","type":"gem","name":"专项导师","config":{"badge":"专项","suggestedSubject":"calculus","strategyPrompt":"仅针对具体题目分步引导，严禁直接给答案"}}\n- widget（html 仅允许 body 片段且必填）：{"id":"custom-widget-demo","type":"widget","name":"交互小组件","config":{"html":"<div id=\\"app\\"></div>","css":".box{}","js":"// 纯原生 JS","defaultHeight":320}}'
           }
         },
         required: ['pluginJson']

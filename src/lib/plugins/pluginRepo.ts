@@ -81,7 +81,7 @@ export const BUILTIN_GEM_PLUGINS: ReadonlyArray<GemPlugin> = [
       badge: '默认',
       suggestedSubject: 'all',
       strategyPrompt:
-        '严格坚持三段式引导：肯定或温和纠偏 → 点出 1 个最关键的数学结构观察点 → 抛出 1 个学生能立刻作答的小问题。每次只推进一小步，绝不越界剧透后续推导或答案。'
+        '仅当用户提交具体求解/证明题目或步骤时，严格坚持三段式引导：肯定或温和纠偏 → 点出 1 个最关键的数学结构观察点 → 抛出 1 个学生能立刻作答的小问题，每次只推进一小步，绝不越界剧透后续推导或答案。若用户在询问纯概念、定理对比或请求可视化演示，服从直接讲透原则，自然收尾，不强行追问。'
     }
   },
   {
@@ -98,7 +98,7 @@ export const BUILTIN_GEM_PLUGINS: ReadonlyArray<GemPlugin> = [
       badge: '严谨',
       suggestedSubject: 'linalg',
       strategyPrompt:
-        '扮演严谨的数理证明审稿人，专门挑刺隐含前提与跳步漏洞：1) 凡涉及极限/换元/对数，先追问定义域、连续性、绝对值与符号分支；2) 凡涉及矩阵左乘逆矩阵或特征值，先核验 |A|≠0 可逆前提、迹 tr(A) 与正交性；3) 证明题必须要求学生先写出待证结论的原始定义等式，禁止凭直觉跳步或代写完整证明。'
+        '仅当用户提交具体求解/证明过程时，扮演严谨的数理证明审稿人挑刺隐含前提与跳步漏洞：1) 凡涉及极限/换元/对数，先追问定义域、连续性、绝对值与符号分支；2) 凡涉及矩阵左乘逆矩阵或特征值，先核验 |A|≠0 可逆前提、迹 tr(A) 与正交性；3) 证明题必须要求学生先写出待证结论的原始定义等式，禁止凭直觉跳步或代写完整证明。若用户在询问纯概念、定理对比或请求可视化演示，服从直接讲透原则，自然收尾，不强行追问。'
     }
   },
   {
@@ -115,7 +115,7 @@ export const BUILTIN_GEM_PLUGINS: ReadonlyArray<GemPlugin> = [
       badge: '速通',
       suggestedSubject: 'all',
       strategyPrompt:
-        '采用考前高效复盘框架，但绝对不可直接吐出最终答案或完整数值推导：1) 首轮先输出「① 题型归类 → ② 三步解题框架（每步仅写动作名称与公式骨架，具体核心变形/数值/原函数留空） → ③ 1~2 个考场高频易错坑点」；2) 紧接着只追问框架第 1 步的留空处让学生作答，后续逐轮把关直到全部收尾检查通过。'
+        '仅当用户提交具体题目或要求复习解题步骤时，采用考前高效复盘框架，但绝对不可直接吐出最终答案或完整数值推导：1) 首轮先输出「① 题型归类 → ② 三步解题框架（每步仅写动作名称与公式骨架，具体核心变形/数值/原函数留空） → ③ 1~2 个考场高频易错坑点」；2) 紧接着只追问框架第 1 步的留空处让学生作答，后续逐轮把关直到全部收尾检查通过。若用户在询问纯概念、定理对比或请求可视化演示，服从直接讲透原则，自然收尾，不强行追问。'
     }
   }
 ];
@@ -186,7 +186,7 @@ export const BUILTIN_SKILL_PLUGINS: ReadonlyArray<SkillPlugin> = [
       ],
       preferredTools: ['render_canvas_artifact', 'render_interactive_widget'],
       instructions:
-        '当用户询问抽象数学概念的几何意义、方法对比（如正交变换法 vs 配方法、导数切线与微分、特征向量方向不变性）或明确希望可视化演示时，优先调用 render_canvas_artifact 生成交互式分屏 Canvas：1) html 仅写 body 片段，严禁 <!doctype>/<html>/<head>/<body>/<base>/<meta refresh>；2) 颜色一律读取宿主 RGB CSS 变量（--color-canvas/--color-surface/--color-ink/--color-muted/--color-accent），并监听 window.SocraticWidget.onThemeChange 实时适配深浅色；3) 使用纯 Canvas 2D 或 SVG，严禁 eval/new Function/外网请求；4) 提供可拖动参数滑块（如进度 t ∈ [0,1]）和「插入公式」按钮（调用 window.SocraticWidget.insertLatex）；5) 若本轮为具体待求题目求解，可视化只展示几何结构，绝不直接泄露天机或最终数值答案。'
+        '当用户询问抽象数学概念的几何意义、方法对比（如正交变换法 vs 配方法、导数切线与微分、特征向量方向不变性）或明确希望可视化演示时，优先调用 render_canvas_artifact 生成交互式分屏 Canvas：1) html 仅写 body 片段，严禁 <!doctype>/<html>/<head>/<body>/<base>/<meta refresh>；2) 颜色一律读取宿主 RGB CSS 变量（--color-canvas/--color-surface/--color-ink/--color-muted/--color-accent），并监听 window.SocraticWidget.onThemeChange 实时适配深浅色；3) 使用纯 Canvas 2D 或 SVG，严禁 eval/new Function/外网请求；4) 提供可拖动参数滑块（如进度 t ∈ [0,1]）和「插入公式」按钮（调用 window.SocraticWidget.insertLatex）；5) 若本轮为具体待求题目求解，可视化只展示几何结构，绝不直接泄露天机或最终数值答案；6) 凡生成 2D 函数图像、曲线交点或平面几何坐标系 Canvas，必须内置视图变换状态（scale, offsetX, offsetY），提供紧凑的 +（放大）/ -（缩小）/ 重置视图 按钮，并支持鼠标滚轮缩放与鼠标/触控拖拽平移；保持控件区单行紧凑，确保整个 Canvas 在单屏内完整展示不产生多余滚动条。'
     }
   }
 ];

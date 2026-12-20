@@ -603,6 +603,335 @@ function processPlainSegment(segment: string): string {
   return output;
 }
 
+const TABLE_SEPARATOR_CELL_REGEX = /^:?-{2,}:?$/;
+const TABLE_PLACEHOLDER_PREFIX = '\uE002PROT';
+const TABLE_PLACEHOLDER_SUFFIX = '\uE003';
+
+type GfmTableAlign = 'left' | 'center' | 'right' | undefined;
+
+interface GfmMarkdownBlock {
+  type: 'markdown';
+  content: string;
+}
+
+interface GfmTableBlock {
+  type: 'table';
+  headers: string[];
+  alignments: GfmTableAlign[];
+  rows: string[][];
+}
+
+type ParsedMarkdownBlock = GfmMarkdownBlock | GfmTableBlock;
+
+function shieldCodeAndMathTokens(text: string): {
+  shielded: string;
+  tokens: string[];
+} {
+  const tokens: string[] = [];
+  const shielded = text.replace(
+    /(```[\s\S]*?```|~~~~[\s\S]*?~~~~|`[^`\n]+`|\$\$[\s\S]*?\$\$|\$[^$\n]+?\$)/g,
+    (match) => {
+      const idx = tokens.length;
+      tokens.push(match);
+      return `${TABLE_PLACEHOLDER_PREFIX}${idx}${TABLE_PLACEHOLDER_SUFFIX}`;
+    }
+  );
+  return { shielded, tokens };
+}
+
+function restoreShieldedTokens(text: string, tokens: string[]): string {
+  if (tokens.length === 0) return text;
+  return text.replace(
+    new RegExp(
+      `${TABLE_PLACEHOLDER_PREFIX}(\\d+)${TABLE_PLACEHOLDER_SUFFIX}`,
+      'g'
+    ),
+    (_, idxStr: string) => tokens[Number(idxStr)] ?? ''
+  );
+}
+
+/**
+ * 轻量修复单行粘连的 GFM 表格（例如 `| 符号 | 含义 | |---|---| | P(A) | 概率 |`）：
+ * 严格屏蔽围栏代码块、行内代码及 $...$ / $$...$$ 公式块，绝不误拆绝对值 `|x| |y|` 或范数 `||x||`。
+ */
+export function repairGluedGfmTables(raw: string): string {
+  if (!raw || !raw.includes('|') || !raw.includes('--')) {
+    return raw;
+  }
+
+  const { shielded, tokens } = shieldCodeAndMathTokens(raw);
+  const sepPattern = /\|(?:\s*:?-{2,}:?\s*\|){2,}/g;
+
+  const repairedLines = shielded.split('\n').map((line) => {
+    if (!line.includes('|') || !line.includes('--')) {
+      return line;
+    }
+
+    const sepMatch = sepPattern.exec(line);
+    sepPattern.lastIndex = 0;
+    if (!sepMatch) {
+      return line;
+    }
+
+    const sepText = sepMatch[0].trim();
+    const sepStart = sepMatch.index;
+    const sepEnd = sepStart + sepMatch[0].length;
+    const beforeRaw = line.slice(0, sepStart).trim();
+    const afterRaw = line.slice(sepEnd).trim();
+
+    if (!beforeRaw && !afterRaw) {
+      return line;
+    }
+
+    const sepParts = sepText
+      .split('|')
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    const colCount = sepParts.length;
+    if (
+      colCount < 2 ||
+      !sepParts.every((cell) => TABLE_SEPARATOR_CELL_REGEX.test(cell))
+    ) {
+      return line;
+    }
+
+    const splitGluedRowChunk = (
+      chunk: string
+    ): { rows: string[]; extra: string } => {
+      const normalized = chunk.replace(/\|\s+\|/g, '|\n|');
+      const directLines = normalized
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (directLines.length > 1) {
+        const rows = directLines.filter((r) => r.startsWith('|') && r.endsWith('|'));
+        const extra = directLines
+          .filter((r) => !(r.startsWith('|') && r.endsWith('|')))
+          .join(' ')
+          .trim();
+        return { rows, extra };
+      }
+
+      const single = chunk.trim();
+      if (!single.startsWith('|') || !single.endsWith('|')) {
+        return { rows: [], extra: single };
+      }
+      const segments = single.split('|').slice(1, -1);
+      if (segments.length >= colCount && segments.length % colCount === 0) {
+        const rows: string[] = [];
+        for (let i = 0; i < segments.length; i += colCount) {
+          const cells = segments.slice(i, i + colCount).map((c) => c.trim());
+          rows.push(`| ${cells.join(' | ')} |`);
+        }
+        return { rows, extra: '' };
+      }
+      return { rows: [single], extra: '' };
+    };
+
+    const outputParts: string[] = [];
+
+    // 尝试将前置文本中紧贴分隔行的表头行切分出来
+    let headerRow: string | null = null;
+    if (beforeRaw) {
+      const headerMatch = beforeRaw.match(/(\|[^]*\|)\s*$/);
+      if (headerMatch && headerMatch.index !== undefined) {
+        const leadText = beforeRaw.slice(0, headerMatch.index).trim();
+        const candidateHeader = headerMatch[1].trim();
+        const headerCols = candidateHeader.split('|').slice(1, -1);
+        if (headerCols.length === colCount) {
+          if (leadText) {
+            outputParts.push(leadText);
+            outputParts.push('');
+          }
+          headerRow = candidateHeader;
+        } else {
+          // 可能是 `普通文字 | col1 | col2 |` 的情况
+          const pieces = candidateHeader.split('|');
+          if (pieces.length >= colCount + 2) {
+            const tailHeader = `|${pieces.slice(-(colCount + 1)).join('|')}`;
+            const maybeLead = [
+              leadText,
+              pieces.slice(0, pieces.length - (colCount + 1)).join('|').trim()
+            ]
+              .filter(Boolean)
+              .join(' ')
+              .trim();
+            if (maybeLead) {
+              outputParts.push(maybeLead);
+              outputParts.push('');
+            }
+            headerRow = tailHeader;
+          } else {
+            return line;
+          }
+        }
+      } else {
+        return line;
+      }
+    }
+
+    if (headerRow) {
+      outputParts.push(headerRow);
+    }
+    outputParts.push(sepText);
+
+    if (afterRaw) {
+      const { rows, extra } = splitGluedRowChunk(afterRaw);
+      outputParts.push(...rows);
+      if (extra) {
+        outputParts.push('');
+        outputParts.push(extra);
+      }
+    }
+
+    return outputParts.join('\n');
+  });
+
+  return restoreShieldedTokens(repairedLines.join('\n'), tokens);
+}
+
+function splitTableRowCells(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|') || !trimmed.endsWith('|') || trimmed.length < 3) {
+    return null;
+  }
+
+  const cells: string[] = [];
+  let current = '';
+  let inCode = false;
+  let inDollar = false;
+
+  for (let i = 1; i < trimmed.length - 1; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '\\' && i + 1 < trimmed.length - 1) {
+      current += ch + trimmed[i + 1];
+      i += 1;
+      continue;
+    }
+    if (ch === '`' && !inDollar) {
+      inCode = !inCode;
+      current += ch;
+      continue;
+    }
+    if (ch === '$' && !inCode) {
+      inDollar = !inDollar;
+      current += ch;
+      continue;
+    }
+    if (ch === '|' && !inCode && !inDollar) {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableAlignments(
+  line: string,
+  expectedCols: number
+): GfmTableAlign[] | null {
+  const cells = splitTableRowCells(line);
+  if (!cells || cells.length !== expectedCols) return null;
+  const aligns: GfmTableAlign[] = [];
+  for (const cell of cells) {
+    if (!TABLE_SEPARATOR_CELL_REGEX.test(cell)) return null;
+    const left = cell.startsWith(':');
+    const right = cell.endsWith(':');
+    aligns.push(left && right ? 'center' : right ? 'right' : left ? 'left' : undefined);
+  }
+  return aligns;
+}
+
+function splitMarkdownTableBlocks(prepared: string): ParsedMarkdownBlock[] {
+  if (!prepared || !prepared.includes('|')) {
+    return [{ type: 'markdown', content: prepared }];
+  }
+
+  const lines = prepared.split('\n');
+  const blocks: ParsedMarkdownBlock[] = [];
+  let mdBuffer: string[] = [];
+  let inFence: '`' | '~' | null = null;
+  let inDisplayMath = false;
+
+  const flushMd = () => {
+    if (mdBuffer.length === 0) return;
+    const joined = mdBuffer.join('\n').trim();
+    if (joined) {
+      blocks.push({ type: 'markdown', content: joined });
+    }
+    mdBuffer = [];
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!inDisplayMath) {
+      if (!inFence && (trimmed.startsWith('```') || trimmed.startsWith('~~~~'))) {
+        inFence = trimmed.startsWith('```') ? '`' : '~';
+        mdBuffer.push(line);
+        continue;
+      }
+      if (inFence) {
+        if (
+          (inFence === '`' && trimmed.startsWith('```')) ||
+          (inFence === '~' && trimmed.startsWith('~~~~'))
+        ) {
+          inFence = null;
+        }
+        mdBuffer.push(line);
+        continue;
+      }
+    }
+
+    if (trimmed === '$$') {
+      inDisplayMath = !inDisplayMath;
+      mdBuffer.push(line);
+      continue;
+    }
+
+    if (inDisplayMath) {
+      mdBuffer.push(line);
+      continue;
+    }
+
+    if (i + 1 < lines.length && trimmed.startsWith('|') && trimmed.endsWith('|')) {
+      const headers = splitTableRowCells(trimmed);
+      if (headers && headers.length >= 2) {
+        const alignments = parseTableAlignments(lines[i + 1], headers.length);
+        if (alignments) {
+          flushMd();
+          const rows: string[][] = [];
+          let j = i + 2;
+          while (j < lines.length) {
+            const rowTrimmed = lines[j].trim();
+            if (!rowTrimmed || !rowTrimmed.startsWith('|') || !rowTrimmed.endsWith('|')) {
+              break;
+            }
+            const rowCells = splitTableRowCells(rowTrimmed);
+            if (!rowCells || rowCells.length === 0) break;
+            const padded = headers.map((_, colIdx) => rowCells[colIdx] ?? '');
+            rows.push(padded);
+            j += 1;
+          }
+          blocks.push({ type: 'table', headers, alignments, rows });
+          i = j - 1;
+          continue;
+        }
+      }
+    }
+
+    mdBuffer.push(line);
+  }
+
+  flushMd();
+  return blocks.length > 0 ? blocks : [{ type: 'markdown', content: prepared }];
+}
+
 /**
  * 预处理 Markdown 中的数学定界符，避免 Markdown 解析器吞掉矩阵双反斜杠 `\\`、漏渲染裸 LaTeX 或流式半截公式报错：
  * 1. 保护代码块（含流式尚未闭合的 ``` 代码块）
@@ -610,6 +939,7 @@ function processPlainSegment(segment: string): string {
  * 3. 兼容 `\[...\]`、`\\(...\\)` 及跨行单美元矩阵/分段函数环境，全面保护 `pmatrix/bmatrix/vmatrix/cases/aligned` 内 `\\`
  * 4. 将所有 `$$...$$` 规范为独立块级数学块（`\n$$\n...\n$$\n`），确保 remark-math 原样保留 `\\`
  * 5. 自动包裹裸露环境及花括号已闭合的裸行内 LaTeX 表达式
+ * 6. 修复单行粘连的 GFM 表格（严格跳过代码块与公式块）
  */
 export function preprocessMathMarkdown(raw: string): string {
   if (!raw) return '';
@@ -621,6 +951,8 @@ export function preprocessMathMarkdown(raw: string): string {
   if (fenceMatches && fenceMatches.length % 2 === 1) {
     normalizedNewlines = `${normalizedNewlines}\n\`\`\``;
   }
+
+  normalizedNewlines = repairGluedGfmTables(normalizedNewlines);
 
   const codeSegments = normalizedNewlines.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
 
@@ -813,6 +1145,11 @@ const MARKDOWN_COMPONENTS: Components = {
   }
 };
 
+const TABLE_CELL_COMPONENTS: Components = {
+  ...MARKDOWN_COMPONENTS,
+  p: ({ node: _node, children }) => <>{children}</>
+};
+
 const REMARK_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins'] = [
   remarkMath
 ];
@@ -824,7 +1161,7 @@ const REHYPE_PLUGINS: React.ComponentProps<typeof ReactMarkdown>['rehypePlugins'
 ];
 
 /**
- * 统一数理 Markdown 渲染组件（react-markdown + remark-math + rehype-katex）
+ * 统一数理 Markdown 渲染组件（react-markdown + remark-math + rehype-katex + 零依赖 GFM 表格）
  * 通过 React.memo + 模块级插件常量隔离，确保 SSE 流式输出期间历史气泡不重复解析 KaTeX。
  */
 const MathMarkdownInner: React.FC<MathMarkdownProps> = ({
@@ -833,6 +1170,7 @@ const MathMarkdownInner: React.FC<MathMarkdownProps> = ({
   isStreaming = false
 }) => {
   const prepared = useMemo(() => preprocessMathMarkdown(content), [content]);
+  const blocks = useMemo(() => splitMarkdownTableBlocks(prepared), [prepared]);
 
   return (
     <div
@@ -842,13 +1180,74 @@ const MathMarkdownInner: React.FC<MathMarkdownProps> = ({
       <div
         className={`math-prose min-w-0 max-w-full break-words leading-7 text-ink [&_p+p]:mt-2.5 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:rounded [&_code]:bg-surface [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-[13px] [&_code]:text-ink [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:border [&_pre]:border-ink/10 [&_pre]:bg-surface [&_pre]:px-3 [&_pre]:py-2 [&_pre]:text-xs [&_pre]:leading-6 [&_pre]:text-ink/90 [&_pre_code]:bg-transparent [&_pre_code]:p-0 ${className}`}
       >
-        <ReactMarkdown
-          remarkPlugins={REMARK_PLUGINS}
-          rehypePlugins={REHYPE_PLUGINS}
-          components={MARKDOWN_COMPONENTS}
-        >
-          {prepared}
-        </ReactMarkdown>
+        {blocks.map((block, idx) =>
+          block.type === 'table' ? (
+            <div
+              key={`tbl-${idx}`}
+              className="my-2.5 max-w-full overflow-x-auto rounded-xl border border-ink/10 bg-canvas"
+            >
+              <table className="w-full border-collapse text-left text-xs leading-6 sm:text-[13px]">
+                <thead className="bg-surface/85 text-ink">
+                  <tr className="border-b border-ink/10">
+                    {block.headers.map((header, colIdx) => (
+                      <th
+                        key={colIdx}
+                        style={
+                          block.alignments[colIdx]
+                            ? { textAlign: block.alignments[colIdx] }
+                            : undefined
+                        }
+                        className="whitespace-nowrap px-3 py-2 font-semibold"
+                      >
+                        <ReactMarkdown
+                          remarkPlugins={REMARK_PLUGINS}
+                          rehypePlugins={REHYPE_PLUGINS}
+                          components={TABLE_CELL_COMPONENTS}
+                        >
+                          {header}
+                        </ReactMarkdown>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-ink/10">
+                  {block.rows.map((row, rowIdx) => (
+                    <tr key={rowIdx} className="hover:bg-surface/40">
+                      {row.map((cell, colIdx) => (
+                        <td
+                          key={colIdx}
+                          style={
+                            block.alignments[colIdx]
+                              ? { textAlign: block.alignments[colIdx] }
+                              : undefined
+                          }
+                          className="px-3 py-1.5 align-top text-ink/90"
+                        >
+                          <ReactMarkdown
+                            remarkPlugins={REMARK_PLUGINS}
+                            rehypePlugins={REHYPE_PLUGINS}
+                            components={TABLE_CELL_COMPONENTS}
+                          >
+                            {cell}
+                          </ReactMarkdown>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <ReactMarkdown
+              key={`md-${idx}`}
+              remarkPlugins={REMARK_PLUGINS}
+              rehypePlugins={REHYPE_PLUGINS}
+              components={MARKDOWN_COMPONENTS}
+            >
+              {block.content}
+            </ReactMarkdown>
+          )
+        )}
       </div>
     </div>
   );

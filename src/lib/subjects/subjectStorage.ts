@@ -336,7 +336,7 @@ export function classifySubjectStrongMatch(
     };
   }
 
-  const { calcScore, linalgScore } = scoreBuiltinSubjects(combined, fileName);
+  const { calcScore, linalgScore } = scoreBuiltinSubjects(text, fileName);
   if (linalgScore > calcScore && linalgScore >= 2) {
     return { subject: 'linalg', subjectId: 'linalg' };
   }

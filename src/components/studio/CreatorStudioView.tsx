@@ -59,7 +59,8 @@ export interface CreatorStudioViewProps {
     starterPrompt: string,
     title: string,
     subject?: SubjectType,
-    subjectId?: string
+    subjectId?: string,
+    options?: { autoSend?: boolean }
   ) => void;
   onOpenNewSubject: () => void;
 }
@@ -160,6 +161,9 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
   onOpenNewSubject
 }) => {
   const [subTab, setSubTab] = useState<StudioSubTab>(initialSubTab);
+  const [freeCreateOpen, setFreeCreateOpen] = useState(false);
+  const [freeCreateText, setFreeCreateText] = useState('');
+  const [freeCreateError, setFreeCreateError] = useState<string | null>(null);
   const [selectedWidgetId, setSelectedWidgetId] = useState<string>(
     () => initialWidgetId || widgets[0]?.id || ''
   );
@@ -501,7 +505,114 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                   </div>
                 </button>
               ))}
+              <button
+                type="button"
+                data-studio-template="free-create"
+                data-studio-free-create="true"
+                onClick={() => {
+                  setFreeCreateOpen(true);
+                  setFreeCreateError(null);
+                }}
+                className="group flex flex-col justify-between rounded-2xl border border-dashed border-accent/45 bg-accent-soft/20 p-3.5 text-left transition-all hover:border-accent hover:bg-accent-soft/45 sm:col-span-2"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent">
+                      自定义
+                    </span>
+                    <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                      展开输入 →
+                    </span>
+                  </div>
+                  <h4 className="mt-2 text-xs font-bold text-ink sm:text-sm">
+                    + 自由创造
+                  </h4>
+                  <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                    自由输入你想定制的工具、符号包、Gem 导师、Skill 或交互 Canvas 需求，自动创建未分类对话并由 Agent 路由执行。
+                  </p>
+                </div>
+              </button>
             </div>
+
+            {freeCreateOpen && (
+              <form
+                data-studio-free-create-form="true"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed = freeCreateText.trim();
+                  if (!trimmed) {
+                    setFreeCreateError('请先输入你想创造的工具、符号包或交互演示需求。');
+                    return;
+                  }
+                  const shortTitle =
+                    Array.from(trimmed.replace(/\s+/g, ' ')).slice(0, 12).join('') ||
+                    '自由创造';
+                  setFreeCreateError(null);
+                  setFreeCreateOpen(false);
+                  setFreeCreateText('');
+                  onStartCreatorChat(
+                    trimmed,
+                    shortTitle,
+                    undefined,
+                    UNCLASSIFIED_SUBJECT_ID,
+                    { autoSend: true }
+                  );
+                }}
+                className="mt-3 space-y-2.5 rounded-2xl border border-accent/35 bg-surface/65 p-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-ink">
+                    描述你想自由创造的内容
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFreeCreateOpen(false);
+                      setFreeCreateError(null);
+                    }}
+                    className="text-xs text-muted hover:text-ink"
+                  >
+                    取消
+                  </button>
+                </div>
+                <textarea
+                  rows={3}
+                  autoFocus
+                  data-studio-free-create-input="true"
+                  value={freeCreateText}
+                  onChange={(e) => {
+                    setFreeCreateText(e.target.value);
+                    if (freeCreateError) setFreeCreateError(null);
+                  }}
+                  placeholder="例如：帮我做一个线性代数的矩阵秩与行变换检查 Skill；或生成一个牛顿切线法交互 Canvas…"
+                  className="w-full rounded-xl border border-ink/15 bg-canvas p-2.5 text-xs leading-relaxed text-ink placeholder:text-muted/70 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15"
+                />
+                {freeCreateError && (
+                  <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                    {freeCreateError}
+                  </p>
+                )}
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFreeCreateOpen(false);
+                      setFreeCreateError(null);
+                    }}
+                    className="rounded-xl border border-ink/15 bg-canvas px-3 py-1.5 text-xs font-medium text-muted hover:text-ink"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    data-studio-free-create-submit="true"
+                    className="rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+                  >
+                    开始创造
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </section>
       )}

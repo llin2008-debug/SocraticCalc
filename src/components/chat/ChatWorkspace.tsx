@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import katex from 'katex';
 import {
   AlertCircle,
   ArrowDown,
   BookOpen,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Download,
   ImagePlus,
@@ -278,6 +280,65 @@ type AbortReason = 'user_stop' | 'session_switch' | 'session_delete' | 'unmount'
 
 const AUTO_TITLE_MAX_CHARS = 14;
 
+const AUTO_TITLE_LEADING_PUNCT_REGEX = /^[“"‘'「『【（(：:,，、\s]+/;
+const AUTO_TITLE_TRAILING_PUNCT_REGEX = /[？?。！!；;：:，,、]+$/;
+const AUTO_TITLE_STRIP_PREFIXES: ReadonlyArray<string> = [
+  '麻烦帮我',
+  '能不能帮我',
+  '可以帮我',
+  '我想问一下',
+  '给我解释一下',
+  '给我讲一下',
+  '给我讲讲',
+  '联网搜索一下',
+  '联网查一下',
+  '联网搜一下',
+  '用可视化方式直观',
+  '用几何方式直观',
+  '用可视化方式',
+  '用几何方式',
+  '请帮我',
+  '请给我',
+  '我想了解',
+  '我想问',
+  '解释一下',
+  '说明一下',
+  '介绍一下',
+  '分析一下',
+  '梳理一下',
+  '总结一下',
+  '对比一下',
+  '比较一下',
+  '搜索一下',
+  '联网查',
+  '查一下',
+  '搜一下',
+  '讲一下',
+  '看一下',
+  '问一下',
+  '能不能',
+  '直观地',
+  '帮我',
+  '帮忙',
+  '麻烦',
+  '请问',
+  '能否',
+  '可以',
+  '给我',
+  '查查',
+  '直观',
+  '讲讲',
+  '看看',
+  '请',
+  '帮'
+];
+
+interface Stage2TitleNamingContext {
+  stage1Title: string;
+  firstUserText: string;
+  hasImage: boolean;
+}
+
 const DEFAULT_PLACEHOLDER_TITLES = new Set<string>([
   DEFAULT_UNCLASSIFIED_TITLE,
   SUBJECT_LABELS.calculus.defaultTitle,
@@ -297,6 +358,36 @@ function isDefaultPlaceholderTitle(title: string, subject: SubjectType): boolean
   if (!trimmed) return true;
   if (trimmed === SUBJECT_LABELS[subject].defaultTitle) return true;
   return DEFAULT_PLACEHOLDER_TITLES.has(trimmed);
+}
+
+function stripAutoTitleCommandPrefixes(raw: string): string {
+  let current = raw.trim();
+  let changed = true;
+  let guard = 0;
+
+  while (changed && guard < 8) {
+    changed = false;
+    guard += 1;
+
+    const noLeadPunct = current.replace(AUTO_TITLE_LEADING_PUNCT_REGEX, '');
+    if (noLeadPunct !== current) {
+      current = noLeadPunct;
+      changed = true;
+    }
+
+    for (const prefix of AUTO_TITLE_STRIP_PREFIXES) {
+      if (current.startsWith(prefix)) {
+        const rest = current.slice(prefix.length).replace(AUTO_TITLE_LEADING_PUNCT_REGEX, '');
+        if (Array.from(rest).length >= 2) {
+          current = rest;
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+
+  return current.replace(AUTO_TITLE_TRAILING_PUNCT_REGEX, '').trim();
 }
 
 function buildAutoSessionTitle(
@@ -322,10 +413,170 @@ function buildAutoSessionTitle(
     .trim();
 
   if (!normalized) return fallback;
-  const chars = Array.from(normalized);
+  const stripped = stripAutoTitleCommandPrefixes(normalized);
+  const candidate = Array.from(stripped).length >= 2 ? stripped : normalized;
+  const chars = Array.from(candidate);
   return chars.length > maxChars
     ? `${chars.slice(0, maxChars).join('')}…`
-    : normalized;
+    : candidate;
+}
+
+/**
+ * 清洗阶段二 LLM 生成的精简会话标题：剥离 <think>、Markdown 符号、首尾引号与末尾句号
+ */
+export function sanitizeRefinedSessionTitle(raw: string): string | null {
+  if (!raw) return null;
+  const withoutThink = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, ' ')
+    .replace(/<think>[\s\S]*$/gi, ' ')
+    .trim();
+  const firstLine = withoutThink
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstLine) return null;
+
+  const cleaned = firstLine
+    .replace(/^(?:标题|主题|对话标题|会话标题)\s*[:：]\s*/i, '')
+    .replace(/[*_`#>]+/g, '')
+    .replace(/^[“”"'‘’「」『』《》【】()（）\s]+/, '')
+    .replace(/[“”"'‘’「」『』《》【】()（）\s]+$/, '')
+    .replace(/[。！？?!；;：:，,]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const chars = Array.from(cleaned);
+  if (chars.length < 2) return null;
+  return chars.length > AUTO_TITLE_MAX_CHARS
+    ? chars.slice(0, AUTO_TITLE_MAX_CHARS).join('')
+    : cleaned;
+}
+
+/**
+ * 规范化从 Canvas / 交互组件插入的 LaTeX 文本：
+ * - 若首尾已是 $...$ / $$...$$ 或文本中已含成对公式定界符（如 functionPlot 图文混排），原样保留避免双包
+ * - 若为 \[...\] / \(...\) 转为 $$...$$ / $...$
+ * - 若为纯裸公式则自动补齐 $...$（多行或含 \begin{ 环境则补为 $$...$$）
+ */
+export function normalizeInsertedLatex(raw: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return '';
+
+  if (
+    (cleaned.startsWith('$$') && cleaned.endsWith('$$') && cleaned.length > 4) ||
+    (cleaned.startsWith('$') &&
+      cleaned.endsWith('$') &&
+      cleaned.length > 2 &&
+      !cleaned.startsWith('$$'))
+  ) {
+    return cleaned;
+  }
+
+  if (cleaned.startsWith('\\[') && cleaned.endsWith('\\]') && cleaned.length > 4) {
+    return `$$${cleaned.slice(2, -2).trim()}$$`;
+  }
+  if (cleaned.startsWith('\\(') && cleaned.endsWith('\\)') && cleaned.length > 4) {
+    return `$${cleaned.slice(2, -2).trim()}$`;
+  }
+
+  if (/\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/.test(cleaned)) {
+    return cleaned;
+  }
+
+  if (cleaned.includes('\n') || /\\begin\{/.test(cleaned)) {
+    return `$$\n${cleaned}\n$$`;
+  }
+
+  return `$${cleaned}$`;
+}
+
+const TYPICAL_LATEX_CMD_REGEX =
+  /\\(?:d?frac|t?frac|sqrt|sum|i?i?nt|oint|lim|partial|nabla|sin|cos|tan|sec|csc|cot|arcsin|arccos|arctan|ln|log|exp|alpha|beta|gamma|delta|epsilon|varepsilon|theta|lambda|mu|pi|sigma|phi|varphi|omega|infty|to|rightarrow|Rightarrow|Leftrightarrow|cdot|times|div|pm|leq?|geq?|neq|approx|equiv|sim|begin|end|mathbb|mathrm|mathbf|mathcal|operatorname|text|vec|hat|bar|tilde|overline|underline|left|right|binom)(?![a-zA-Z])/;
+
+const COMPOSER_MATH_SEGMENT_REGEX = /(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/g;
+const COMPOSER_CJK_CHAR_REGEX = /[\u4e00-\u9fff]/;
+
+interface ComposerPreviewToken {
+  type: 'text' | 'math';
+  value: string;
+  displayMode?: boolean;
+}
+
+function tokenizeComposerFormulaPreview(raw: string): ComposerPreviewToken[] | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const hasPairedDollar = /\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/.test(trimmed);
+  if (hasPairedDollar) {
+    const parts = trimmed.split(COMPOSER_MATH_SEGMENT_REGEX);
+    const tokens: ComposerPreviewToken[] = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      if (!part) continue;
+      if (i % 2 === 1) {
+        const isBlock = part.startsWith('$$') && part.endsWith('$$');
+        const inner = isBlock ? part.slice(2, -2).trim() : part.slice(1, -1).trim();
+        if (!inner) continue;
+        tokens.push({
+          type: 'math',
+          value: katex.renderToString(inner, {
+            displayMode: false,
+            throwOnError: false,
+            strict: false
+          }),
+          displayMode: isBlock
+        });
+      } else {
+        tokens.push({ type: 'text', value: part });
+      }
+    }
+    return tokens.some((t) => t.type === 'math') ? tokens : null;
+  }
+
+  if (!TYPICAL_LATEX_CMD_REGEX.test(trimmed) || trimmed.includes('$')) {
+    return null;
+  }
+
+  // 无 $ 的纯裸 LaTeX 命令（不含中文字符）时整段尝试 renderToString
+  if (!COMPOSER_CJK_CHAR_REGEX.test(trimmed.replace(/\\text\{[^}]*\}/g, ''))) {
+    return [
+      {
+        type: 'math',
+        value: katex.renderToString(trimmed, {
+          displayMode: false,
+          throwOnError: false,
+          strict: false
+        })
+      }
+    ];
+  }
+
+  // 混含中文与裸 LaTeX 时，仅将裸命令片段渲染为 KaTeX，中文保持纯文本节点
+  const bareRegex =
+    /(?:[0-9a-zA-Z+\-=/^_()]*\\[a-zA-Z]+(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})*(?:[_^](?:\{[^{}]*\}|[0-9a-zA-Z]))*[0-9a-zA-Z+\-=/^_()'"]*)/g;
+  const tokens: ComposerPreviewToken[] = [];
+  let cursor = 0;
+  for (const match of trimmed.matchAll(bareRegex)) {
+    const start = match.index ?? 0;
+    const rawSpan = match[0];
+    if (!TYPICAL_LATEX_CMD_REGEX.test(rawSpan)) continue;
+    if (start > cursor) {
+      tokens.push({ type: 'text', value: trimmed.slice(cursor, start) });
+    }
+    tokens.push({
+      type: 'math',
+      value: katex.renderToString(rawSpan, {
+        displayMode: false,
+        throwOnError: false,
+        strict: false
+      })
+    });
+    cursor = start + rawSpan.length;
+  }
+  if (cursor < trimmed.length) {
+    tokens.push({ type: 'text', value: trimmed.slice(cursor) });
+  }
+  return tokens.some((t) => t.type === 'math') ? tokens : null;
 }
 
 /**
@@ -599,6 +850,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     Record<string, boolean>
   >({});
   const [symbolBarOpen, setSymbolBarOpen] = useState<boolean>(false);
+  const [katexPreviewCollapsed, setKatexPreviewCollapsed] = useState<boolean>(false);
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [slashSelectedIndex, setSlashSelectedIndex] = useState(0);
   const [activeCanvas, setActiveCanvas] = useState<CanvasArtifactMeta | null>(null);
@@ -609,6 +861,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   );
 
   const requestAbortRef = useRef<AbortController | null>(null);
+  const titleNamingControllersRef = useRef<Set<AbortController>>(new Set());
   const abortReasonRef = useRef<AbortReason | null>(null);
   const streamingDraftRef = useRef<StreamingDraftState | null>(null);
   const streamingRafRef = useRef<number | null>(null);
@@ -920,6 +1173,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       abortReasonRef.current = 'unmount';
       requestAbortRef.current?.abort();
       requestAbortRef.current = null;
+      titleNamingControllersRef.current.forEach((ctrl) => ctrl.abort());
+      titleNamingControllersRef.current.clear();
       if (streamingRafRef.current !== null) {
         window.cancelAnimationFrame(streamingRafRef.current);
         streamingRafRef.current = null;
@@ -1139,13 +1394,86 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     });
   }, []);
 
+  const composerFormulaPreview = useMemo(() => {
+    if (symbolBarOpen) return null;
+    return tokenizeComposerFormulaPreview(inputText);
+  }, [inputText, symbolBarOpen]);
+
+  useEffect(() => {
+    if (!inputText.trim() || (!symbolBarOpen && !composerFormulaPreview)) {
+      setKatexPreviewCollapsed(false);
+    }
+  }, [composerFormulaPreview, inputText, symbolBarOpen]);
+
+  const requestStage2SessionTitle = useCallback(
+    async (
+      targetSessionId: string,
+      namingCtx: Stage2TitleNamingContext,
+      assistantReplyText: string
+    ) => {
+      if (settings.modelConfig.demoMode) return;
+      const ctrl = new AbortController();
+      titleNamingControllersRef.current.add(ctrl);
+      try {
+        const userSummary = namingCtx.firstUserText
+          ? namingCtx.firstUserText.slice(0, 220)
+          : namingCtx.hasImage
+            ? '用户上传了一张数理题目截图（无文字说明）'
+            : '用户发起了数理学习对话';
+        const replySnippet = stripReadyForQuizTag(assistantReplyText)
+          .cleanContent.replace(/\s+/g, ' ')
+          .slice(0, 320);
+
+        const response = await sendChatCompletion(
+          settings.modelConfig,
+          [
+            {
+              role: 'system',
+              content:
+                '你是对话标题提炼助手。请根据首轮用户提问和助手回复，提炼一个 6 到 12 个汉字的简洁中文主题标题。要求：直接输出标题本身，不要包含引号、书名号、句号、思考过程或“标题：”前缀。'
+            },
+            {
+              role: 'user',
+              content: `首轮用户消息：${userSummary}\n助手回复摘要：${replySnippet}`
+            }
+          ],
+          {
+            maxTokens: 30,
+            temperature: 0.2,
+            timeoutMs: 12_000,
+            signal: ctrl.signal
+          }
+        );
+
+        if (ctrl.signal.aborted) return;
+        const refinedTitle = sanitizeRefinedSessionTitle(response.content);
+        if (!refinedTitle || refinedTitle === namingCtx.stage1Title) return;
+
+        // 仅当会话标题仍等于阶段一标题时写回，防止覆盖用户在首轮期间的手动重命名
+        setSessions((prev) =>
+          prev.map((session) =>
+            session.id === targetSessionId && session.title === namingCtx.stage1Title
+              ? { ...session, title: refinedTitle }
+              : session
+          )
+        );
+      } catch {
+        // 静默失败，保留阶段一标题，不影响主对话流
+      } finally {
+        titleNamingControllersRef.current.delete(ctrl);
+      }
+    },
+    [setSessions, settings.modelConfig]
+  );
+
   const executeAssistantRequest = useCallback(
     async (
       targetSessionId: string,
       subject: SubjectType,
       historySnapshot: StoredChatMessage[],
       existingRagContext?: StoredRagCitation[],
-      forceAgentDemo?: boolean
+      forceAgentDemo?: boolean,
+      stage2NamingCtx?: Stage2TitleNamingContext
     ) => {
       if (requestAbortRef.current) {
         return;
@@ -1389,6 +1717,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               : session
           )
         );
+
+        if (
+          stage2NamingCtx &&
+          !settings.modelConfig.demoMode &&
+          !isDemoReply &&
+          stripped.cleanContent.trim().length > 0
+        ) {
+          void requestStage2SessionTitle(
+            targetSessionId,
+            stage2NamingCtx,
+            stripped.cleanContent
+          );
+        }
       } catch (error) {
         const draftSnapshot =
           streamingDraftRef.current?.id === draftId
@@ -1447,6 +1788,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       flashcardEnabled,
       memoryInjectionEnabled,
       onStorageMutated,
+      requestStage2SessionTitle,
       scheduleStreamingDraftFlush,
       searchConfig,
       sessions,
@@ -2379,7 +2721,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       targetSession.id,
       effectiveSubject,
       nextMessages,
-      targetSession.ragContext
+      targetSession.ragContext,
+      undefined,
+      shouldAutoName
+        ? {
+            stage1Title: nextTitle,
+            firstUserText: trimmedText,
+            hasImage: Boolean(assetId || fallbackImageDataUrl)
+          }
+        : undefined
     );
   };
 
@@ -2724,8 +3074,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const handleInsertLatexFromWidget = useCallback(
     (latex: string) => {
-      const cleaned = latex.trim();
-      if (!cleaned) return;
+      const normalized = normalizeInsertedLatex(latex);
+      if (!normalized) return;
       setInputText((prev) => {
         const el = textareaRef.current;
         if (
@@ -2736,17 +3086,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         ) {
           const start = el.selectionStart;
           const end = el.selectionEnd;
-          const next = prev.slice(0, start) + cleaned + prev.slice(end);
+          const next = prev.slice(0, start) + normalized + prev.slice(end);
           window.requestAnimationFrame(() => {
             const target = textareaRef.current;
             if (!target) return;
-            const pos = start + cleaned.length;
+            const pos = start + normalized.length;
             target.focus({ preventScroll: true });
             target.setSelectionRange(pos, pos);
           });
           return next;
         }
-        return prev ? `${prev}${prev.endsWith('\n') || prev.endsWith(' ') ? '' : ' '}${cleaned}` : cleaned;
+        return prev ? `${prev}${prev.endsWith('\n') || prev.endsWith(' ') ? '' : ' '}${normalized}` : normalized;
       });
       showToast('已插入组件内容至输入框草稿（不会自动发送）。', 'emerald');
     },
@@ -3918,6 +4268,49 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             data-composer-card="true"
             className="flex flex-col rounded-2xl border border-ink/15 bg-surface/80 transition-colors focus-within:border-accent focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/15"
           >
+            {/* 卡内嵌 KaTeX 实时预览条（MathLive 打开时自动隐藏，不干涉外侧提示条与弹窗） */}
+            {composerFormulaPreview && (
+              <div
+                data-composer-katex-preview="true"
+                className="flex max-h-[64px] items-start gap-2 overflow-y-auto rounded-t-2xl border-b border-ink/10 bg-canvas/75 px-3 py-1.5"
+              >
+                <span className="mt-0.5 shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent">
+                  公式预览
+                </span>
+                {!katexPreviewCollapsed ? (
+                  <div className="min-w-0 flex-1 overflow-x-auto text-xs leading-6 text-ink">
+                    {composerFormulaPreview.map((token, idx) =>
+                      token.type === 'math' ? (
+                        <span
+                          key={idx}
+                          className="mx-0.5 inline-block align-middle"
+                          dangerouslySetInnerHTML={{ __html: token.value }}
+                        />
+                      ) : (
+                        <span key={idx}>{token.value}</span>
+                      )
+                    )}
+                  </div>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate pt-0.5 text-[11px] text-muted">
+                    已折叠实时公式预览
+                  </span>
+                )}
+                <button
+                  type="button"
+                  aria-label={katexPreviewCollapsed ? '展开公式预览' : '折叠公式预览'}
+                  onClick={() => setKatexPreviewCollapsed((prev) => !prev)}
+                  className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-ink/5 hover:text-ink"
+                >
+                  {katexPreviewCollapsed ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
+
             <input
               ref={fileInputRef}
               type="file"

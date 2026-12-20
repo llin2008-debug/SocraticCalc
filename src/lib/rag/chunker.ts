@@ -659,6 +659,14 @@ export function inferTagsFromText(text: string, subject?: SubjectType): string[]
 }
 
 /**
+ * 概率论与数理统计高频保护词正则：
+ * 用于防止「中心极限定理」等概率统计内容因含有「极限」等词被误归类为高等数学（calculus）。
+ * 注意：保留 MATH_OPERATOR_RULES 与 AUTO_TAG_RULES 中的「极限」规则不动，避免影响 extractMathOperators。
+ */
+export const PROB_STATS_GUARD_REGEX =
+  /中心极限定理|大数定律|概率论|数理统计|条件概率|全概率|概率密度|概率分布|分布函数|概率|数学期望|方差|协方差|相关系数|随机变量|正态分布|高斯分布|泊松分布|二项分布|指数分布|均匀分布|卡方分布|贝叶斯|马尔可夫|假设检验|置信区间|极大似然|独立同分布/g;
+
+/**
  * 计算文本在内置两科（高等数学 / 线性代数）上的特征得分
  */
 export function scoreBuiltinSubjects(
@@ -666,6 +674,7 @@ export function scoreBuiltinSubjects(
   fileName = ''
 ): { calcScore: number; linalgScore: number } {
   const combined = `${fileName}\n${text}`;
+  const combinedForCalc = combined.replace(/中心极限定理/g, ' ');
 
   const calculusSignals: Array<[RegExp, number]> = [
     [/高等数学|高数|微积分|calculus/gi, 4],
@@ -683,7 +692,7 @@ export function scoreBuiltinSubjects(
 
   let calcScore = 0;
   for (const [regex, weight] of calculusSignals) {
-    const hits = combined.match(regex);
+    const hits = combinedForCalc.match(regex);
     if (hits) calcScore += Math.min(hits.length, 6) * weight;
   }
 
@@ -691,6 +700,15 @@ export function scoreBuiltinSubjects(
   for (const [regex, weight] of linalgSignals) {
     const hits = combined.match(regex);
     if (hits) linalgScore += Math.min(hits.length, 6) * weight;
+  }
+
+  const probStatsHits = combined.match(PROB_STATS_GUARD_REGEX);
+  const probStatsScore = probStatsHits
+    ? Math.min(probStatsHits.length, 6) * 3
+    : 0;
+  if (probStatsScore > 0) {
+    if (calcScore <= probStatsScore) calcScore = 0;
+    if (linalgScore <= probStatsScore) linalgScore = 0;
   }
 
   return { calcScore, linalgScore };
