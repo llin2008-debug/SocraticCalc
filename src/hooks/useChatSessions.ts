@@ -174,7 +174,7 @@ export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
     setSessions((prev) => {
       const remaining = prev.filter((session) => session.id !== deletedId);
       if (remaining.length === 0) {
-        const replacement = createChatSession({ subject: 'calculus' });
+        const replacement = createChatSession();
         setActiveSessionId(replacement.id);
         return [replacement];
       }

@@ -1,11 +1,29 @@
 import type { SubjectType } from '../../types/rag';
 import type { SubjectDefinition } from '../../types/subject';
-import { inferSubjectFromContent, tokenizeForRag } from '../rag/chunker';
+import {
+  inferSubjectFromContent,
+  scoreBuiltinSubjects,
+  tokenizeForRag
+} from '../rag/chunker';
 
 export const SUBJECTS_STORAGE_KEY = 'socraticcalc_subjects_v1';
 export const SUBJECTS_CHANGE_EVENT = 'socraticcalc:subjects-change';
+export const UNCLASSIFIED_SUBJECT_ID = 'unclassified';
 
 const BUILTIN_TIMESTAMP = '2026-12-19T00:00:00.000Z';
+
+/**
+ * 未分类会话展示元数据（不修改冻结契约 SubjectType，仅通过可选 subjectId 表达）
+ */
+export const UNCLASSIFIED_SUBJECT_META: SubjectDefinition = {
+  id: UNCLASSIFIED_SUBJECT_ID,
+  name: '未分类',
+  shortName: '未分类',
+  keywords: [],
+  baseSubject: 'calculus',
+  builtin: true,
+  createdAt: BUILTIN_TIMESTAMP
+};
 
 /**
  * 默认内置学科（严格对齐冻结契约 'calculus' 与 'linalg'，严禁使用 'linear-algebra'）
@@ -87,7 +105,14 @@ function normalizeSingleSubject(raw: unknown): SubjectDefinition | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   const id = typeof obj.id === 'string' ? obj.id.trim() : '';
-  if (!id || id === 'calculus' || id === 'linalg') return null;
+  if (
+    !id ||
+    id === 'calculus' ||
+    id === 'linalg' ||
+    id === UNCLASSIFIED_SUBJECT_ID
+  ) {
+    return null;
+  }
 
   const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 24) : '';
   if (!name) return null;
@@ -194,7 +219,12 @@ export function addCustomSubject(input: {
   }
 
   let candidateId = input.id ? sanitizeSubjectId(input.id) : sanitizeSubjectId(name);
-  if (candidateId === 'calculus' || candidateId === 'linalg' || current.some((s) => s.id === candidateId)) {
+  if (
+    candidateId === 'calculus' ||
+    candidateId === 'linalg' ||
+    candidateId === UNCLASSIFIED_SUBJECT_ID ||
+    current.some((s) => s.id === candidateId)
+  ) {
     candidateId = `subj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
   }
 
@@ -242,6 +272,9 @@ export function resolveSubjectMeta(
   subjectId: string | undefined,
   fallbackSubject: SubjectType
 ): SubjectDefinition {
+  if (subjectId === UNCLASSIFIED_SUBJECT_ID) {
+    return UNCLASSIFIED_SUBJECT_META;
+  }
   if (subjectId) {
     const matched = subjects.find((s) => s.id === subjectId);
     if (matched) return matched;
@@ -250,6 +283,67 @@ export function resolveSubjectMeta(
     subjects.find((s) => s.id === fallbackSubject) ??
     (fallbackSubject === 'linalg' ? BUILTIN_SUBJECTS[1] : BUILTIN_SUBJECTS[0])
   );
+}
+
+/**
+ * 强匹配学科推断：用于新建「未分类」会话首条消息自动归类；无强匹配或平局时返回 null 维持未分类
+ */
+export function classifySubjectStrongMatch(
+  text: string,
+  subjects: ReadonlyArray<SubjectDefinition>,
+  fileName = ''
+): { subject: SubjectType; subjectId: string } | null {
+  const combined = `${fileName}\n${text}`.trim();
+  if (!combined) return null;
+
+  const lowerCombined = combined.toLowerCase();
+  const tokens = new Set(tokenizeForRag(combined));
+  const customSubjects = subjects.filter(
+    (s) => !s.builtin && s.id !== UNCLASSIFIED_SUBJECT_ID
+  );
+
+  let bestCustom: SubjectDefinition | null = null;
+  let bestScore = 0;
+
+  for (const subj of customSubjects) {
+    let score = 0;
+    const names = [subj.name, subj.shortName].filter(Boolean);
+    for (const label of names) {
+      const lowerLabel = label.toLowerCase();
+      if (lowerCombined.includes(lowerLabel)) {
+        score += 5;
+      }
+    }
+    for (const kw of subj.keywords) {
+      const lowerKw = kw.toLowerCase().trim();
+      if (!lowerKw) continue;
+      if (tokens.has(lowerKw)) {
+        score += 3;
+      } else if (lowerKw.length >= 2 && lowerCombined.includes(lowerKw)) {
+        score += 2;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestCustom = subj;
+    }
+  }
+
+  if (bestCustom && bestScore >= 2) {
+    return {
+      subject: bestCustom.baseSubject,
+      subjectId: bestCustom.id
+    };
+  }
+
+  const { calcScore, linalgScore } = scoreBuiltinSubjects(combined, fileName);
+  if (linalgScore > calcScore && linalgScore >= 2) {
+    return { subject: 'linalg', subjectId: 'linalg' };
+  }
+  if (calcScore > linalgScore && calcScore >= 2) {
+    return { subject: 'calculus', subjectId: 'calculus' };
+  }
+  return null;
 }
 
 /**

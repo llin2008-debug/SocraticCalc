@@ -21,11 +21,13 @@ import type {
   ToolViewAction,
   WidgetRenderMeta
 } from '../../types/agent';
+import { UNCLASSIFIED_SUBJECT_ID } from '../../lib/subjects/subjectStorage';
 import type { ChatMessage, ChatMessageContentPart } from '../../services/llm';
 import type { SubjectType } from '../../types/rag';
 
 export const CHAT_SESSIONS_STORAGE_KEY = 'socraticcalc_chat_sessions_v1';
 export const CHAT_ACTIVE_SESSION_KEY = 'socraticcalc_active_session_id_v1';
+export const DEFAULT_UNCLASSIFIED_TITLE = '新对话';
 
 export type SocraticActionType = 'STRONG_HINT' | 'SHOW_STEP';
 
@@ -142,15 +144,27 @@ export function createChatSession(params?: {
   examSetId?: string;
   questionId?: string;
 }): ChatSession {
+  const hasExplicitSubject = params?.subject !== undefined;
+  const trimmedSubjectId = params?.subjectId?.trim();
+  const isUnclassified =
+    trimmedSubjectId === UNCLASSIFIED_SUBJECT_ID ||
+    (!hasExplicitSubject && !trimmedSubjectId);
   const subject: SubjectType = params?.subject === 'linalg' ? 'linalg' : 'calculus';
+  const subjectId = isUnclassified
+    ? UNCLASSIFIED_SUBJECT_ID
+    : trimmedSubjectId || subject;
   const trimmedTitle = params?.title?.trim();
   const now = new Date().toISOString();
 
   return {
     id: generateChatId('sess'),
-    title: trimmedTitle || SUBJECT_LABELS[subject].defaultTitle,
+    title:
+      trimmedTitle ||
+      (isUnclassified
+        ? DEFAULT_UNCLASSIFIED_TITLE
+        : SUBJECT_LABELS[subject].defaultTitle),
     subject,
-    subjectId: params?.subjectId?.trim() || subject,
+    subjectId,
     archived: params?.archived === true ? true : undefined,
     sessionKind: params?.sessionKind === 'creator' ? 'creator' : undefined,
     messages: [],
@@ -707,7 +721,7 @@ export function normalizeSession(raw: unknown): ChatSession | null {
 
 export function loadChatSessions(): LoadedChatState {
   if (typeof window === 'undefined') {
-    const initial = createChatSession({ subject: 'calculus' });
+    const initial = createChatSession();
     return { sessions: [initial], activeSessionId: initial.id };
   }
 
@@ -715,7 +729,7 @@ export function loadChatSessions(): LoadedChatState {
     const raw = window.localStorage.getItem(CHAT_SESSIONS_STORAGE_KEY);
     const savedActiveId = window.localStorage.getItem(CHAT_ACTIVE_SESSION_KEY);
     if (!raw) {
-      const initial = createChatSession({ subject: 'calculus' });
+      const initial = createChatSession();
       return { sessions: [initial], activeSessionId: initial.id };
     }
 
@@ -729,7 +743,7 @@ export function loadChatSessions(): LoadedChatState {
       .filter((s): s is ChatSession => s !== null);
 
     if (sessions.length === 0) {
-      const initial = createChatSession({ subject: 'calculus' });
+      const initial = createChatSession();
       return { sessions: [initial], activeSessionId: initial.id };
     }
 
@@ -740,7 +754,7 @@ export function loadChatSessions(): LoadedChatState {
       activeSessionId: activeExists && savedActiveId ? savedActiveId : sessions[0].id
     };
   } catch {
-    const initial = createChatSession({ subject: 'calculus' });
+    const initial = createChatSession();
     return { sessions: [initial], activeSessionId: initial.id };
   }
 }
@@ -941,7 +955,7 @@ export function toApiChatMessages(
  */
 export async function loadChatSessionsAsync(): Promise<LoadedChatState> {
   if (typeof window === 'undefined') {
-    const initial = createChatSession({ subject: 'calculus' });
+    const initial = createChatSession();
     return { sessions: [initial], activeSessionId: initial.id };
   }
 
@@ -957,7 +971,7 @@ export async function loadChatSessionsAsync(): Promise<LoadedChatState> {
       .filter((s): s is ChatSession => s !== null);
 
     if (sessions.length === 0) {
-      const initial = createChatSession({ subject: 'calculus' });
+      const initial = createChatSession();
       const record: SessionRecord = { ...initial };
       await db.sessions.put(record);
       try {

@@ -659,9 +659,12 @@ export function inferTagsFromText(text: string, subject?: SubjectType): string[]
 }
 
 /**
- * 根据文件名与正文内容自动推断高数 / 线代学科归属
+ * 计算文本在内置两科（高等数学 / 线性代数）上的特征得分
  */
-export function inferSubjectFromContent(text: string, fileName = ''): SubjectType {
+export function scoreBuiltinSubjects(
+  text: string,
+  fileName = ''
+): { calcScore: number; linalgScore: number } {
   const combined = `${fileName}\n${text}`;
 
   const calculusSignals: Array<[RegExp, number]> = [
@@ -673,8 +676,8 @@ export function inferSubjectFromContent(text: string, fileName = ''): SubjectTyp
 
   const linalgSignals: Array<[RegExp, number]> = [
     [/线性代数|线代|linalg|linear\s*algebra/gi, 4],
-    [/\\begin\{[pbvBV]?matrix\}|实对称|正交对角化|正交矩阵|特征值|特征向量/gi, 3],
-    [/线性无关|线性相关|线性方程组|基础解系|增广矩阵|伴随矩阵|初等行变换|矩阵的秩|行列式|可逆矩阵|二次型/gi, 2],
+    [/\\begin\{[pbvBV]?matrix\}|实对称|正交对角化|正交变换|正交矩阵|特征值|特征向量/gi, 3],
+    [/线性无关|线性相关|线性方程组|基础解系|增广矩阵|伴随矩阵|初等行变换|矩阵的秩|行列式|可逆矩阵|二次型|配方法|标准形|规范形|惯性指数|合同变换/gi, 2],
     [/\\lambda\b|Q\^T|A\^\*|A\^\{?-1\}?|\\text\{tr\}/gi, 2]
   ];
 
@@ -690,6 +693,14 @@ export function inferSubjectFromContent(text: string, fileName = ''): SubjectTyp
     if (hits) linalgScore += Math.min(hits.length, 6) * weight;
   }
 
+  return { calcScore, linalgScore };
+}
+
+/**
+ * 根据文件名与正文内容自动推断高数 / 线代学科归属
+ */
+export function inferSubjectFromContent(text: string, fileName = ''): SubjectType {
+  const { calcScore, linalgScore } = scoreBuiltinSubjects(text, fileName);
   return linalgScore > calcScore ? 'linalg' : 'calculus';
 }
 

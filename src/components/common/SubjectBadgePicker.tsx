@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
-import { resolveSubjectMeta } from '../../lib/subjects/subjectStorage';
+import {
+  resolveSubjectMeta,
+  UNCLASSIFIED_SUBJECT_ID,
+  UNCLASSIFIED_SUBJECT_META
+} from '../../lib/subjects/subjectStorage';
 import type { SubjectType } from '../../types/rag';
 import type { SubjectDefinition } from '../../types/subject';
 
@@ -11,6 +15,7 @@ export interface SubjectBadgePickerProps {
   onSelect: (subjectId: string, baseSubject: SubjectType) => void;
   size?: 'xs' | 'sm';
   align?: 'left' | 'right';
+  allowUnclassified?: boolean;
 }
 
 export const SubjectBadgePicker: React.FC<SubjectBadgePickerProps> = ({
@@ -19,11 +24,15 @@ export const SubjectBadgePicker: React.FC<SubjectBadgePickerProps> = ({
   fallbackSubject,
   onSelect,
   size = 'xs',
-  align = 'left'
+  align = 'left',
+  allowUnclassified = false
 }) => {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const current = resolveSubjectMeta(subjects, subjectId, fallbackSubject);
+  const options = allowUnclassified
+    ? [UNCLASSIFIED_SUBJECT_META, ...subjects]
+    : subjects;
 
   useEffect(() => {
     if (!open) return;
@@ -60,11 +69,13 @@ export const SubjectBadgePicker: React.FC<SubjectBadgePickerProps> = ({
         className={`inline-flex items-center gap-0.5 rounded-lg font-semibold transition-colors ${
           size === 'sm' ? 'px-2 py-0.5 text-[11px]' : 'px-1.5 py-0.5 text-[10px]'
         } ${
-          current.id === 'calculus'
-            ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25 hover:bg-accent-soft/80'
-            : current.id === 'linalg'
-              ? 'bg-surface text-ink/85 ring-1 ring-inset ring-ink/15 hover:bg-surface/80'
-              : 'bg-accent-soft/75 text-ink ring-1 ring-inset ring-accent/30 hover:bg-accent-soft'
+          current.id === UNCLASSIFIED_SUBJECT_ID
+            ? 'bg-surface/90 text-muted ring-1 ring-inset ring-ink/15 hover:bg-surface hover:text-ink'
+            : current.id === 'calculus'
+              ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25 hover:bg-accent-soft/80'
+              : current.id === 'linalg'
+                ? 'bg-surface text-ink/85 ring-1 ring-inset ring-ink/15 hover:bg-surface/80'
+                : 'bg-accent-soft/75 text-ink ring-1 ring-inset ring-accent/30 hover:bg-accent-soft'
         }`}
       >
         <span className="max-w-[72px] truncate">{current.shortName}</span>
@@ -80,7 +91,7 @@ export const SubjectBadgePicker: React.FC<SubjectBadgePickerProps> = ({
           }`}
           onClick={(e) => e.stopPropagation()}
         >
-          {subjects.map((subj) => {
+          {options.map((subj) => {
             const active = subj.id === current.id;
             return (
               <button

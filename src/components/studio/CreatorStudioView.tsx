@@ -31,13 +31,14 @@ import {
 } from '../../lib/plugins/pluginRepo';
 import { loadExamDocumentsAsync } from '../../lib/rag/examStorage';
 import { getQuotaLimits } from '../../lib/search/searchConfigStorage';
+import { UNCLASSIFIED_SUBJECT_ID } from '../../lib/subjects/subjectStorage';
 import type {
   DeclarativePlugin,
   DeclarativePluginType,
   GemPlugin,
   WidgetPlugin
 } from '../../types/plugin';
-import type { ExamDocument } from '../../types/rag';
+import type { ExamDocument, SubjectType } from '../../types/rag';
 import type { QuotaTier } from '../../types/search';
 import { SandboxedWidgetHost } from '../widgets/SandboxedWidgetHost';
 
@@ -54,7 +55,12 @@ export interface CreatorStudioViewProps {
   onSelectGem?: (gemId: string) => void;
   onSelectTheme?: (themeId: string) => void;
   onPluginsChanged: (nextPlugins: DeclarativePlugin[]) => void;
-  onStartCreatorChat: (starterPrompt: string, title: string) => void;
+  onStartCreatorChat: (
+    starterPrompt: string,
+    title: string,
+    subject?: SubjectType,
+    subjectId?: string
+  ) => void;
   onOpenNewSubject: () => void;
 }
 
@@ -87,12 +93,15 @@ const BUILDER_TEMPLATES: ReadonlyArray<{
   title: string;
   desc: string;
   prompt: string;
+  subject?: SubjectType;
+  subjectId?: string;
 }> = [
   {
     id: 'build-skill',
     badge: 'Skill 技能',
     title: '定制专属学习 Skill',
     desc: '自然语言描述触发词与教学清单，生成可与多 Skill 并存的 type: "skill" 插件。',
+    subjectId: UNCLASSIFIED_SUBJECT_ID,
     prompt:
       '【创造模式】请帮我创建一个自定义 Skill 插件：当我在对话中提到「概率论 / 分布 / 期望」时，先引导我识别随机变量类型与参数，再检查归一化与定义域边界（严守防剧透），并提交预览安装卡。'
   },
@@ -101,14 +110,17 @@ const BUILDER_TEMPLATES: ReadonlyArray<{
     badge: '分屏 Canvas',
     title: '创作交互数学 Canvas',
     desc: '生成带滑块与主题自适应的 Canvas 2D / SVG 可视化演示（源码存本地 IndexedDB）。',
+    subject: 'linalg',
+    subjectId: 'linalg',
     prompt:
-      '【创造模式】请调用数学几何可视化 Skill 生成一个交互式分屏 Canvas，帮助我直观对比「正交变换法 vs 配方法」对二次型网格的几何变形。'
+      '【创造模式】请调用数学几何可视化 Skill 生成一个交互式分屏 Canvas，帮助我直观对比「正交变换法 vs 配方法」对二次型椭圆的几何变形。'
   },
   {
     id: 'build-symbol-pack',
     badge: '符号包',
     title: '制作学科符号快捷包',
     desc: '把高频公式模板打包成纯 JSON 符号包，自动同步至 MathLive 公式编辑浮层。',
+    subjectId: UNCLASSIFIED_SUBJECT_ID,
     prompt:
       '【创造模式】请帮我制作一个「概率论与数理统计」纯 JSON 符号包插件，包含期望 E[]、方差 D[]、协方差 Cov()、正态分布 N(μ,σ²)，并生成确认安装预览卡。'
   },
@@ -117,6 +129,8 @@ const BUILDER_TEMPLATES: ReadonlyArray<{
     badge: '组合包',
     title: '打包课程冲刺组合包',
     desc: '一次打包导师 Gem + 护眼主题 + 符号包 + 快捷指令（不自动劫持当前主题）。',
+    subject: 'linalg',
+    subjectId: 'linalg',
     prompt:
       '【创造模式】请帮我设计一个「期末线代冲刺组合包」bundle 插件（含严谨导师 Gem、护眼主题、矩阵常用符号与 2 条快捷指令），并生成确认安装预览卡。'
   }
@@ -459,7 +473,14 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                   key={tpl.id}
                   type="button"
                   data-studio-template={tpl.id}
-                  onClick={() => onStartCreatorChat(tpl.prompt, tpl.title)}
+                  onClick={() =>
+                    onStartCreatorChat(
+                      tpl.prompt,
+                      tpl.title,
+                      tpl.subject,
+                      tpl.subjectId
+                    )
+                  }
                   className="group flex flex-col justify-between rounded-2xl border border-ink/10 bg-surface/55 p-3.5 text-left transition-all hover:border-accent/45 hover:bg-surface"
                 >
                   <div>

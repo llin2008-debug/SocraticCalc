@@ -73,6 +73,7 @@ const LazyExamCropWorkbench = React.lazy(() =>
 export interface PendingExamProblem {
   id: string;
   subject: SubjectType;
+  subjectId?: string;
   title: string;
   questionText: string;
   sourceDocTitle: string;

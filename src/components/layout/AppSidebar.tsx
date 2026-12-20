@@ -23,7 +23,11 @@ import type {
   SessionSortBy,
   SubjectDefinition
 } from '../../types/subject';
-import { resolveSubjectMeta } from '../../lib/subjects/subjectStorage';
+import {
+  resolveSubjectMeta,
+  UNCLASSIFIED_SUBJECT_ID,
+  UNCLASSIFIED_SUBJECT_META
+} from '../../lib/subjects/subjectStorage';
 import type { ChatSession } from '../chat/chatStorage';
 import { FilterSortPopover } from '../common/FilterSortPopover';
 
@@ -188,6 +192,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     }
 
     const ordered: Array<{ key: string; label: string; items: ChatSession[] }> = [];
+    const unclassifiedGroup = bySubj.get(UNCLASSIFIED_SUBJECT_ID);
+    if (unclassifiedGroup && unclassifiedGroup.items.length > 0) {
+      ordered.push({
+        key: UNCLASSIFIED_SUBJECT_ID,
+        label: unclassifiedGroup.label,
+        items: unclassifiedGroup.items
+      });
+    }
     for (const subj of subjects) {
       const found = bySubj.get(subj.id);
       if (found && found.items.length > 0) {
@@ -196,6 +208,16 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     }
     return ordered;
   }, [filteredAndSortedSessions, groupBy, sortBy, subjects]);
+
+  const filterSubjects = useMemo(() => {
+    const hasUnclassified = sessions.some(
+      (s) => s.subjectId === UNCLASSIFIED_SUBJECT_ID
+    );
+    if (hasUnclassified || selectedSubjectId === UNCLASSIFIED_SUBJECT_ID) {
+      return [UNCLASSIFIED_SUBJECT_META, ...subjects];
+    }
+    return subjects;
+  }, [selectedSubjectId, sessions, subjects]);
 
   const renderSessionRow = (session: ChatSession) => {
     const isSelected = activeTab === 'chat' && session.id === activeSessionId;
@@ -430,7 +452,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   archivedOnly={archivedOnly}
                   archivedCount={archivedCount}
                   onToggleArchivedOnly={setArchivedOnly}
-                  subjects={subjects}
+                  subjects={filterSubjects}
                   selectedSubjectId={selectedSubjectId}
                   onChangeSelectedSubjectId={setSelectedSubjectId}
                   align="right"

@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Check, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { loadSubjects, resolveSubjectMeta } from '../../lib/subjects/subjectStorage';
+import {
+  loadSubjects,
+  resolveSubjectMeta,
+  UNCLASSIFIED_SUBJECT_ID
+} from '../../lib/subjects/subjectStorage';
 import type { SubjectType } from '../../types/rag';
 import { SUBJECT_LABELS, type ChatSession } from './chatStorage';
 
@@ -209,6 +213,17 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                 const isFinished = session.messages.some(
                   (m) => m.role === 'assistant' && m.readyForQuiz
                 );
+                const subjectMeta = resolveSubjectMeta(
+                  subjects,
+                  session.subjectId,
+                  session.subject
+                );
+                const badgeClass =
+                  subjectMeta.id === UNCLASSIFIED_SUBJECT_ID
+                    ? 'bg-surface/90 text-muted ring-1 ring-inset ring-ink/15'
+                    : subjectMeta.id === 'calculus'
+                      ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
+                      : 'bg-surface text-ink/80 ring-1 ring-inset ring-ink/15';
                 return (
                   <div
                     key={session.id}
@@ -227,13 +242,9 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                         className="flex min-w-0 flex-1 items-center gap-1.5"
                       >
                         <span
-                          className={`inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
-                            session.subject === 'calculus'
-                              ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
-                              : 'bg-surface text-ink/80 ring-1 ring-inset ring-ink/15'
-                          }`}
+                          className={`inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${badgeClass}`}
                         >
-                          {resolveSubjectMeta(subjects, session.subjectId, session.subject).shortName}
+                          {subjectMeta.shortName}
                         </span>
                         <input
                           type="text"
@@ -279,13 +290,9 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                           className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
                         >
                           <span
-                            className={`mt-0.5 inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${
-                              session.subject === 'calculus'
-                                ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
-                                : 'bg-surface text-ink/80 ring-1 ring-inset ring-ink/15'
-                            }`}
+                            className={`mt-0.5 inline-flex shrink-0 items-center rounded-lg px-2 py-0.5 text-[11px] font-semibold ${badgeClass}`}
                           >
-                            {resolveSubjectMeta(subjects, session.subjectId, session.subject).shortName}
+                            {subjectMeta.shortName}
                           </span>
 
                           <div className="min-w-0 flex-1">
