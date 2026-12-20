@@ -255,6 +255,7 @@ export interface ChatWorkspaceProps {
   onConsumePendingExamQuestion?: () => void;
   onBackToExamSet?: (examSetId: string) => void;
   storageRevision?: number;
+  isVisible?: boolean;
 }
 
 interface ScopedErrorState {
@@ -809,8 +810,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   pendingExamQuestion,
   onConsumePendingExamQuestion,
   onBackToExamSet,
-  storageRevision = 0
+  storageRevision = 0,
+  isVisible = true
 }) => {
+  const isVisibleRef = useRef(isVisible);
+  isVisibleRef.current = isVisible;
+  const prevVisibleRef = useRef(isVisible);
   const [examContext, setExamContext] = useState<{
     examSet: ExamSet;
     questions: QuestionItem[];
@@ -1256,6 +1261,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     };
 
     const handleScroll = () => {
+      if (!isVisibleRef.current || scroller.clientHeight === 0) return;
       const currentTop = scroller.scrollTop;
       const distFromBottom =
         scroller.scrollHeight - (currentTop + scroller.clientHeight);
@@ -1300,9 +1306,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [activeSession?.id, scrollPageToBottom]);
 
-  // 智能自动跟随：仅当用户位于底部附近时才跟随滚动，流式输出使用 auto 避免高频 smooth 抢屏
+  // 智能自动跟随：仅当用户位于底部附近且当前对话 Tab 可见时才跟随滚动，流式输出使用 auto 避免高频 smooth 抢屏
   useEffect(() => {
-    if (!activeSession) return;
+    if (!activeSession || !isVisible) return;
     if (activeSession.messages.length === 0 && !streamingDraft) {
       setShowScrollToBottom(false);
       return;
@@ -1328,8 +1334,62 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     activeSession?.quizState?.status,
     activeSession?.quizState?.selectedOption,
     streamingDraft,
+    isVisible,
     scrollPageToBottom
   ]);
+
+  // Tab 隐藏/恢复可见时：切离收起瞬态浮层与 MathLive 虚拟键盘，切回恢复滚底/滚动位置与输入框高度
+  useEffect(() => {
+    const wasVisible = prevVisibleRef.current;
+    prevVisibleRef.current = isVisible;
+
+    if (!isVisible) {
+      setSymbolBarOpen(false);
+      setHeaderMenuOpen(false);
+      setGemMenuOpen(false);
+      setLightboxState({ src: null, assetId: null });
+      if (typeof window !== 'undefined') {
+        const vk = (
+          window as unknown as { mathVirtualKeyboard?: { hide?: () => void } }
+        ).mathVirtualKeyboard;
+        vk?.hide?.();
+      }
+      if (typeof document !== 'undefined') {
+        document.documentElement.style.setProperty('--math-vk-height', '0px');
+      }
+      return;
+    }
+
+    if (!wasVisible && isVisible) {
+      const rafId = window.requestAnimationFrame(() => {
+        const scroller = messagesScrollRef.current;
+        if (scroller) {
+          if (shouldAutoScrollRef.current) {
+            scrollPageToBottom('auto');
+          } else {
+            isProgrammaticScrollRef.current = true;
+            if (programmaticScrollTimerRef.current !== null) {
+              window.clearTimeout(programmaticScrollTimerRef.current);
+            }
+            scroller.scrollTop = lastScrollTopRef.current;
+            programmaticScrollTimerRef.current = window.setTimeout(() => {
+              isProgrammaticScrollRef.current = false;
+              programmaticScrollTimerRef.current = null;
+            }, 60);
+            const distFromBottom =
+              scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight);
+            setShowScrollToBottom(distFromBottom > 140);
+          }
+        }
+        const el = textareaRef.current;
+        if (el) {
+          el.style.height = 'auto';
+          el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+        }
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [isVisible, scrollPageToBottom]);
 
   const handleScrollToBottomClick = useCallback(() => {
     shouldAutoScrollRef.current = true;
@@ -4524,6 +4584,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             demoMode={demoMode}
             onToggleFullscreen={() => setCanvasFullscreen((prev) => !prev)}
             onClose={() => {
+              if (!isVisibleRef.current) return;
               setActiveCanvas(null);
               setCanvasFullscreen(false);
             }}

@@ -605,7 +605,7 @@ export default function App() {
             aria-hidden={activeTab !== 'chat'}
             className={
               activeTab === 'chat'
-                ? 'flex min-h-0 min-w-0 flex-1 flex-col'
+                ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
                 : 'hidden'
             }
           >
@@ -656,6 +656,7 @@ export default function App() {
               onConsumePendingExamQuestion={() => setPendingExamQuestion(null)}
               onBackToExamSet={handleBackToExamSet}
               storageRevision={storageRevision}
+              isVisible={activeTab === 'chat'}
             />
           </div>
           {activeTab !== 'chat' && (
