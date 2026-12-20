@@ -222,6 +222,79 @@ export async function createFlashcards(
 }
 
 /**
+ * 纯函数：计算 SM-2 抽认卡下一次复习调度参数
+ * - again：重置间隔为 0 天（立即到期，前端队列移至队尾防原地死循环）
+ * - hard：间隔设为 1 天
+ * - good：按 3 → 7 → 15 → 30 → 60 天递增
+ */
+export function computeNextFlashcardSchedule(
+  card: Pick<FlashcardItem, 'intervalDays' | 'repetitions' | 'easeFactor'>,
+  rating: FlashcardRating,
+  nowMs = Date.now()
+): {
+  intervalDays: number;
+  repetitions: number;
+  easeFactor: number;
+  dueAt: string;
+  lastReviewedAt: string;
+} {
+  const safeInterval =
+    typeof card.intervalDays === 'number' && Number.isFinite(card.intervalDays)
+      ? Math.max(0, card.intervalDays)
+      : 0;
+  const safeReps =
+    typeof card.repetitions === 'number' && Number.isFinite(card.repetitions)
+      ? Math.max(0, Math.floor(card.repetitions))
+      : 0;
+  const safeEase =
+    typeof card.easeFactor === 'number' && Number.isFinite(card.easeFactor)
+      ? Math.max(1.3, Math.min(3.0, card.easeFactor))
+      : 2.5;
+  const safeNowMs =
+    typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
+  const nowIso = new Date(safeNowMs).toISOString();
+
+  let nextInterval = 0;
+  let nextReps = safeReps;
+  let nextEase = safeEase;
+
+  if (rating === 'again') {
+    nextInterval = 0;
+    nextReps = 0;
+    nextEase = Math.max(1.3, Number((safeEase - 0.2).toFixed(2)));
+  } else if (rating === 'hard') {
+    nextInterval = 1;
+    nextReps = Math.max(1, safeReps);
+    nextEase = Math.max(1.3, Number((safeEase - 0.1).toFixed(2)));
+  } else {
+    nextReps = safeReps + 1;
+    if (safeInterval < 3) {
+      nextInterval = 3;
+    } else if (safeInterval < 7) {
+      nextInterval = 7;
+    } else if (safeInterval < 15) {
+      nextInterval = 15;
+    } else {
+      nextInterval = Math.min(60, Math.round(safeInterval * 2));
+    }
+    nextEase = Math.min(3.0, Number((safeEase + 0.05).toFixed(2)));
+  }
+
+  const dueIso =
+    nextInterval === 0
+      ? nowIso
+      : new Date(safeNowMs + nextInterval * DAY_MS).toISOString();
+
+  return {
+    intervalDays: nextInterval,
+    repetitions: nextReps,
+    easeFactor: nextEase,
+    dueAt: dueIso,
+    lastReviewedAt: nowIso
+  };
+}
+
+/**
  * SM-2 调度更新（按单卡粒度写回 `pluginData`）：
  * - again：重置间隔为 0 天（立即到期，前端队列移至队尾防原地死循环）
  * - hard：间隔设为 1 天
@@ -235,46 +308,15 @@ export async function reviewFlashcard(
   const target = all.find((c) => c.id === id);
   if (!target) return null;
 
-  const nowMs = Date.now();
-  const nowIso = new Date(nowMs).toISOString();
-
-  let nextInterval = 0;
-  let nextReps = target.repetitions;
-  let nextEase = target.easeFactor;
-
-  if (rating === 'again') {
-    nextInterval = 0;
-    nextReps = 0;
-    nextEase = Math.max(1.3, Number((target.easeFactor - 0.2).toFixed(2)));
-  } else if (rating === 'hard') {
-    nextInterval = 1;
-    nextReps = Math.max(1, target.repetitions);
-    nextEase = Math.max(1.3, Number((target.easeFactor - 0.1).toFixed(2)));
-  } else {
-    nextReps = target.repetitions + 1;
-    if (target.intervalDays < 3) {
-      nextInterval = 3;
-    } else if (target.intervalDays < 7) {
-      nextInterval = 7;
-    } else if (target.intervalDays < 15) {
-      nextInterval = 15;
-    } else {
-      nextInterval = Math.min(60, Math.round(target.intervalDays * 2));
-    }
-    nextEase = Math.min(3.0, Number((target.easeFactor + 0.05).toFixed(2)));
-  }
-
-  const dueIso =
-    nextInterval === 0
-      ? nowIso
-      : new Date(nowMs + nextInterval * DAY_MS).toISOString();
+  const nextSchedule = computeNextFlashcardSchedule(target, rating, Date.now());
+  const nowIso = nextSchedule.lastReviewedAt;
 
   const updated: FlashcardItem = {
     ...target,
-    intervalDays: nextInterval,
-    repetitions: nextReps,
-    easeFactor: nextEase,
-    dueAt: dueIso,
+    intervalDays: nextSchedule.intervalDays,
+    repetitions: nextSchedule.repetitions,
+    easeFactor: nextSchedule.easeFactor,
+    dueAt: nextSchedule.dueAt,
     lastReviewedAt: nowIso,
     updatedAt: nowIso
   };

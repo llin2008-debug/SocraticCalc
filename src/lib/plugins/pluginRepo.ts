@@ -35,6 +35,7 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const EXECUTABLE_PATTERN =
   /(<\s*script\b|javascript:|vbscript:|data:text\/html|eval\s*\(|new\s+Function\b|on(?:error|load|click|mouseover)\s*=)/i;
 const FULL_HTML_DOC_PATTERN = /<!doctype\b|<\s*\/?\s*(?:html|head|body)\b/i;
+const SCRIPT_TAG_PATTERN = /<\s*\/?\s*script\b/i;
 const META_REFRESH_PATTERN =
   /<\s*meta\b[^>]*http-equiv\s*=\s*['"]?\s*refresh\b/i;
 const BASE_TAG_PATTERN = /<\s*base\b/i;
@@ -635,6 +636,13 @@ function validateSymbolPackConfig(
 export function validateWidgetHtmlFragment(
   html: string
 ): { ok: true } | { ok: false; error: string } {
+  if (SCRIPT_TAG_PATTERN.test(html)) {
+    return {
+      ok: false,
+      error:
+        '安全校验拦截：widget.config.html 禁止包含 <script> 标签，请将脚本逻辑写入 config.js。'
+    };
+  }
   if (FULL_HTML_DOC_PATTERN.test(html)) {
     return {
       ok: false,

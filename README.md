@@ -8,7 +8,7 @@ BG4L0070 人工智能通识导论课程双人协作项目，基于 Web + PWA 形
 ## 核心功能一览
 
 - **防剧透苏格拉底分步引导 + 自动三意图分流**：针对具体解题题干严格遵守“不直接给答案、每次只推进一小步”的引导原则，并提供「给个强提示」「看当前步解析」逃生按钮；自动在**解题引导 / 概念讲透 / 交互创造**三类意图间分流。
-- **沙箱隔离交互数学 Canvas**：基于无同源 `<iframe sandbox="allow-scripts">` 与首行严格 CSP 隔离运行交互组件，内置「正交变换法 vs 配方法」椭圆变形对比演示（含默认缩放平移控件）与无 `eval` 函数极限探索器。
+- **沙箱隔离交互数学 Canvas**：基于无同源 `<iframe sandbox="allow-scripts">` 与首行严格 CSP 隔离运行交互组件，内置高数「泰勒展开逐阶逼近」与线代「正交变换法 vs 配方法」双官方分屏 Canvas 演示（含默认缩放平移控件）以及无 `eval` 函数极限探索器。
 - **MathLive 公式软键盘与实时预览**：按需懒加载 `mathlive` 可视化公式键盘，由 PWA 本地预缓存 20 个 MathLive `.woff2` 字体（零外部 CDN 字体请求）；输入卡内嵌 KaTeX 实时预览，并支持声明式符号包网格。
 - **错题本与离线可打印 HTML 学案工坊**：支持错题筛选、标记掌握、三档题量学案生成（精简速览版 / 标准复盘版 / 强化刷题版），导出**内联 20 个 KaTeX `.woff2` 字体、零外链**的单文件 `.html` 学案，自带答案折叠与防分页截断 `@media print` 样式。
 - **PDF 试卷裁题、本地真题库与学习闭环**：懒加载 `pdfjs-dist` 实现整卷 PDF 本地渲染与框选切题；内置基于 `Intl.Segmenter('zh-CN')` 的防公式截断伪向量 RAG 真题库；集成 SM-2 抽认卡、受控 Agent 工具链、结构化长期记忆、一键撤销及「创造工坊」（声明式插件与 Skill 管理）。
@@ -53,7 +53,7 @@ npm run typecheck && npm run build && npm run preview
 
 1. **对话引导与交互 Canvas**：
    - 在对话空白页直接点击高数（根式分式不定积分）或线代（3×3 实对称矩阵正交对角化）示例题，体验防剧透分步引导、逃生按钮与解后变式判题。
-   - **一键唤出「正交变换法 vs 配方法」分屏 Canvas 演示**：点击空白页演示卡片「**正交变换法 vs 配方法（分屏 Canvas）**」，或在输入框直接发送包含 `正交变换法 vs 配方法`、`二次型几何对比` 或斜杠命令 `/canvas` 的消息；生成后点击卡片右上角「**右侧分屏展开**」或「**全屏**」，拖动滑块 $t \in [0, 1]$ 对比椭圆刚体旋转与剪切畸变，并体验默认缩放平移控件。
+   - **一键唤出双官方分屏 Canvas 演示**：点击空白页演示卡片「**泰勒展开逐阶逼近（分屏 Canvas）**」或「**正交变换法 vs 配方法（分屏 Canvas）**」，亦可在输入框使用斜杠命令 `/taylor`、`/canvas`；生成后点击卡片右上角「**右侧分屏展开**」或「**全屏**」，体验逐阶逼近/误差带观察、椭圆刚体旋转与剪切畸变对比及缩放平移控件。
    - 亦可点击「查错题 → 建 2 张泰勒卡 → 记记忆」或「画出 sin(x)/x 在 x→0 的图像探索极限」卡片，体验零 Key 受控 Agent 工具链（含刷新保留与一键撤销）及沙箱函数探索器。
 2. **错题本与离线 HTML 学案**：
    - 切换至左侧「**错题本**」，试点击「**标为已掌握**」体验状态同步。
@@ -130,18 +130,24 @@ SocraticCalc/
 
 ---
 
-## 界面预览（待补充截图）
+## 界面预览
 
-计划在 `docs/screenshots/` 目录补充以下 4 张实机界面截图（当前以注释占位，避免仓库出现裂图）：
+以下 6 张截图均在生产构建产物（`npm run preview`）浅色暖纸主题、`1440×900 @2x`（DPR=2）下实机采集：
 
-- 对话页防剧透引导与「正交变换法 vs 配方法」分屏 Canvas 对比
-- MathLive 所见即所得公式软键盘与 KaTeX 实时预览
-- 错题本与离线可打印 HTML 学案工坊（含答案折叠与打印预览）
-- 真题库检索调试台与创造工坊（插件 / Skill 管理）
+### 1. 空白新对话页（2×2 场景引导卡）
+![空白新对话页 2×2 引导卡](docs/screenshots/01-zero-state-chat.png)
 
-<!--
-![对话与分屏 Canvas](docs/screenshots/chat-canvas.png)
-![MathLive 公式输入](docs/screenshots/mathlive-input.png)
-![错题本与学案工坊](docs/screenshots/notebook-study-guide.png)
-![真题库与创造工坊](docs/screenshots/rag-studio.png)
--->
+### 2. 高数泰勒展开逐阶逼近（右侧分屏 Canvas）
+![高数泰勒展开逐阶逼近分屏 Canvas](docs/screenshots/02-taylor-split-canvas.png)
+
+### 3. 线代正交变换法 vs 配方法（右侧分屏 Canvas）
+![线代椭圆二次型对比分屏 Canvas](docs/screenshots/03-quadratic-split-canvas.png)
+
+### 4. MathLive 可视化公式软键盘与输入框公式编辑
+![MathLive 公式输入与实时预览](docs/screenshots/04-mathlive-katex-preview.png)
+
+### 5. 错题本与离线可打印 HTML 学案工坊
+![错题本与离线学案工坊](docs/screenshots/05-notebook-study-guide.png)
+
+### 6. 创造工坊（4 类创造模板 + 自由创造）
+![创造工坊 5 张卡片视图](docs/screenshots/06-creator-studio.png)

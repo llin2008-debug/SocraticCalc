@@ -70,6 +70,7 @@ export type LlmErrorCode =
   | 'TIMEOUT'
   | 'NETWORK'
   | 'AUTH'
+  | 'PAYMENT'
   | 'NOT_FOUND'
   | 'RATE_LIMIT'
   | 'BAD_REQUEST'
@@ -535,67 +536,167 @@ function extractUpstreamErrorMessage(parsed: unknown, fallbackRaw: string): stri
   return fallbackRaw;
 }
 
+export interface FormatLlmErrorOptions {
+  rawDetail?: string;
+  apiKey?: string;
+  timeoutSeconds?: number;
+}
+
+const TIMEOUT_ERROR_REGEX =
+  /(timeout|timed\s*out|etimedout|请求超时|连接超时|超时)/i;
+const NETWORK_ERROR_REGEX =
+  /(failed\s+to\s+fetch|fetch\s+failed|network\s*error|networkerror|econnrefused|enotfound|econnreset|offline|断网|网络中断|网络请求失败|无法连接)/i;
+
+/**
+ * 将 HTTP 状态码或常见请求异常映射为面向大一学生的中文人话提示（自动脱敏 API Key）
+ */
+export function formatLlmErrorMessage(
+  statusOrError: number | unknown,
+  options: FormatLlmErrorOptions = {}
+): string {
+  let status: number | undefined;
+  let code: LlmErrorCode | undefined;
+  let inferredMessage = '';
+
+  if (typeof statusOrError === 'number' && Number.isFinite(statusOrError)) {
+    status = statusOrError;
+  } else if (statusOrError instanceof LlmServiceError) {
+    status = statusOrError.status;
+    code = statusOrError.code;
+    inferredMessage = statusOrError.message;
+  } else if (statusOrError && typeof statusOrError === 'object') {
+    const rec = statusOrError as {
+      status?: unknown;
+      statusCode?: unknown;
+      code?: unknown;
+      name?: unknown;
+      message?: unknown;
+    };
+    if (typeof rec.status === 'number' && Number.isFinite(rec.status)) {
+      status = rec.status;
+    } else if (typeof rec.statusCode === 'number' && Number.isFinite(rec.statusCode)) {
+      status = rec.statusCode;
+    }
+    if (typeof rec.message === 'string') {
+      inferredMessage = rec.message;
+    }
+    if (
+      rec.name === 'AbortError' ||
+      rec.code === 'ETIMEDOUT' ||
+      TIMEOUT_ERROR_REGEX.test(inferredMessage)
+    ) {
+      code = 'TIMEOUT';
+    } else if (
+      rec.code === 'ECONNREFUSED' ||
+      rec.code === 'ENOTFOUND' ||
+      rec.code === 'ECONNRESET' ||
+      NETWORK_ERROR_REGEX.test(inferredMessage)
+    ) {
+      code = 'NETWORK';
+    }
+  } else if (typeof statusOrError === 'string') {
+    inferredMessage = statusOrError;
+    if (TIMEOUT_ERROR_REGEX.test(inferredMessage)) {
+      code = 'TIMEOUT';
+    } else if (NETWORK_ERROR_REGEX.test(inferredMessage)) {
+      code = 'NETWORK';
+    }
+  }
+
+  const rawDetailCandidate = options.rawDetail ?? '';
+  const detail = sanitizeErrorText(rawDetailCandidate, options.apiKey);
+  const detailSuffix = detail ? `（详情：${detail}）` : '';
+
+  if (status === 401 || status === 403 || code === 'AUTH') {
+    const label = status ? `HTTP ${status}` : '鉴权失败';
+    return `API Key 无效或无模型权限（${label}），请点左下角齿轮检查 API Key 配置。${detailSuffix}`;
+  }
+
+  if (status === 402 || code === 'PAYMENT') {
+    return `模型账户余额不足（HTTP 402），请检查服务商额度或先切至左下角「演示开」。${detailSuffix}`;
+  }
+
+  if (status === 404 || code === 'NOT_FOUND') {
+    return `接口地址（Base URL）或模型 ID 不匹配（HTTP 404），请核对 /v1 路径或模型名拼写。${detailSuffix}`;
+  }
+
+  if (status === 429 || code === 'RATE_LIMIT') {
+    return `请求过于频繁或触发限流（HTTP 429），请稍等片刻后点击「重新生成」。${detailSuffix}`;
+  }
+
+  if (status === 400) {
+    return `请求参数不被上游接口接受（HTTP 400），请检查模型名与 OpenAI 兼容格式。${detailSuffix}`;
+  }
+
+  if (status === 413) {
+    return `请求内容过大（HTTP 413），请压缩图片或缩减内容后重试。`;
+  }
+
+  if ((status !== undefined && status >= 500) || code === 'SERVER') {
+    const statusLabel = status !== undefined ? `HTTP ${status}` : '服务异常';
+    return `模型服务暂时波动（${statusLabel}），建议稍后重试或一键切至左下角「演示开」离线体验。${detailSuffix}`;
+  }
+
+  if (code === 'TIMEOUT') {
+    const timeoutText =
+      options.timeoutSeconds && options.timeoutSeconds > 0
+        ? `超过 ${options.timeoutSeconds} 秒无响应`
+        : '模型响应超时';
+    return `请求超时（${timeoutText}），模型服务暂时波动或网络不畅，建议重试或一键切至左下角「演示开」离线体验。${detailSuffix}`;
+  }
+
+  if (code === 'NETWORK') {
+    return `网络连接中断或无法访问转发接口，模型服务暂时波动或网络中断，建议重试或一键切至左下角「演示开」离线体验。${detailSuffix}`;
+  }
+
+  if (status !== undefined) {
+    return `模型请求失败（HTTP ${status}）。${detailSuffix}`;
+  }
+
+  const fallbackText = sanitizeErrorText(
+    inferredMessage || rawDetailCandidate,
+    options.apiKey
+  );
+  return fallbackText
+    ? `模型服务暂时波动或网络中断：${fallbackText}。建议重试或一键切至左下角「演示开」离线体验。`
+    : '模型服务暂时波动或网络中断，建议重试或一键切至左下角「演示开」离线体验。';
+}
+
 function buildFriendlyHttpError(
   status: number,
   rawMessage: string,
   apiKey?: string
 ): LlmServiceError {
-  const detail = sanitizeErrorText(rawMessage, apiKey);
-  const detailSuffix = detail ? `（详情：${detail}）` : '';
+  const message = formatLlmErrorMessage(status, {
+    rawDetail: rawMessage,
+    apiKey
+  });
 
   if (status === 401 || status === 403) {
-    return new LlmServiceError(
-      'AUTH',
-      `密钥无效或无访问权限（HTTP ${status}），请检查 API Key 是否正确或已过期。${detailSuffix}`,
-      status
-    );
+    return new LlmServiceError('AUTH', message, status);
+  }
+
+  if (status === 402) {
+    return new LlmServiceError('PAYMENT', message, status);
   }
 
   if (status === 404) {
-    return new LlmServiceError(
-      'NOT_FOUND',
-      `接口路径或模型名不存在（HTTP 404），请核对 Base URL 与 Model Name。${detailSuffix}`,
-      status
-    );
+    return new LlmServiceError('NOT_FOUND', message, status);
   }
 
   if (status === 429) {
-    return new LlmServiceError(
-      'RATE_LIMIT',
-      `请求过于频繁或账户额度不足（HTTP 429），请稍后重试或检查配额。${detailSuffix}`,
-      status
-    );
+    return new LlmServiceError('RATE_LIMIT', message, status);
   }
 
-  if (status === 400) {
-    return new LlmServiceError(
-      'BAD_REQUEST',
-      `请求参数不被上游接口接受（HTTP 400），请检查模型名与 OpenAI 兼容格式。${detailSuffix}`,
-      status
-    );
-  }
-
-  if (status === 413) {
-    return new LlmServiceError(
-      'BAD_REQUEST',
-      `请求内容过大（HTTP 413），请压缩图片或缩减内容后重试。`,
-      status
-    );
+  if (status === 400 || status === 413) {
+    return new LlmServiceError('BAD_REQUEST', message, status);
   }
 
   if (status >= 500) {
-    return new LlmServiceError(
-      'SERVER',
-      `上游模型服务或网络转发异常（HTTP ${status}），请检查 Base URL 是否可达或稍后重试。${detailSuffix}`,
-      status
-    );
+    return new LlmServiceError('SERVER', message, status);
   }
 
-  return new LlmServiceError(
-    'UNKNOWN',
-    `模型请求失败（HTTP ${status}）。${detailSuffix}`,
-    status
-  );
+  return new LlmServiceError('UNKNOWN', message, status);
 }
 
 function isAbortLikeError(error: unknown): boolean {
@@ -667,7 +768,7 @@ export async function sendChatCompletion(
       const seconds = Math.max(1, Math.round(timeoutMs / 1000));
       throw new LlmServiceError(
         'TIMEOUT',
-        `连接超时（超过 ${seconds} 秒无响应），请检查网络代理或 Base URL 是否可达。`
+        formatLlmErrorMessage('TIMEOUT', { timeoutSeconds: seconds })
       );
     }
     if (isAbortLikeError(error) || options.signal?.aborted) {
@@ -675,7 +776,7 @@ export async function sendChatCompletion(
     }
     throw new LlmServiceError(
       'NETWORK',
-      '网络请求失败，无法连接到本地或云端转发接口（/api/chat）。'
+      formatLlmErrorMessage(error, { apiKey: config.apiKey })
     );
   } finally {
     cleanup();
@@ -979,7 +1080,7 @@ export async function sendChatCompletionStream(
       const seconds = Math.max(1, Math.round(idleTimeoutMs / 1000));
       throw new LlmServiceError(
         'TIMEOUT',
-        `流式连接超时（超过 ${seconds} 秒未收到新数据），请检查网络代理或 Base URL 是否可达。`
+        formatLlmErrorMessage('TIMEOUT', { timeoutSeconds: seconds })
       );
     }
     if (isAbortLikeError(error) || options.signal?.aborted) {
@@ -987,7 +1088,7 @@ export async function sendChatCompletionStream(
     }
     throw new LlmServiceError(
       'NETWORK',
-      '网络请求失败，无法连接到本地或云端转发接口（/api/chat）。'
+      formatLlmErrorMessage(error, { apiKey: config.apiKey })
     );
   } finally {
     cleanup();

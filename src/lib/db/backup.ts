@@ -118,6 +118,26 @@ export type ParseBackupResult =
     };
 
 /**
+ * 脱敏设置对象：严格剔除 apiKey，仅保留模型非敏感参数、语气配置与 RAG 开关
+ */
+export function sanitizeSettingsForBackup(
+  settings: AppSettings
+): SanitizedBackupSettings {
+  return {
+    modelConfig: {
+      baseUrl: settings.modelConfig.baseUrl,
+      model: settings.modelConfig.model,
+      demoMode: settings.modelConfig.demoMode
+    },
+    toneConfig: {
+      preset: settings.toneConfig.preset,
+      customNote: settings.toneConfig.customNote
+    },
+    enableRag: settings.enableRag
+  };
+}
+
+/**
  * 构建去敏全量备份载荷：
  * 1. 导出前必须先执行 syncMistakesFromLocalStorageToDexie()，保证反映成员 B 删改权威状态
  * 2. 强制排除 apiKey 以及独立存储键 socraticcalc_search_config_v1（含 bochaApiKey / tavilyApiKey），绝不将任何密钥写入导出文件
@@ -127,18 +147,7 @@ export async function buildFullBackupPayload(): Promise<SocraticCalcBackupPayloa
   const syncedMistakes = await syncMistakesFromLocalStorageToDexie();
 
   const currentSettings = loadAppSettings();
-  const sanitizedSettings: SanitizedBackupSettings = {
-    modelConfig: {
-      baseUrl: currentSettings.modelConfig.baseUrl,
-      model: currentSettings.modelConfig.model,
-      demoMode: currentSettings.modelConfig.demoMode
-    },
-    toneConfig: {
-      preset: currentSettings.toneConfig.preset,
-      customNote: currentSettings.toneConfig.customNote
-    },
-    enableRag: currentSettings.enableRag
-  };
+  const sanitizedSettings = sanitizeSettingsForBackup(currentSettings);
 
   let activeSessionId: string | undefined;
   try {
