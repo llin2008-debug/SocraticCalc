@@ -1,0 +1,262 @@
+/* math-study-guide · 版式（单文件 HTML 内联使用）
+   参考：易错加强学案_33题_交互版 —— 卡片 + 折叠答案 + 粘性工具条 */
+:root{
+  --ink:#14171c; --ink2:#3c434e; --ink3:#6d7480; --line:#e3e7ee; --line2:#d3d9e4;
+  --brand:#1e3a8a; --soft:#eef2fb; --warn:#8a5a00; --warnsoft:#fdf7e8;
+  --sans:"Microsoft YaHei","Source Han Sans SC","PingFang SC",system-ui,sans-serif;
+  --serif:"Times New Roman","Source Han Serif SC","Songti SC","SimSun",serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:#f3f5f9;color:var(--ink);font-family:var(--serif);font-size:15px;line-height:1.75}
+a{color:var(--brand)}
+.wrap{max-width:900px;margin:0 auto;padding:34px 26px 70px}
+.eyebrow{font-family:var(--sans);font-size:11px;color:var(--ink3);letter-spacing:1px;margin:0 0 8px}
+h1{font-family:var(--sans);font-size:29px;font-weight:800;line-height:1.25;margin:0 0 6px;letter-spacing:-.5px}
+.sub{color:var(--ink2);font-size:14px;margin:0 0 14px}
+.stats{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.chip{font-family:var(--sans);font-size:12px;background:#fff;border:1px solid var(--line);
+      border-radius:999px;padding:4px 11px;color:var(--ink2)}
+.chip b{color:var(--brand)}
+
+/* 工具条 */
+.bar{position:sticky;top:0;z-index:20;background:rgba(243,245,249,.94);backdrop-filter:blur(6px);
+     border-bottom:1px solid var(--line);margin:0 -26px 16px;padding:9px 26px;
+     display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-family:var(--sans)}
+.bar .btn{font-family:var(--sans);font-size:12.5px;font-weight:700;cursor:pointer;
+          border:1px solid var(--line2);background:#fff;color:var(--brand);border-radius:7px;padding:5px 12px}
+.bar .btn:hover{background:var(--soft);border-color:#c3cff0}
+.bar .cnt{font-size:12px;color:var(--ink3);margin-left:2px}
+.bar .jump{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap}
+.bar .jump a{font-size:12px;text-decoration:none;color:var(--ink2);border:1px solid var(--line);
+             background:#fff;border-radius:6px;padding:3px 7px}
+.bar .jump a:hover{color:var(--brand);border-color:#c3cff0;background:var(--soft)}
+
+/* 使用说明与分布表 */
+.usebox{background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 14px;
+        font-size:13.5px;color:var(--ink2);margin:0 0 14px}
+.usebox b{font-family:var(--sans);color:var(--ink)}
+.usebox ol{margin:6px 0 0;padding-left:18px}
+.usebox li{margin:3px 0}
+table.dist{width:100%;border-collapse:collapse;font-family:var(--sans);font-size:12px;
+           background:#fff;border:1px solid var(--line);border-radius:8px;margin:0 0 18px;overflow:hidden}
+table.dist th{background:#f4f6f9;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);font-weight:700}
+table.dist td{padding:5px 8px;border-bottom:1px solid #eef0f4;color:var(--ink2)}
+table.dist tr:last-child td{border-bottom:none}
+table.dist .c{text-align:center}
+
+/* 分组 */
+section.grp{margin:24px 0 8px;scroll-margin-top:64px}
+section.grp h2{font-family:var(--sans);font-size:17px;font-weight:800;margin:0;padding-left:10px;
+               border-left:4px solid var(--brand);line-height:1.45}
+section.grp .gdesc{font-family:var(--sans);font-size:12px;color:var(--ink3);margin:3px 0 0 14px}
+section.grp .gnote table.dist{margin:7px 0 3px;font-size:11.5px}
+section.grp .gnote ul{margin:5px 0;padding-left:18px}
+section.grp .gnote p{margin:5px 0}
+/* 方法梳理 */
+.method{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:8px 0 4px}
+.method h3.sub{font-family:var(--sans);font-size:13.5px;font-weight:800;color:var(--brand);
+  margin:14px 0 6px;padding-left:8px;border-left:3px solid var(--brand);line-height:1.4}
+.method h3.sub:first-child{margin-top:0}
+.method p{margin:6px 0;font-size:14.5px}
+.method ul,.method ol{margin:6px 0;padding-left:20px;font-size:14.5px}
+.method li{margin:3px 0}
+.method table.dist{margin:8px 0;font-size:11.8px}
+.tip{background:#f6f8fd;border-left:3px solid #8fa3d8;border-radius:5px;padding:7px 11px;
+     margin:8px 0;font-size:13.5px;color:var(--ink2)}
+section.grp .gnote{font-size:13px;color:var(--ink2);background:#fff;border:1px solid var(--line);
+                   border-left:3px solid #d9a13b;border-radius:6px;padding:8px 12px;margin:8px 0 0}
+
+/* 题卡 */
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px 18px 12px;
+      margin:12px 0;box-shadow:0 1px 2px rgba(20,23,28,.03);scroll-margin-top:64px}
+.card:hover{box-shadow:0 4px 14px rgba(20,23,28,.06);border-color:#d8dfec}
+.card .qh{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.card .qh .n{font-family:var(--sans);font-weight:800;font-size:15px;color:var(--brand);
+             background:var(--soft);border-radius:7px;min-width:34px;height:26px;display:inline-flex;
+             align-items:center;justify-content:center}
+.card .qh .tags{margin-left:auto;display:flex;gap:5px;font-family:var(--sans);font-size:11.5px;color:var(--ink3)}
+.card .qh .tg{background:#f4f6fa;border-radius:5px;padding:1px 7px}
+.card .qh .tg.e{background:var(--soft);color:var(--brand);font-weight:700}
+.card .stmt{font-size:15px;line-height:1.8}
+.card .stmt p{margin:6px 0}
+.meq{text-align:center;margin:10px 0!important;overflow-x:auto}
+.card .box p.meq{margin:9px 0!important}
+
+/* 折叠答案 */
+details.ans{margin-top:10px;border-top:1px dashed var(--line2);padding-top:9px}
+details.ans summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:7px;
+  font-family:var(--sans);font-size:12.5px;font-weight:700;color:var(--brand);
+  background:var(--soft);border:1px solid #d7e0f5;border-radius:999px;padding:4px 13px 4px 10px;user-select:none}
+details.ans summary::-webkit-details-marker{display:none}
+details.ans summary::before{content:"▸";font-size:11px;transition:transform .16s;display:inline-block}
+details.ans[open] summary::before{transform:rotate(90deg)}
+.lab-open{display:none}
+details.ans[open] .lab-closed{display:none}
+details.ans[open] .lab-open{display:inline}
+details.ans .body{padding-top:10px}
+.ans-open{padding-top:10px;border-top:1px dashed var(--line2);margin-top:10px}
+.card .k .frac{font-size:76%;vertical-align:-0.3em}
+.card .k{display:inline-block;font-family:var(--sans);font-size:13.5px;font-weight:800;color:var(--brand);
+         background:var(--soft);border-radius:6px;padding:2px 9px;margin-bottom:6px}
+.card .hand{background:var(--warnsoft);border-left:3px solid #d9a13b;border-radius:5px;
+            padding:7px 11px;margin:6px 0 8px;font-size:13.5px;line-height:1.7;color:#5a3d00}
+.card .hand b{font-family:var(--sans);color:var(--warn);margin-right:6px}
+.card .box{background:#fafbfd;border:1px solid #e7ebf2;border-radius:7px;padding:9px 12px;
+           font-size:14.5px;line-height:1.78}
+.card .box p{margin:6px 0}
+.card .pit{font-size:13.5px;color:var(--ink2);margin-top:8px;line-height:1.72}
+.card .pit b{font-family:var(--sans);color:var(--warn);margin-right:6px}
+.apx{font-family:var(--sans);font-size:16px;font-weight:800;margin:26px 0 8px;padding-left:9px;border-left:4px solid var(--brand)}
+
+/* 数学排版 */
+.m{font-family:"Times New Roman",serif}
+.lim{display:inline-block;text-align:center;vertical-align:-0.18em;line-height:1.02;margin:0 1px}
+.lim>.up{display:block;font-style:normal;letter-spacing:.2pt}
+.lim>.und{display:block;font-size:56%;line-height:1.05;margin-top:-1.2pt;white-space:nowrap}
+sup,sub{font-size:66%;line-height:0}
+sub{vertical-align:-0.28em;letter-spacing:0;margin-left:-.4pt}
+.m .frac{font-size:84%;vertical-align:-0.42em}
+.m .frac>.nu,.m .frac>.de{padding:0 1px}
+sup{vertical-align:0.44em;letter-spacing:0}
+.frac{display:inline-block;vertical-align:-0.5em;text-align:center;margin:0 1.5px;line-height:1.06;font-size:92%}
+.frac>.nu{display:block;padding:0 2px;border-bottom:.7pt solid currentColor}
+.frac>.de{display:block;padding:0 2px}
+.bigop{display:inline-block;text-align:center;vertical-align:-0.35em;line-height:1;margin:0 1.5px}
+.bigop>.up{display:block;font-size:58%;line-height:1}
+.bigop>.op{display:block;font-size:132%;line-height:1}
+.bigop>.dn{display:block;font-size:58%;line-height:1}
+.fn,.txt{font-style:normal;font-family:"Times New Roman",serif}
+.txt{font-family:var(--serif)}
+.nrt{white-space:nowrap}
+.rad{border-top:.7pt solid currentColor;padding:0 1px;margin-left:.5px}
+.ovl{border-top:.7pt solid currentColor;padding-top:1px}
+/* 矩阵 / 行列式 / 分段 */
+.matwrap{display:inline-flex;align-items:center;vertical-align:middle;margin:0 2px}
+.matdel{font-size:2.0em;line-height:1;font-weight:300;display:inline-block;transform:scaleY(1.15)}
+.mat{display:inline-flex;flex-direction:column;vertical-align:middle;margin:0 1px;line-height:1.18;max-width:100%}
+.mat>.mrow{display:flex}
+.mat>.mrow>.mcell{padding:0 4px;text-align:center;min-width:.95em}
+.mat-bar{border-left:.8pt solid currentColor;border-right:.8pt solid currentColor;padding:1px 5px}
+.mat-double{border-left:2.4pt double currentColor;border-right:2.4pt double currentColor}
+.matbrace{font-size:2.2em;line-height:.95;transform:scaleY(1.1);display:inline-block;vertical-align:middle;font-weight:300;margin-right:-1px}
+.mat-cases>.mrow>.mcell{text-align:left;padding:0 6px 0 4px}
+.vec{display:inline-block;position:relative}
+.vec::before{content:"→";position:absolute;left:50%;top:-.78em;transform:translateX(-50%) scaleX(.75);font-size:.72em;opacity:.85}
+.tex-unknown{background:#fee;color:#a11d1d;border-radius:3px;padding:0 2px}
+code{font-family:Consolas,monospace;font-size:.9em;background:#f3f5f9;border-radius:4px;padding:1px 4px}
+
+.foot{font-family:var(--sans);font-size:11.5px;color:var(--ink3);border-top:1px solid var(--line);
+      margin-top:28px;padding-top:10px;line-height:1.7}
+
+@media (max-width:640px){
+  .wrap{padding:20px 14px 50px}
+  .bar{margin:0 -14px 14px;padding:8px 14px}
+  .bar .jump{display:none}
+  h1{font-size:24px}
+}
+@media print{
+  body{background:#fff}
+  .bar,.stats{display:none}
+  .wrap{max-width:none;padding:0}
+  .card{break-inside:avoid;box-shadow:none;border-color:#cfd6e2}
+  details.ans{border-top:1px solid #cfd6e2}
+  details.ans summary{display:none}
+  details.ans .body{display:block!important;padding-top:0}
+  table.dist{break-inside:avoid}
+}
+
+/* ── SocraticCalc Mode B：错题复盘学案（成员 B 在技能原始版式上增量追加） ── */
+:root{--brand:#8f4a2c;--soft:#fbf1e8;--warn:#8a5a00}
+.wrap{max-width:960px}
+.lead{font-size:15px;line-height:1.9;color:var(--ink2);background:#fff;border:1px solid var(--line);border-left:4px solid var(--brand);border-radius:10px;padding:12px 16px;margin:9px 0 12px}
+.method .label{font-family:var(--sans);font-weight:800;color:var(--ink);margin:12px 0 6px;font-size:13.5px;display:flex;align-items:center;gap:6px}
+.method .label::before{content:"";width:7px;height:7px;border-radius:2px;transform:rotate(45deg);background:var(--brand);display:inline-block}
+.knowledge-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:7px;margin:7px 0 12px;padding:0;list-style:none;font-family:var(--sans);font-size:13px}
+.knowledge-list li{background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--ink2)}
+.knowledge-list li::before{content:"◆";color:var(--brand);font-size:9px;margin-right:6px;vertical-align:1px}
+.formula-table{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border:1px solid var(--line);border-radius:9px;overflow:hidden;margin:7px 0 4px;table-layout:fixed}
+.formula-table th{font-family:var(--sans);background:#f4f6f9;color:var(--ink2);font-size:11.5px;text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}
+.formula-table td{padding:9px 10px;border-bottom:1px solid #eef0f4;vertical-align:middle}
+.formula-table tr:last-child td{border-bottom:none}
+.formula-table th:first-child,.formula-table td:first-child{width:21%}
+.formula-table th:last-child,.formula-table td:last-child{width:35%}
+.formula-name{font-family:var(--sans);font-weight:700;color:var(--ink)}
+.formula-expr{overflow-x:auto;overflow-y:hidden;text-align:center;font-size:15px;padding:3px 4px}
+.formula-expr .katex-display{margin:.15em 0}
+.formula-tip{font-size:12.5px;color:var(--ink2);line-height:1.75}
+.review-card{border-left:3px solid #d9a13b}
+.review-card .qh .n{background:var(--warnsoft);color:var(--warn)}
+.review-card .rtitle{font-family:var(--sans);font-weight:800;font-size:14px;color:var(--ink)}
+.block-label{font-family:var(--sans);font-size:11.5px;font-weight:800;color:var(--ink3);letter-spacing:1.2px;margin:10px 0 2px}
+.block-label:first-of-type{margin-top:0}
+.review-card .stmt{font-size:15px}
+.review-card .hand{margin-top:10px}
+.review-card .hand b,.practice-card .hand b{font-family:var(--sans);font-weight:800}
+.review-card .box{margin-top:8px}
+.review-card .pit{margin-top:9px;background:var(--warnsoft);border-radius:6px;padding:7px 11px;color:#5a3d00}
+.practice-card .qh .n{min-width:38px}
+.practice-card .difficulty{font-family:var(--sans);font-size:11.5px;font-weight:700;border-radius:5px;padding:1px 8px}
+.practice-card .difficulty.basic{background:#ecfdf5;color:#047857;border:1px solid #a7f3d0}
+.practice-card .difficulty.medium{background:var(--warnsoft);color:var(--warn);border:1px solid #f1dca8}
+.practice-card .difficulty.hard{background:#fef2f2;color:#b91c1c;border:1px solid #fecaca}
+.practice-card .stmt .katex-display,.review-card .stmt .katex-display,.hand .katex-display,.box .katex-display,.tip .katex-display{margin:.6em 0;overflow-x:auto;overflow-y:hidden}
+.practice-card .hand b{display:inline-block;margin-right:6px}
+.practice-card .box .box-title{font-family:var(--sans);font-weight:800;font-size:12.5px;color:var(--ink2);margin-bottom:4px}
+.practice-card.is-current{border-color:#c49a7a;box-shadow:0 0 0 3px rgba(143,74,44,.10)}
+.apx-desc{font-family:var(--sans);font-size:12px;color:var(--ink3);margin:-2px 0 7px 14px}
+.handoff-table td:first-child{width:56px}
+.handoff-table td{vertical-align:top}
+.selfcheck-table td{height:26px}
+.empty-note{font-family:var(--sans);font-size:12.5px;color:var(--ink3);padding:10px 12px;background:#f8fafc;border-radius:8px;border:1px dashed var(--line2)}
+.kbd-hint{font-family:var(--sans);font-size:11.5px;color:var(--ink3);margin:10px 0 0;line-height:1.8}
+.kbd-hint kbd{font-family:var(--sans);background:#fff;border:1px solid var(--line2);border-radius:4px;padding:0 5px;font-size:11px;color:var(--ink2);box-shadow:0 1px 0 var(--line)}
+.katex{font-size:1.06em}
+.katex-error{color:#a11d1d!important}
+.tex-error{background:#fee;color:#a11d1d;border-radius:3px;padding:0 3px;font-family:Consolas,monospace;font-size:.9em}
+@page{size:A4;margin:14mm 13mm}
+@media (max-width:640px){
+  .wrap{padding:20px 12px 50px}
+  .bar{margin-left:-12px;margin-right:-12px;padding:8px 12px}
+  .selfcheck-table{font-size:10.5px}
+  .selfcheck-table th{font-size:10.5px;line-height:1.55;white-space:normal}
+  .selfcheck-table td{height:30px}
+  .formula-table{display:block;overflow-x:auto}
+  .formula-table thead,.formula-table tbody,.formula-table tr{display:table;width:100%;table-layout:fixed}
+  .formula-table th:first-child,.formula-table td:first-child{width:24%}
+  .formula-table th:last-child,.formula-table td:last-child{width:34%}
+  .formula-table td{padding:8px 6px}
+  .knowledge-list{grid-template-columns:1fr}
+  .review-card{padding:14px 13px 11px}
+  .practice-card{padding:14px 13px 11px}
+  .card .qh{flex-wrap:wrap}
+  .card .stmt{font-size:14.5px}
+  .card .box{font-size:14px;padding:8px 10px}
+  .card .hand{font-size:13px;padding:7px 9px}
+  .handoff-table td:first-child{width:42px}
+  .dist{font-size:11px}
+  .bar .cnt{font-size:11px}
+}
+@media print{
+  html{scroll-behavior:auto}
+  body{color:#111;font-size:11.5pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .wrap{max-width:none;padding:0}
+  .eyebrow{margin-bottom:3px}
+  h1{font-size:20pt}
+  .sub{font-size:9.5pt;margin-bottom:8px}
+  .bar{display:none!important}
+  .lead{margin:5px 0 7px;padding:8px 11px;font-size:10.5pt}
+  section.grp{margin:13px 0 4px;break-after:avoid}
+  section.grp h2{font-size:13pt}
+  .card{break-inside:avoid;page-break-inside:avoid;margin:8px 0;padding:10px 12px 8px;box-shadow:none}
+  .review-card .stmt,.practice-card .stmt{font-size:10.5pt;line-height:1.65}
+  .hand,.box,.pit{break-inside:avoid;page-break-inside:avoid}
+  details.ans{margin-top:6px;padding-top:6px}
+  details.ans summary{display:none!important}
+  details.ans>.body{display:block!important;padding-top:4px}
+  details.ans:not([open])>.body{display:block!important}
+  .apx{break-after:avoid;margin-top:15px}
+  table.dist,.formula-table{break-inside:avoid;page-break-inside:avoid}
+  a{color:inherit;text-decoration:none}
+  .no-print{display:none!important}
+}
