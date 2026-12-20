@@ -595,7 +595,20 @@ export default function App() {
       {/* 右侧全高 Inset Canvas（移动端铺满、平板留边、桌面贴侧栏融框） */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:px-3 sm:pb-3 lg:px-0 lg:py-2.5 lg:pr-2.5">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas sm:rounded-[22px] sm:border sm:border-ink/10 sm:shadow-sm">
-          {activeTab === 'chat' ? (
+          {/*
+           * 对话工作区始终挂载，只切换可见性：
+           * ChatWorkspace 卸载时会主动 abort 请求并清除草稿/流式状态，因此切到错题本、
+           * 真题库等标签时用隐藏而不是条件卸载。后台请求、工具调用、输入和滚动位置都保留。
+           */}
+          <div
+            data-chat-keep-alive="true"
+            aria-hidden={activeTab !== 'chat'}
+            className={
+              activeTab === 'chat'
+                ? 'flex min-h-0 min-w-0 flex-1 flex-col'
+                : 'hidden'
+            }
+          >
             <ChatWorkspace
               sessions={sessions}
               activeSessionId={activeSessionId}
@@ -644,7 +657,8 @@ export default function App() {
               onBackToExamSet={handleBackToExamSet}
               storageRevision={storageRevision}
             />
-          ) : (
+          </div>
+          {activeTab !== 'chat' && (
             <div
               data-tab-scroll-container={activeTab}
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
