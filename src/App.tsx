@@ -72,6 +72,9 @@ import type { SearchAndAgentConfig } from './types/search';
 import type { AppSettings } from './types/settings';
 import type { SubjectDefinition } from './types/subject';
 
+const LazyNotebookView = React.lazy(
+  () => import('./components/notebook/NotebookView')
+);
 const LazyExamBankView = React.lazy(() =>
   import('./components/rag/ExamBankView').then((m) => ({
     default: m.ExamBankView
@@ -139,7 +142,17 @@ export default function App() {
   } | null>(null);
   const [storageRevision, setStorageRevision] = useState(0);
   const [auxDataRevision, setAuxDataRevision] = useState(0);
+  const [externalMistakeRevision, setExternalMistakeRevision] = useState(0);
   const combinedAuxRevision = storageRevision + auxDataRevision;
+
+  const handleChatStorageMutated = useCallback(() => {
+    setAuxDataRevision((prev) => prev + 1);
+    setExternalMistakeRevision((prev) => prev + 1);
+  }, []);
+
+  const handleMistakesMutated = useCallback(() => {
+    setAuxDataRevision((prev) => prev + 1);
+  }, []);
 
   const chatControlRef = useRef<ChatWorkspaceControlHandle | null>(null);
 
@@ -620,7 +633,7 @@ export default function App() {
                 setActiveTab(tab);
                 setMobileSidebarOpen(false);
               }}
-              onStorageMutated={() => setAuxDataRevision((prev) => prev + 1)}
+              onStorageMutated={handleChatStorageMutated}
               onPluginsChanged={setPlugins}
               pendingSessionJump={pendingSessionJump}
               onConsumePendingSessionJump={() => setPendingSessionJump(null)}
@@ -637,34 +650,34 @@ export default function App() {
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
             >
             <main
-              className={`mx-auto flex w-full min-w-0 flex-col gap-3 px-3 py-3 pb-8 sm:px-5 sm:py-4 ${
-                activeTab === 'studio' ? 'max-w-4xl' : 'max-w-3xl'
-              }`}
+              className={
+                activeTab === 'notebook'
+                  ? 'w-full min-w-0'
+                  : `mx-auto flex w-full min-w-0 flex-col gap-3 px-3 py-3 pb-8 sm:px-5 sm:py-4 ${
+                      activeTab === 'studio' ? 'max-w-4xl' : 'max-w-3xl'
+                    }`
+              }
             >
               {activeTab === 'notebook' && (
-                /* 成员 B notebook 语义变量与主题容器隔离区：深色模式下禁止出现纯白块 */
-                <section className="min-w-0 rounded-2xl border border-ink/10 bg-surface/65 p-5 shadow-sm">
-                  <div className="flex items-center gap-2.5">
-                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-                      <BookOpen className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0">
-                      <h2 className="text-sm font-semibold text-ink">
-                        错题本与 HTML 学案导出（模块占位）
-                      </h2>
-                      <p className="text-xs text-muted">
-                        成员 B 负责区域 · 契约类型{' '}
-                        <code className="rounded bg-canvas px-1 text-ink">
-                          src/types/mistake.ts
-                        </code>{' '}
-                        已冻结
-                      </p>
+                <React.Suspense
+                  fallback={
+                    <div className="mx-auto w-full max-w-6xl px-3 py-4 sm:px-6 lg:px-8">
+                      <div className="rounded-2xl border border-ink/10 bg-surface/60 p-5 shadow-sm">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                          <span>正在加载错题本与学案工坊…</span>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                  <p className="mt-3 text-xs leading-relaxed text-ink/80">
-                    后续步骤将在此接入本地错题持久化、学科/考点筛选、JSON 备份恢复，以及精简（1~2 题）/ 标准（3 题）/ 强化（5 题）三档可打印单文件 HTML 学案导出。
-                  </p>
-                </section>
+                  }
+                >
+                  <LazyNotebookView
+                    modelConfig={settings.modelConfig}
+                    demoMode={demoMode}
+                    storageRevision={storageRevision + externalMistakeRevision}
+                    onMistakesMutated={handleMistakesMutated}
+                  />
+                </React.Suspense>
               )}
 
               {activeTab === 'rag' && (

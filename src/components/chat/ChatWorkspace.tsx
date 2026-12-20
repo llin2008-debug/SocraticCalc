@@ -2429,6 +2429,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         });
 
         if (saveResult.added) {
+          onStorageMutated?.();
           showToast(
             `已自动收录至错题本（当前共 ${saveResult.totalCount} 题）`,
             'emerald'
@@ -2468,7 +2469,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         );
       }
     },
-    [activeSession, executeRemedialRequest, showToast]
+    [activeSession, executeRemedialRequest, onStorageMutated, showToast]
   );
 
   /**
@@ -2510,6 +2511,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     );
 
     if (saveResult.added) {
+      onStorageMutated?.();
       showToast(
         `已手动收藏至错题本（当前共 ${saveResult.totalCount} 题）`,
         'emerald'
@@ -2520,7 +2522,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         'amber'
       );
     }
-  }, [activeSession, showToast]);
+  }, [activeSession, onStorageMutated, showToast]);
 
   /**
    * 普通 AI 引导气泡手动收藏：question 优先取会话原始用户题干（纯图题回退会话标题），correctIdea 取当前 AI 引导要点
@@ -2566,6 +2568,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       );
 
       if (saveResult.added) {
+        onStorageMutated?.();
         showToast(
           `已收藏至错题本（当前共 ${saveResult.totalCount} 题）`,
           'emerald'
@@ -2577,7 +2580,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         );
       }
     },
-    [activeSession, showToast]
+    [activeSession, onStorageMutated, showToast]
   );
 
   const handleCopyMessage = useCallback(
