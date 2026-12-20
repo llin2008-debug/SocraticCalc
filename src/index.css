@@ -17,6 +17,8 @@
   --font-reading:
     'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia,
     serif;
+  --math-vk-height: 0px;
+  --hue: 22;
 }
 
 @layer base {
@@ -77,29 +79,159 @@ math-field.socratic-math-field {
   color: rgb(var(--color-ink));
   background: transparent;
   border: 0;
-  outline: none;
+  outline: none !important;
+  box-shadow: none !important;
   --caret-color: rgb(var(--color-accent));
   --selection-background-color: rgb(var(--color-accent-soft));
   --selection-color: rgb(var(--color-ink));
+  --contains-highlight-color: rgb(var(--color-accent));
   --contains-highlight-background-color: rgb(var(--color-accent-soft) / 0.5);
+  --latex-color: rgb(var(--color-accent));
+  --placeholder-color: rgb(var(--color-accent));
+  --placeholder-opacity: 0.72;
   --primary: rgb(var(--color-accent));
+  --primary-color: rgb(var(--color-accent));
   --hue: 22;
+}
+
+math-field.socratic-math-field:focus,
+math-field.socratic-math-field:focus-within {
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 math-field.socratic-math-field::part(virtual-keyboard-toggle),
 math-field.socratic-math-field::part(menu-toggle) {
-  display: none;
+  display: none !important;
 }
 
-/* 同步 MathLive 虚拟键盘表面至暖赭石语义色板 */
+/* 同步 MathLive 虚拟键盘表面至暖赭石语义色板（高特异性压过 adoptedStyleSheets 与系统暗色偏好） */
 body {
+  --hue: 22;
   --keyboard-background: rgb(var(--color-frame));
-  --keycap-background: rgb(var(--color-canvas));
-  --keycap-text: rgb(var(--color-ink));
-  --keycap-border: rgb(var(--color-ink) / 0.14);
-  --keycap-background-hover: rgb(var(--color-surface));
-  --keycap-background-active: rgb(var(--color-accent-soft));
+  --keyboard-border: rgb(var(--color-ink) / 0.12);
+  --keyboard-horizontal-rule: 1px solid rgb(var(--color-ink) / 0.1);
   --keyboard-accent-color: rgb(var(--color-accent));
   --keyboard-toolbar-text: rgb(var(--color-muted));
   --keyboard-toolbar-text-active: rgb(var(--color-accent));
+  --keyboard-toolbar-background-hover: rgb(var(--color-ink) / 0.06);
+  --keycap-background: rgb(var(--color-canvas));
+  --keycap-text: rgb(var(--color-ink));
+  --keycap-border: rgb(var(--color-ink) / 0.12);
+  --keycap-border-bottom: rgb(var(--color-ink) / 0.22);
+  --keycap-background-hover: rgb(var(--color-surface));
+  --keycap-background-active: rgb(var(--color-accent));
+  --keycap-background-pressed: rgb(var(--color-accent));
+  --keycap-text-active: #ffffff;
+  --keycap-text-pressed: #ffffff;
+  --keycap-shift-text: rgb(var(--color-accent));
+  --keycap-shift-color: rgb(var(--color-accent));
+  --keycap-primary-background: rgb(var(--color-accent));
+  --keycap-primary-background-hover: rgb(var(--color-accent-hover));
+  --keycap-primary-text: #ffffff;
+  --keycap-secondary-background: rgb(var(--color-ink) / 0.08);
+  --keycap-secondary-background-hover: rgb(var(--color-ink) / 0.14);
+  --keycap-secondary-text: rgb(var(--color-ink) / 0.85);
+  --keycap-secondary-border: rgb(var(--color-ink) / 0.14);
+  --keycap-secondary-border-bottom: rgb(var(--color-ink) / 0.24);
+  --variant-panel-background: rgb(var(--color-canvas));
+  --variant-keycap-text: rgb(var(--color-ink));
+  --variant-keycap-text-active: #ffffff;
+  --variant-keycap-background-active: rgb(var(--color-accent));
+  --box-placeholder-color: rgb(var(--color-accent));
+  --box-placeholder-pressed-color: #ffffff;
+}
+
+:root body > .ML__keyboard {
+  --_accent-color: rgb(var(--color-accent));
+  --_background: rgb(var(--color-frame));
+  --_border: rgb(var(--color-ink) / 0.12);
+  --_horizontal-rule: 1px solid rgb(var(--color-ink) / 0.1);
+  --_toolbar-text: rgb(var(--color-muted));
+  --_toolbar-text-active: rgb(var(--color-accent));
+  --_toolbar-background-hover: rgb(var(--color-ink) / 0.06);
+  --_keycap-background: rgb(var(--color-canvas));
+  --_keycap-background-hover: rgb(var(--color-surface));
+  --_keycap-background-active: rgb(var(--color-accent));
+  --_keycap-background-pressed: rgb(var(--color-accent));
+  --_keycap-border: rgb(var(--color-ink) / 0.12);
+  --_keycap-border-bottom: rgb(var(--color-ink) / 0.22);
+  --_keycap-text: rgb(var(--color-ink));
+  --_keycap-text-hover: rgb(var(--color-ink));
+  --_keycap-text-active: #ffffff;
+  --_keycap-text-pressed: #ffffff;
+  --_keycap-shift-text: rgb(var(--color-accent));
+  --_keycap-shift-color: rgb(var(--color-accent));
+  --_keycap-primary-background: rgb(var(--color-accent));
+  --_keycap-primary-background-hover: rgb(var(--color-accent-hover));
+  --_keycap-primary-text: #ffffff;
+  --_keycap-secondary-background: rgb(var(--color-ink) / 0.08);
+  --_keycap-secondary-background-hover: rgb(var(--color-ink) / 0.14);
+  --_keycap-secondary-text: rgb(var(--color-ink) / 0.85);
+  --_keycap-secondary-border: rgb(var(--color-ink) / 0.14);
+  --_keycap-secondary-border-bottom: rgb(var(--color-ink) / 0.24);
+  --_variant-panel-background: rgb(var(--color-canvas));
+  --_variant-keycap-text: rgb(var(--color-ink));
+  --_variant-keycap-text-active: #ffffff;
+  --_variant-keycap-background-active: rgb(var(--color-accent));
+  --_box-placeholder-color: rgb(var(--color-accent));
+  --_box-placeholder-pressed-color: #ffffff;
+}
+
+:root[data-theme-mode="dark"] body > .ML__keyboard {
+  --_keycap-secondary-background: rgb(var(--color-surface));
+  --_keycap-secondary-background-hover: rgb(var(--color-ink) / 0.16);
+  --_keycap-secondary-text: rgb(var(--color-ink) / 0.9);
+  --_keycap-secondary-border: rgb(var(--color-ink) / 0.14);
+  --_keycap-secondary-border-bottom: rgb(var(--color-ink) / 0.26);
+}
+
+:root body > .ML__keyboard .MLK__rows > .MLK__row .action.primary,
+:root body > .ML__keyboard .MLK__rows > .MLK__row .action[data-command*='"commit"'] {
+  background: rgb(var(--color-accent));
+  border-color: rgb(var(--color-accent));
+  border-bottom-color: rgb(var(--color-accent-hover));
+  color: #ffffff;
+}
+
+:root body > .ML__keyboard .MLK__rows > .MLK__row .action.primary:hover,
+:root body > .ML__keyboard .MLK__rows > .MLK__row .action[data-command*='"commit"']:hover {
+  background: rgb(var(--color-accent-hover));
+  color: #ffffff;
+}
+
+:root body > .ML__keyboard .caps-lock-indicator {
+  background: rgb(var(--color-accent));
+  box-shadow: 0 0 4px 0 rgb(var(--color-accent) / 0.55);
+}
+
+/* 将 MathLive 软键盘上的实心占位方块（■）改为透明填充 + 细线空心矩形边框（□ 风格） */
+:root body > .ML__keyboard .ML__box-placeholder {
+  position: relative;
+  display: inline-block;
+  color: transparent !important;
+  line-height: 1;
+}
+
+:root body > .ML__keyboard .ML__box-placeholder > * {
+  color: transparent !important;
+}
+
+:root body > .ML__keyboard .ML__box-placeholder::after {
+  content: '';
+  position: absolute;
+  left: 0.08em;
+  right: 0.08em;
+  top: 0.14em;
+  bottom: 0.06em;
+  border: 1.5px solid var(--_box-placeholder-color, rgb(var(--color-accent)));
+  border-radius: 2px;
+  background: transparent;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+:root body > .ML__keyboard .ML__placeholder {
+  color: rgb(var(--color-accent));
+  opacity: 0.85;
 }

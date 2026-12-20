@@ -45,8 +45,9 @@ import {
   getQuotaLimits
 } from '../../lib/search/searchConfigStorage';
 import {
-  classifySubjectFromText,
-  loadSubjects
+  classifySubjectStrongMatch,
+  loadSubjects,
+  UNCLASSIFIED_SUBJECT_ID
 } from '../../lib/subjects/subjectStorage';
 import { saveDataUrlAsAsset } from '../../lib/db/assets';
 import {
@@ -102,6 +103,7 @@ import {
 } from './ExamQuestionContextBar';
 import {
   createChatSession,
+  DEFAULT_UNCLASSIFIED_TITLE,
   formatRelatedExamTitle,
   generateChatId,
   sessionContainsImages,
@@ -198,7 +200,7 @@ export interface ChatWorkspaceProps {
   onDismissStorageWarning: () => void;
   setSessions: React.Dispatch<React.SetStateAction<ChatSession[]>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string>>;
-  onCreateSession: (params: {
+  onCreateSession: (params?: {
     title?: string;
     subject?: SubjectType;
     subjectId?: string;
@@ -277,6 +279,7 @@ type AbortReason = 'user_stop' | 'session_switch' | 'session_delete' | 'unmount'
 const AUTO_TITLE_MAX_CHARS = 14;
 
 const DEFAULT_PLACEHOLDER_TITLES = new Set<string>([
+  DEFAULT_UNCLASSIFIED_TITLE,
   SUBJECT_LABELS.calculus.defaultTitle,
   SUBJECT_LABELS.linalg.defaultTitle,
   '新会话',
@@ -627,6 +630,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const prevActiveSessionIdRef = useRef<string>(activeSessionId);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const firstImageMsgWrapperRef = useRef<HTMLDivElement | null>(null);
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
@@ -698,27 +702,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     return () => document.removeEventListener('mousedown', onDown);
   }, [gemMenuOpen, headerMenuOpen]);
 
-  // 监测首条带题图的用户消息是否滚出可视区顶部，用于精准控制页眉「查看题图」显示
+  // 监测首条带题图的用户消息是否滚出内部滚动容器顶部，用于精准控制页眉「查看题图」显示
   useEffect(() => {
     setFirstImageScrolledOut(false);
     if (!firstImageMsgId || !activeSession || activeSession.messages.length === 0) {
       return;
     }
     const el = firstImageMsgWrapperRef.current;
-    if (!el || typeof IntersectionObserver === 'undefined') {
+    const scroller = messagesScrollRef.current;
+    if (!el || !scroller || typeof IntersectionObserver === 'undefined') {
       return;
     }
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
         if (!entry) return;
+        const scrollerTop = scroller.getBoundingClientRect().top;
         const scrolledPastTop =
-          !entry.isIntersecting && entry.boundingClientRect.bottom < 140;
+          !entry.isIntersecting && entry.boundingClientRect.bottom < scrollerTop + 16;
         setFirstImageScrolledOut(scrolledPastTop);
       },
       {
-        root: null,
-        rootMargin: '-96px 0px 0px 0px',
+        root: scroller,
+        rootMargin: '0px',
         threshold: 0
       }
     );
@@ -935,12 +941,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const scrollPageToBottom = useCallback((behavior: ScrollBehavior) => {
     if (typeof window === 'undefined') return;
-    const scroller = document.scrollingElement || document.documentElement;
+    const scroller = messagesScrollRef.current;
+    if (!scroller) return;
     isProgrammaticScrollRef.current = true;
     if (programmaticScrollTimerRef.current !== null) {
       window.clearTimeout(programmaticScrollTimerRef.current);
     }
-    window.scrollTo({ top: scroller.scrollHeight, behavior });
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior });
     programmaticScrollTimerRef.current = window.setTimeout(
       () => {
         isProgrammaticScrollRef.current = false;
@@ -950,13 +957,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     );
   }, []);
 
-  // 监听用户滚动与触控手势：只要用户上滑看题即刻停止自动跟随，贴近底部再恢复
+  // 监听圆角画布内部消息容器的滚动与触控手势：只要用户上滑看题即刻停止自动跟随，贴近底部再恢复
+  const hasActiveSession = Boolean(activeSession);
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const getScroller = () =>
-      document.scrollingElement || document.documentElement;
+    if (typeof window === 'undefined' || !isHydrated || !hasActiveSession) return;
+    const scroller = messagesScrollRef.current;
+    if (!scroller) return;
 
-    lastScrollTopRef.current = getScroller().scrollTop;
+    lastScrollTopRef.current = scroller.scrollTop;
 
     const handleWheel = (event: WheelEvent) => {
       if (event.deltaY < -2) {
@@ -971,7 +979,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const handleTouchMove = (event: TouchEvent) => {
       if (touchStartYRef.current === null) return;
       const currentY = event.touches[0]?.clientY ?? touchStartYRef.current;
-      // 手指向下拖动即页面向上回看历史消息
+      // 手指向下拖动即向上回看历史消息
       if (currentY - touchStartYRef.current > 8) {
         shouldAutoScrollRef.current = false;
       }
@@ -982,10 +990,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     };
 
     const handleScroll = () => {
-      const scroller = getScroller();
       const currentTop = scroller.scrollTop;
       const distFromBottom =
-        scroller.scrollHeight - (currentTop + window.innerHeight);
+        scroller.scrollHeight - (currentTop + scroller.clientHeight);
 
       if (!isProgrammaticScrollRef.current && currentTop < lastScrollTopRef.current - 6) {
         shouldAutoScrollRef.current = false;
@@ -1001,20 +1008,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       lastScrollTopRef.current = currentTop;
     };
 
-    window.addEventListener('wheel', handleWheel, { passive: true });
-    window.addEventListener('touchstart', handleTouchStart, { passive: true });
-    window.addEventListener('touchmove', handleTouchMove, { passive: true });
-    window.addEventListener('touchend', handleTouchEnd, { passive: true });
-    window.addEventListener('scroll', handleScroll, { passive: true });
+    scroller.addEventListener('wheel', handleWheel, { passive: true });
+    scroller.addEventListener('touchstart', handleTouchStart, { passive: true });
+    scroller.addEventListener('touchmove', handleTouchMove, { passive: true });
+    scroller.addEventListener('touchend', handleTouchEnd, { passive: true });
+    scroller.addEventListener('scroll', handleScroll, { passive: true });
 
     return () => {
-      window.removeEventListener('wheel', handleWheel);
-      window.removeEventListener('touchstart', handleTouchStart);
-      window.removeEventListener('touchmove', handleTouchMove);
-      window.removeEventListener('touchend', handleTouchEnd);
-      window.removeEventListener('scroll', handleScroll);
+      scroller.removeEventListener('wheel', handleWheel);
+      scroller.removeEventListener('touchstart', handleTouchStart);
+      scroller.removeEventListener('touchmove', handleTouchMove);
+      scroller.removeEventListener('touchend', handleTouchEnd);
+      scroller.removeEventListener('scroll', handleScroll);
     };
-  }, []);
+  }, [isHydrated, hasActiveSession]);
 
   // 切换会话时重置跟随状态并定位至底部
   useEffect(() => {
@@ -1042,9 +1049,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       return;
     }
 
-    const scroller = document.scrollingElement || document.documentElement;
+    const scroller = messagesScrollRef.current;
+    if (!scroller) return;
     const distFromBottom =
-      scroller.scrollHeight - (scroller.scrollTop + window.innerHeight);
+      scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight);
     if (distFromBottom > 140) {
       setShowScrollToBottom(true);
     }
@@ -1063,12 +1071,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     scrollPageToBottom('smooth');
   }, [scrollPageToBottom]);
 
-  // 自动伸缩输入文本框高度
+  // 自动伸缩输入文本框高度（单行起跳，至约 180px 后内部滚动）
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [inputText]);
 
   const activeToneLabel =
@@ -1460,6 +1468,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const cleanQuestion = pendingExamProblem.questionText.trim();
     const created = createChatSession({
       subject: pendingExamProblem.subject,
+      subjectId: pendingExamProblem.subjectId,
       title: pendingExamProblem.title,
       sessionKind: pendingExamProblem.sessionKind
     });
@@ -2328,15 +2337,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const nextTitle = shouldAutoName
       ? trimmedText
         ? buildAutoSessionTitle(trimmedText, targetSession.title, AUTO_TITLE_MAX_CHARS)
-        : `${SUBJECT_LABELS[targetSession.subject].short}截图题引导`
+        : targetSession.subjectId === UNCLASSIFIED_SUBJECT_ID
+          ? '截图题引导'
+          : `${SUBJECT_LABELS[targetSession.subject].short}截图题引导`
       : targetSession.title;
 
     const autoClassified =
       targetSession.messages.length === 0 &&
-      shouldAutoName &&
+      targetSession.subjectId === UNCLASSIFIED_SUBJECT_ID &&
       trimmedText &&
       targetSession.sessionKind !== 'creator'
-        ? classifySubjectFromText(trimmedText, subjects)
+        ? classifySubjectStrongMatch(trimmedText, subjects)
         : null;
     const effectiveSubject = autoClassified?.subject ?? targetSession.subject;
     const effectiveSubjectId =
@@ -2435,6 +2446,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           ? {
               ...session,
               subject: sample.subject,
+              subjectId: sample.subject,
               title: sample.sessionTitle,
               messages: nextMessages,
               updatedAt: userMsg.createdAt
@@ -2468,6 +2480,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           ? {
               ...session,
               subject: demo.subject,
+              subjectId: demo.subject,
               title: demo.sessionTitle,
               messages: nextMessages,
               updatedAt: userMsg.createdAt
@@ -2897,6 +2910,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setCanvasFullscreen(false);
   }, []);
 
+  const handleOpenCanvasFullscreen = useCallback((artifact: CanvasArtifactMeta) => {
+    setActiveCanvas(artifact);
+    setCanvasFullscreen(true);
+  }, []);
+
   const handleTextareaKeyDown = (
     event: React.KeyboardEvent<HTMLTextAreaElement>
   ) => {
@@ -2933,7 +2951,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   if (!isHydrated || !activeSession) {
     return (
-      <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
+      <main className="mx-auto flex w-full max-w-3xl min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-3 py-3 sm:px-5 sm:py-4">
         <div className="h-11 animate-pulse rounded-2xl border border-ink/10 bg-surface/60" />
         <div className="flex flex-1 flex-col justify-center gap-3 rounded-2xl border border-ink/10 bg-surface/50 p-5 shadow-sm">
           <div className="flex items-center gap-2 text-xs font-medium text-muted">
@@ -2953,12 +2971,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     (Boolean(examContext) || firstImageScrolledOut);
 
   return (
-    <div className="flex min-w-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col">
-      {/* 合并进 Inset Canvas 顶部的吸顶轻页眉 + 24px 指针穿透渐变遮罩（保留 window 滚动） */}
+    <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {/* 合并进 Inset Canvas 顶部的固定轻页眉 + 24px 指针穿透渐变遮罩 */}
       <div
         data-chat-sticky-header="true"
-        className="sticky top-[44px] z-20 w-full bg-canvas sm:rounded-t-[22px] lg:top-0"
+        className="relative z-20 w-full shrink-0 bg-canvas sm:rounded-t-[22px]"
       >
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 border-b border-ink/10 px-3 py-2 sm:px-5">
           <div className="flex min-w-0 items-center justify-between gap-2">
@@ -2967,6 +2985,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 subjects={subjects}
                 subjectId={activeSession.subjectId}
                 fallbackSubject={activeSession.subject}
+                allowUnclassified
                 size="sm"
                 onSelect={(nextSubjectId, nextBase) => {
                   onUpdateSessionSubject?.(
@@ -3200,7 +3219,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         />
       </div>
 
-      <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
+      <div
+        ref={messagesScrollRef}
+        data-chat-scroll-container="true"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      >
+      <main className="mx-auto flex min-h-full w-full max-w-3xl min-w-0 flex-col gap-3 px-3 pt-3 pb-6 sm:px-5 sm:pt-4 sm:pb-8">
         {/* 存储空间降级温和提示 */}
         {storageWarning && (
           <div className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
@@ -3446,10 +3470,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         isQuizGenerating={isQuizGeneratingForActive}
                         isQuizTriggerDisabled={quizTriggerDisabled}
                         flashcardEnabled={flashcardEnabled}
+                        demoMode={demoMode}
                         enabledWidgets={enabledWidgets}
+                        activeCanvasArtifactId={activeCanvas?.artifactId ?? null}
+                        activeCanvasKey={activeCanvas?.instanceKey ?? null}
                         onInsertLatexFromWidget={handleInsertLatexFromWidget}
                         onSendPromptFromWidget={handleSendPromptFromWidget}
                         onOpenCanvas={handleOpenCanvas}
+                        onOpenCanvasFullscreen={handleOpenCanvasFullscreen}
                         onToggleRagExpand={handleToggleRagExpand}
                         onOpenLightbox={handleOpenLightbox}
                         onCopyMessage={handleCopyMessageCb}
@@ -3623,9 +3651,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </section>
         )}
       </main>
+      </div>
 
       {/* 底部固定输入栏 + 防卡死快捷操作栏（适配 375px 屏与安全区） */}
-      <footer className="sticky bottom-0 z-20 w-full border-t border-ink/10 bg-canvas/95 backdrop-blur sm:rounded-b-[22px]">
+      <footer className="relative z-20 w-full shrink-0 border-t border-ink/10 bg-canvas/95 backdrop-blur sm:rounded-b-[22px]">
         <div className="safe-bottom relative mx-auto w-full max-w-3xl space-y-2 px-3 pt-2 sm:px-5">
           {/* 用户上滑浏览历史时，在输入栏右上方浮现轻巧「回到底部」悬浮按钮 */}
           {showScrollToBottom && activeSession.messages.length > 0 && (
@@ -3884,8 +3913,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </React.Suspense>
           )}
 
-          {/* 冷静单行主输入栏（无三态模式切换器，44px 触控热区） */}
-          <div className="flex items-end gap-1 rounded-2xl border border-ink/15 bg-surface/80 px-1.5 py-1.5 transition-colors focus-within:border-accent focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/15 sm:gap-2 sm:px-2.5 sm:py-2">
+          {/* 上文下键两层全宽主输入卡片（消除多行输入左右留白） */}
+          <div
+            data-composer-card="true"
+            className="flex flex-col rounded-2xl border border-ink/15 bg-surface/80 transition-colors focus-within:border-accent focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/15"
+          >
             <input
               ref={fileInputRef}
               type="file"
@@ -3893,34 +3925,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               onChange={handleFileInputChange}
               className="hidden"
             />
-            <button
-              type="button"
-              aria-label="上传题目截图"
-              title="上传题目图片（也支持 Ctrl+V 粘贴截图）"
-              disabled={isCompressingImage || isSendingAny}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:w-9"
-            >
-              <ImagePlus className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              data-mathlive-trigger="true"
-              tabIndex={-1}
-              aria-label={symbolBarOpen ? '收起公式编辑器' : '打开公式编辑器'}
-              aria-expanded={symbolBarOpen}
-              title={symbolBarOpen ? '收起公式编辑器' : '打开 MathLive 所见即所得公式编辑器'}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={handleToggleSymbolBar}
-              className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors sm:h-9 sm:w-9 ${
-                symbolBarOpen
-                  ? 'bg-accent-soft text-accent'
-                  : 'text-muted hover:bg-ink/5 hover:text-accent'
-              }`}
-            >
-              <Sigma className="h-4 w-4" />
-            </button>
 
             <textarea
               ref={textareaRef}
@@ -3964,34 +3968,67 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 }
               }}
               placeholder="输入题目、思路，或输入 / 呼出快捷命令…"
-              className="max-h-28 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-sm leading-6 text-ink placeholder:text-muted/70 focus:outline-none sm:py-1.5"
+              className="max-h-[180px] min-h-[40px] w-full resize-none overflow-y-auto bg-transparent px-4 pt-3 pb-1 text-sm leading-6 text-ink placeholder:text-muted/70 focus:outline-none"
             />
 
-            {showStopButton ? (
-              <button
-                type="button"
-                aria-label="停止生成"
-                onClick={() => abortActiveRequest('user_stop')}
-                className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-rose-700 sm:h-9"
-              >
-                <Square className="h-3 w-3 fill-current" />
-                <span className="whitespace-nowrap">停止</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                aria-label="发送消息"
-                disabled={!canSend}
-                onClick={() => void handleSendMessage()}
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-ink/10 disabled:text-muted sm:h-9 sm:w-9"
-              >
-                {isActiveSessionSending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Send className="h-4 w-4" />
-                )}
-              </button>
-            )}
+            <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="上传题目截图"
+                  title="上传题目图片（也支持 Ctrl+V 粘贴截图）"
+                  disabled={isCompressingImage || isSendingAny}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:w-9"
+                >
+                  <ImagePlus className="h-4 w-4" />
+                </button>
+
+                <button
+                  type="button"
+                  data-mathlive-trigger="true"
+                  tabIndex={-1}
+                  aria-label={symbolBarOpen ? '收起公式编辑器' : '打开公式编辑器'}
+                  aria-expanded={symbolBarOpen}
+                  title={symbolBarOpen ? '收起公式编辑器' : '打开 MathLive 所见即所得公式编辑器'}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleToggleSymbolBar}
+                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors sm:h-9 sm:w-9 ${
+                    symbolBarOpen
+                      ? 'bg-accent-soft text-accent'
+                      : 'text-muted hover:bg-ink/5 hover:text-accent'
+                  }`}
+                >
+                  <Sigma className="h-4 w-4" />
+                </button>
+              </div>
+
+              {showStopButton ? (
+                <button
+                  type="button"
+                  aria-label="停止生成"
+                  onClick={() => abortActiveRequest('user_stop')}
+                  className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-rose-700 sm:h-9"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  <span className="whitespace-nowrap">停止</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="发送消息"
+                  disabled={!canSend}
+                  onClick={() => void handleSendMessage()}
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-ink/10 disabled:text-muted sm:h-9 sm:w-9"
+                >
+                  {isActiveSessionSending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </footer>

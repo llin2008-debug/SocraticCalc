@@ -50,7 +50,8 @@ import {
 } from './lib/plugins/pluginRepo';
 import {
   loadSubjects,
-  SUBJECTS_CHANGE_EVENT
+  SUBJECTS_CHANGE_EVENT,
+  UNCLASSIFIED_SUBJECT_ID
 } from './lib/subjects/subjectStorage';
 import {
   applyAppearanceToDocument,
@@ -341,7 +342,12 @@ export default function App() {
   );
 
   const handleStartCreatorChat = useCallback(
-    (starterPrompt: string, title: string) => {
+    (
+      starterPrompt: string,
+      title: string,
+      subject?: SubjectType,
+      subjectId?: string
+    ) => {
       if (chatControlRef.current?.getSendingSessionId()) {
         chatControlRef.current.abortActiveRequest('session_switch');
       }
@@ -350,7 +356,8 @@ export default function App() {
       // 交由 ChatWorkspace 统一创建单个 creator 会话并预填充输入，避免重复建会话
       setPendingExamProblem({
         id: `creator_${Date.now()}`,
-        subject: 'calculus',
+        subject: subject ?? 'calculus',
+        subjectId: subjectId ?? (subject ?? UNCLASSIFIED_SUBJECT_ID),
         title: `创造 · ${title}`,
         questionText: starterPrompt,
         sourceDocTitle: '创造工坊',
@@ -425,11 +432,15 @@ export default function App() {
   }, [activeSession?.title, activeTab]);
 
   return (
-    <div className="flex min-h-[100dvh] w-full max-w-full flex-col bg-frame text-ink lg:flex-row">
+    <div
+      data-app-shell="true"
+      className="flex h-dvh w-full max-w-full flex-col overflow-hidden bg-frame text-ink lg:flex-row"
+      style={{ height: 'calc(100dvh - var(--math-vk-height, 0px))' }}
+    >
       {/* 移动端与平板 (< 1024px) 极简 44px 顶部轻条 */}
       <header
         data-mobile-topbar="true"
-        className="sticky top-0 z-30 flex h-[44px] w-full shrink-0 items-center justify-between gap-2 bg-frame px-2.5 sm:px-3 lg:hidden"
+        className="z-30 flex h-[44px] w-full shrink-0 items-center justify-between gap-2 bg-frame px-2.5 sm:px-3 lg:hidden"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
@@ -452,7 +463,7 @@ export default function App() {
             type="button"
             aria-label="新建对话"
             title="新建对话"
-            onClick={() => handleCreateSession({ subject: 'calculus' })}
+            onClick={() => handleCreateSession()}
             className="inline-flex h-8 items-center gap-1 rounded-xl bg-accent px-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -511,7 +522,7 @@ export default function App() {
                 setActiveTab(tab);
                 setMobileSidebarOpen(false);
               }}
-              onCreateSession={() => handleCreateSession({ subject: 'calculus' })}
+              onCreateSession={() => handleCreateSession()}
               onSelectSession={handleSelectSession}
               onToggleArchiveSession={toggleArchiveSession}
               onDeleteSession={handleDeleteSession}
@@ -537,7 +548,7 @@ export default function App() {
       {/* 桌面端 (>= 1024px) 融框可折叠左侧栏 */}
       <aside
         data-desktop-sidebar="true"
-        className={`hidden shrink-0 transition-[width] duration-200 lg:sticky lg:top-0 lg:flex lg:h-[100dvh] lg:flex-col ${
+        className={`hidden shrink-0 transition-[width] duration-200 lg:flex lg:h-full lg:min-h-0 lg:flex-col ${
           sidebarCollapsed ? 'lg:w-[64px]' : 'lg:w-[248px]'
         }`}
       >
@@ -555,7 +566,7 @@ export default function App() {
           personalizationOpen={personalizationOpen}
           onToggleCollapse={handleToggleSidebarCollapse}
           onSelectTab={(tab) => setActiveTab(tab)}
-          onCreateSession={() => handleCreateSession({ subject: 'calculus' })}
+          onCreateSession={() => handleCreateSession()}
           onSelectSession={handleSelectSession}
           onToggleArchiveSession={toggleArchiveSession}
           onDeleteSession={handleDeleteSession}
@@ -568,8 +579,8 @@ export default function App() {
       </aside>
 
       {/* 右侧全高 Inset Canvas（移动端铺满、平板留边、桌面贴侧栏融框） */}
-      <div className="flex min-w-0 flex-1 flex-col sm:px-3 sm:pb-3 lg:px-0 lg:py-2.5 lg:pr-2.5">
-        <div className="flex min-w-0 flex-1 flex-col bg-canvas sm:rounded-[22px] sm:border sm:border-ink/10 sm:shadow-sm">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:px-3 sm:pb-3 lg:px-0 lg:py-2.5 lg:pr-2.5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas sm:rounded-[22px] sm:border sm:border-ink/10 sm:shadow-sm">
           {activeTab === 'chat' ? (
             <ChatWorkspace
               sessions={sessions}
@@ -620,8 +631,12 @@ export default function App() {
               storageRevision={storageRevision}
             />
           ) : (
+            <div
+              data-tab-scroll-container={activeTab}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+            >
             <main
-              className={`mx-auto flex w-full min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4 ${
+              className={`mx-auto flex w-full min-w-0 flex-col gap-3 px-3 py-3 pb-8 sm:px-5 sm:py-4 ${
                 activeTab === 'studio' ? 'max-w-4xl' : 'max-w-3xl'
               }`}
             >
@@ -769,6 +784,7 @@ export default function App() {
                 </React.Suspense>
               )}
             </main>
+            </div>
           )}
         </div>
       </div>

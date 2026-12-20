@@ -47,17 +47,46 @@ type DynamicMathfieldEl = HTMLElement & {
   mathVirtualKeyboardPolicy?: string;
   smartFence?: boolean;
   smartSuperscript?: boolean;
+  menuItems?: unknown[];
   insert?: (text: string, options?: { focus?: boolean; selectionMode?: string }) => void;
   executeCommand?: (cmd: string | [string, ...unknown[]]) => void;
   focus: () => void;
 };
 
+type MathVirtualKeyboardLike = {
+  show?: () => void;
+  hide?: () => void;
+  visible?: boolean;
+  boundingRect?: DOMRect;
+  addEventListener?: (type: string, listener: EventListenerOrEventListenerObject) => void;
+  removeEventListener?: (type: string, listener: EventListenerOrEventListenerObject) => void;
+};
+
+function getMathVirtualKeyboard(): MathVirtualKeyboardLike | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { mathVirtualKeyboard?: MathVirtualKeyboardLike })
+    .mathVirtualKeyboard;
+}
+
+function setRootVirtualKeyboardHeight(rawPx: number): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const maxPx = Math.floor(window.innerHeight * 0.72);
+  const clamped = Number.isFinite(rawPx)
+    ? Math.max(0, Math.min(maxPx, Math.ceil(rawPx)))
+    : 0;
+  document.documentElement.style.setProperty('--math-vk-height', `${clamped}px`);
+}
+
+function measureVirtualKeyboardHeight(vk: MathVirtualKeyboardLike | undefined): number {
+  if (!vk || !vk.visible || typeof document === 'undefined') return 0;
+  const rectH = vk.boundingRect?.height ?? 0;
+  const backdropEl = document.querySelector('.ML__keyboard .MLK__backdrop');
+  const backdropH = backdropEl ? backdropEl.getBoundingClientRect().height : 0;
+  return Math.max(rectH, backdropH);
+}
+
 let mathliveInitPromise: Promise<{
-  virtualKeyboard?: {
-    show?: () => void;
-    hide?: () => void;
-    visible?: boolean;
-  };
+  virtualKeyboard?: MathVirtualKeyboardLike;
 }> | null = null;
 
 async function ensureMathliveLoaded() {
@@ -70,15 +99,7 @@ async function ensureMathliveLoaded() {
           MF.soundsDirectory = null;
         }
         return {
-          virtualKeyboard: (
-            window as unknown as {
-              mathVirtualKeyboard?: {
-                show?: () => void;
-                hide?: () => void;
-                visible?: boolean;
-              };
-            }
-          ).mathVirtualKeyboard
+          virtualKeyboard: getMathVirtualKeyboard()
         };
       })
       .catch((err) => {
@@ -117,7 +138,31 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
 
   const handleInsertRef = useRef<() => void>(() => {});
   const onCloseRef = useRef(onClose);
+  const vkTimersRef = useRef<number[]>([]);
   onCloseRef.current = onClose;
+
+  const clearVkTimers = useCallback(() => {
+    for (const timerId of vkTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    vkTimersRef.current = [];
+  }, []);
+
+  const syncKeyboardGeometry = useCallback(() => {
+    if (!open) {
+      setRootVirtualKeyboardHeight(0);
+      setKeyboardVisible(false);
+      return;
+    }
+    const vk = getMathVirtualKeyboard();
+    if (!vk || !vk.visible) {
+      setRootVirtualKeyboardHeight(0);
+      setKeyboardVisible(false);
+      return;
+    }
+    setKeyboardVisible(true);
+    setRootVirtualKeyboardHeight(measureVirtualKeyboardHeight(vk));
+  }, [open]);
 
   const commitInsert = useCallback(() => {
     const raw = (mathfieldRef.current?.value ?? latexValue).trim();
@@ -129,44 +174,49 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
       mathfieldRef.current.value = '';
     }
     setLatexValue('');
+    clearVkTimers();
     try {
-      const vk = (
-        window as unknown as {
-          mathVirtualKeyboard?: { hide?: () => void };
-        }
-      ).mathVirtualKeyboard;
-      vk?.hide?.();
-      setKeyboardVisible(false);
+      getMathVirtualKeyboard()?.hide?.();
     } catch {
       // 忽略虚拟键盘关闭异常
     }
+    setRootVirtualKeyboardHeight(0);
+    setKeyboardVisible(false);
     onClose();
-  }, [latexValue, onClose, onInsertLatex, wrapMode]);
+  }, [clearVkTimers, latexValue, onClose, onInsertLatex, wrapMode]);
 
   handleInsertRef.current = commitInsert;
 
   useEffect(() => {
     if (!open) {
+      clearVkTimers();
       try {
-        const vk = (
-          window as unknown as {
-            mathVirtualKeyboard?: { hide?: () => void };
-          }
-        ).mathVirtualKeyboard;
-        vk?.hide?.();
+        getMathVirtualKeyboard()?.hide?.();
       } catch {
         // 忽略
       }
+      setRootVirtualKeyboardHeight(0);
       setKeyboardVisible(false);
       return;
     }
 
     let cancelled = false;
+    let boundVk: MathVirtualKeyboardLike | undefined;
+    const onVkEvent = () => {
+      syncKeyboardGeometry();
+    };
     setLoadState((prev) => (prev === 'ready' ? 'ready' : 'loading'));
 
     void ensureMathliveLoaded()
-      .then(() => {
+      .then((res) => {
         if (cancelled) return;
+        boundVk = res.virtualKeyboard ?? getMathVirtualKeyboard();
+        if (boundVk) {
+          boundVk.addEventListener?.('geometrychange', onVkEvent);
+          boundVk.addEventListener?.('virtual-keyboard-toggle', onVkEvent);
+        }
+        window.addEventListener('resize', onVkEvent);
+
         const container = hostRef.current;
         if (!container) return;
 
@@ -195,9 +245,15 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
           });
           container.innerHTML = '';
           container.appendChild(mf);
+          try {
+            mf.menuItems = [];
+          } catch {
+            // 部分版本挂载前不支持修改 menuItems，已通过 CSS 隐藏 menu-toggle
+          }
           mathfieldRef.current = mf;
         }
         setLoadState('ready');
+        syncKeyboardGeometry();
         window.requestAnimationFrame(() => {
           mf?.focus();
         });
@@ -210,25 +266,29 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
 
     return () => {
       cancelled = true;
+      clearVkTimers();
+      if (boundVk) {
+        boundVk.removeEventListener?.('geometrychange', onVkEvent);
+        boundVk.removeEventListener?.('virtual-keyboard-toggle', onVkEvent);
+      }
+      window.removeEventListener('resize', onVkEvent);
+      setRootVirtualKeyboardHeight(0);
     };
-  }, [open]);
+  }, [clearVkTimers, open, syncKeyboardGeometry]);
 
-  // 卸载时销毁 math-field 与虚拟键盘
+  // 卸载时销毁 math-field 与虚拟键盘并归零避让高度
   useEffect(() => {
     return () => {
+      clearVkTimers();
       mathfieldRef.current = null;
       try {
-        const vk = (
-          window as unknown as {
-            mathVirtualKeyboard?: { hide?: () => void };
-          }
-        ).mathVirtualKeyboard;
-        vk?.hide?.();
+        getMathVirtualKeyboard()?.hide?.();
       } catch {
         // 忽略
       }
+      setRootVirtualKeyboardHeight(0);
     };
-  }, []);
+  }, [clearVkTimers]);
 
   useEffect(() => {
     if (!open) return;
@@ -255,23 +315,25 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
   };
 
   const handleToggleVirtualKeyboard = () => {
-    const vk = (
-      window as unknown as {
-        mathVirtualKeyboard?: {
-          show?: () => void;
-          hide?: () => void;
-          visible?: boolean;
-        };
-      }
-    ).mathVirtualKeyboard;
+    const vk = getMathVirtualKeyboard();
     if (!vk) return;
+    clearVkTimers();
     if (vk.visible || keyboardVisible) {
       vk.hide?.();
+      setRootVirtualKeyboardHeight(0);
       setKeyboardVisible(false);
     } else {
       mathfieldRef.current?.focus();
       vk.show?.();
       setKeyboardVisible(true);
+      // 同步及动画展开后兜底测量实际 backdrop 高度，保证零遮挡
+      window.requestAnimationFrame(() => {
+        syncKeyboardGeometry();
+      });
+      vkTimersRef.current = [
+        window.setTimeout(syncKeyboardGeometry, 120),
+        window.setTimeout(syncKeyboardGeometry, 320)
+      ];
     }
   };
 
@@ -304,7 +366,7 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
       role="dialog"
       aria-label="所见即所得公式编辑器"
       data-mathlive-popover="true"
-      className="w-full min-w-0 space-y-2 rounded-2xl border border-ink/15 bg-canvas p-2.5 text-ink shadow-lg"
+      className="max-h-[42dvh] w-full min-w-0 space-y-2 overflow-y-auto rounded-2xl border border-ink/15 bg-canvas p-2.5 text-ink shadow-lg"
     >
       {/* 顶栏 */}
       <div className="flex items-center justify-between gap-2">

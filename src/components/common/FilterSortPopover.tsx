@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   ChevronDown,
@@ -55,13 +56,69 @@ export const FilterSortPopover: React.FC<FilterSortPopoverProps> = ({
     selectedSubjectId !== 'all'
   );
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{
+    top: number;
+    left: number;
+    maxHeight: number;
+  } | null>(null);
+
+  const updatePosition = useCallback(() => {
+    const triggerEl = triggerRef.current;
+    if (!triggerEl || typeof window === 'undefined') return;
+    const triggerRect = triggerEl.getBoundingClientRect();
+    const menuEl = menuRef.current;
+    const margin = 8;
+    const gap = 6;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const menuWidth = menuEl?.offsetWidth || Math.min(236, vw - margin * 2);
+    const menuHeight = menuEl?.offsetHeight || 260;
+
+    const desiredLeft =
+      align === 'left' ? triggerRect.left : triggerRect.right - menuWidth;
+    const left = Math.max(
+      margin,
+      Math.min(desiredLeft, vw - menuWidth - margin)
+    );
+
+    const maxHeight = Math.max(160, vh - margin * 2);
+    const effectiveHeight = Math.min(menuHeight, maxHeight);
+    let top = triggerRect.bottom + gap;
+    if (top + effectiveHeight > vh - margin) {
+      const aboveTop = triggerRect.top - effectiveHeight - gap;
+      if (aboveTop >= margin || triggerRect.top > vh - triggerRect.bottom) {
+        top = aboveTop;
+      }
+    }
+    top = Math.max(margin, Math.min(top, vh - effectiveHeight - margin));
+
+    setPos({ top, left, maxHeight });
+  }, [align]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [open, advancedOpen, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (rootRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -85,6 +142,7 @@ export const FilterSortPopover: React.FC<FilterSortPopoverProps> = ({
   return (
     <div ref={rootRef} className="relative inline-flex">
       <button
+        ref={triggerRef}
         type="button"
         data-filter-sort-trigger={testId || 'true'}
         aria-label={buttonLabel}
@@ -107,15 +165,22 @@ export const FilterSortPopover: React.FC<FilterSortPopoverProps> = ({
         )}
       </button>
 
-      {open && (
-        <div
-          role="dialog"
-          aria-label={buttonLabel}
-          data-filter-sort-menu={testId || 'true'}
-          className={`absolute top-full z-40 mt-1.5 w-[236px] max-w-[85vw] space-y-2.5 rounded-2xl border border-ink/15 bg-canvas p-2.5 text-xs text-ink shadow-xl ${
-            align === 'left' ? 'left-0' : 'right-0'
-          }`}
-        >
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="dialog"
+            aria-label={buttonLabel}
+            data-filter-sort-menu={testId || 'true'}
+            style={{
+              top: pos ? `${pos.top}px` : '-9999px',
+              left: pos ? `${pos.left}px` : '-9999px',
+              maxHeight: pos ? `${pos.maxHeight}px` : 'calc(100dvh - 16px)',
+              visibility: pos ? 'visible' : 'hidden'
+            }}
+            className="fixed z-[60] w-[236px] max-w-[calc(100vw-16px)] space-y-2.5 overflow-y-auto rounded-2xl border border-ink/15 bg-canvas p-2.5 text-xs text-ink shadow-xl"
+          >
           {groupBy && onChangeGroupBy && (
             <div className="space-y-1">
               <p className="px-1 text-[10px] font-semibold text-muted">
@@ -274,8 +339,9 @@ export const FilterSortPopover: React.FC<FilterSortPopoverProps> = ({
               重置筛选条件
             </button>
           )}
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };
