@@ -187,7 +187,9 @@ body {
 }
 
 :root body > .ML__keyboard .MLK__rows > .MLK__row .action.primary,
-:root body > .ML__keyboard .MLK__rows > .MLK__row .action[data-command*='"commit"'] {
+:root body > .ML__keyboard .MLK__rows > .MLK__row .action[data-command*='commit'] {
+  --_keycap-secondary-text: #ffffff;
+  --_keycap-text: #ffffff;
   background: rgb(var(--color-accent));
   border-color: rgb(var(--color-accent));
   border-bottom-color: rgb(var(--color-accent-hover));
@@ -195,7 +197,9 @@ body {
 }
 
 :root body > .ML__keyboard .MLK__rows > .MLK__row .action.primary:hover,
-:root body > .ML__keyboard .MLK__rows > .MLK__row .action[data-command*='"commit"']:hover {
+:root body > .ML__keyboard .MLK__rows > .MLK__row .action[data-command*='commit']:hover {
+  --_keycap-secondary-text: #ffffff;
+  --_keycap-text: #ffffff;
   background: rgb(var(--color-accent-hover));
   color: #ffffff;
 }

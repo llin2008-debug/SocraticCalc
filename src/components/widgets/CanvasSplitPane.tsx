@@ -45,6 +45,26 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
   const [loading, setLoading] = useState(false);
   const [record, setRecord] = useState<StoredCanvasArtifactRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isDesktopLg, setIsDesktopLg] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(min-width: 1024px)');
+    setIsDesktopLg(mq.matches);
+    const onChange = (event: MediaQueryListEvent) => {
+      setIsDesktopLg(event.matches);
+    };
+    mq.addEventListener('change', onChange);
+    return () => {
+      mq.removeEventListener('change', onChange);
+    };
+  }, []);
 
   useEffect(() => {
     if (!artifact) {
@@ -238,32 +258,32 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
     );
   }
 
-  return (
-    <>
-      {/* 移动端与平板 (< 1024px) 全屏/底部抽屉 */}
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={artifact.title}
-        className="fixed inset-0 z-40 flex flex-col justify-end lg:hidden"
-      >
-        <div
-          aria-hidden="true"
-          onClick={onClose}
-          className="fixed inset-0 bg-black/45 backdrop-blur-[1px]"
-        />
-        <div className="safe-bottom relative z-10 flex h-[86dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-ink/15 bg-canvas shadow-2xl">
-          {innerContent}
-        </div>
-      </div>
-
-      {/* 桌面端 (>= 1024px) 右侧平滑分屏 */}
+  if (isDesktopLg) {
+    return (
       <aside
         aria-label="分屏 Canvas 面板"
-        className="hidden lg:flex lg:h-full lg:min-h-0 lg:w-[46%] lg:max-w-[600px] lg:min-w-[380px] lg:shrink-0 lg:flex-col lg:overflow-hidden lg:border-l lg:border-ink/10 lg:rounded-r-[22px] lg:bg-canvas"
+        className="flex h-full min-h-0 w-[46%] max-w-[600px] min-w-[380px] shrink-0 flex-col overflow-hidden border-l border-ink/10 rounded-r-[22px] bg-canvas"
       >
         {innerContent}
       </aside>
-    </>
+    );
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={artifact.title}
+      className="fixed inset-0 z-40 flex flex-col justify-end"
+    >
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className="fixed inset-0 bg-black/45 backdrop-blur-[1px]"
+      />
+      <div className="safe-bottom relative z-10 flex h-[86dvh] w-full flex-col overflow-hidden rounded-t-2xl border-t border-ink/15 bg-canvas shadow-2xl">
+        {innerContent}
+      </div>
+    </div>
   );
 };
