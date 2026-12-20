@@ -8,8 +8,8 @@ import {
   Sparkles
 } from 'lucide-react';
 import {
+  isOfficialDemoCanvasId,
   loadCanvasArtifact,
-  OFFICIAL_DEMO_CANVAS_ID,
   type StoredCanvasArtifactRecord
 } from '../../lib/widgets/canvasArtifactStorage';
 import type { CanvasArtifactMeta } from '../../types/agent';
@@ -28,7 +28,7 @@ export interface CanvasInlineCardProps {
 
 /**
  * 对话内紧凑 Canvas 实时预览卡（约 200px 高）：
- * - 仅官方预置演示（demoMode && isOfficialDemo && artifactId === OFFICIAL_DEMO_CANVAS_ID）自动运行预览
+ * - 仅官方预置演示（demoMode && isOfficialDemo && isOfficialDemoCanvasId(artifactId)）自动运行预览
  * - 第三方 / AI 动态生成的 Canvas 一律维持安全「点击运行」门禁
  * - 当右侧分屏/全屏已打开同一 Canvas 时暂停内嵌预览，避免双 iframe 并行 rAF
  */
@@ -45,7 +45,7 @@ export const CanvasInlineCard: React.FC<CanvasInlineCardProps> = React.memo(
     const canAutoRunDemo = Boolean(
       demoMode &&
         artifact.isOfficialDemo &&
-        artifact.artifactId === OFFICIAL_DEMO_CANVAS_ID
+        isOfficialDemoCanvasId(artifact.artifactId)
     );
     const [shouldLoad, setShouldLoad] = useState(canAutoRunDemo);
     const [record, setRecord] = useState<StoredCanvasArtifactRecord | null>(null);

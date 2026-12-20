@@ -8,8 +8,8 @@ import {
   X
 } from 'lucide-react';
 import {
+  isOfficialDemoCanvasId,
   loadCanvasArtifact,
-  OFFICIAL_DEMO_CANVAS_ID,
   type StoredCanvasArtifactRecord
 } from '../../lib/widgets/canvasArtifactStorage';
 import type { CanvasArtifactMeta } from '../../types/agent';
@@ -119,7 +119,7 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
     artifact.isOfficialDemo || record?.isOfficialDemo
   );
   const canAutoRunDemoCanvas = Boolean(
-    demoMode && isOfficialDemo && artifact.artifactId === OFFICIAL_DEMO_CANVAS_ID
+    demoMode && isOfficialDemo && isOfficialDemoCanvasId(artifact.artifactId)
   );
   const fromWebSearch = Boolean(
     artifact.fromWebSearch || record?.fromWebSearch

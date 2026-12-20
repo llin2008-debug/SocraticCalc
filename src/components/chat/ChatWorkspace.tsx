@@ -167,7 +167,7 @@ const LazyCanvasSplitPane = React.lazy(() =>
 );
 
 interface SlashCommandItem {
-  id: 'create' | 'canvas' | 'mistakes' | 'search';
+  id: 'create' | 'taylor' | 'canvas' | 'mistakes' | 'search';
   command: string;
   label: string;
   description: string;
@@ -181,9 +181,15 @@ const SLASH_COMMANDS: ReadonlyArray<SlashCommandItem> = [
     description: '跳转到「创造工坊」开始定制专属学习工具'
   },
   {
+    id: 'taylor',
+    command: '/taylor',
+    label: '泰勒展开逐阶逼近 Canvas（高数）',
+    description: '可视化 sin x、eˣ 与 ln(1+x) 逐阶逼近、截断误差与收敛边界'
+  },
+  {
     id: 'canvas',
     command: '/canvas',
-    label: '打开分屏数学 Canvas 演示',
+    label: '打开分屏数学 Canvas 演示（线代）',
     description: '演示「正交变换法 vs 配方法」几何变形对比'
   },
   {
@@ -2840,13 +2846,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           : `${SUBJECT_LABELS[targetSession.subject].short}截图题引导`
       : targetSession.title;
 
-    const autoClassified =
+    let autoClassified =
       targetSession.messages.length === 0 &&
       targetSession.subjectId === UNCLASSIFIED_SUBJECT_ID &&
       trimmedText &&
       targetSession.sessionKind !== 'creator'
         ? classifySubjectStrongMatch(trimmedText, subjects)
         : null;
+    if (
+      targetSession.messages.length === 0 &&
+      targetSession.subjectId === UNCLASSIFIED_SUBJECT_ID &&
+      !autoClassified &&
+      demoMode &&
+      trimmedText &&
+      targetSession.sessionKind !== 'creator'
+    ) {
+      const demoHit = matchDemoAgentScenario(trimmedText);
+      if (demoHit === 'canvas-taylor') {
+        autoClassified = { subject: 'calculus', subjectId: 'calculus' };
+      } else if (demoHit === 'canvas-quadratic') {
+        autoClassified = { subject: 'linalg', subjectId: 'linalg' };
+      }
+    }
     const effectiveSubject = autoClassified?.subject ?? targetSession.subject;
     const effectiveSubjectId =
       autoClassified?.subjectId ?? targetSession.subjectId ?? effectiveSubject;
@@ -3674,6 +3695,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         else onOpenPluginManager?.();
         return;
       }
+      if (cmd.id === 'taylor') {
+        setInputText('');
+        const target = WELCOME_AGENT_DEMOS.find(
+          (d) => d.id === 'agent-canvas-taylor'
+        );
+        if (target) {
+          handlePickAgentDemo(target);
+        }
+        return;
+      }
       if (cmd.id === 'canvas') {
         setInputText('');
         const target = WELCOME_AGENT_DEMOS.find(
@@ -4095,7 +4126,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </p>
             </div>
 
-            {/* 空白页 4 张场景启动卡 */}
+            {/* 空白页 2×2 场景引导卡（高数防剧透 + 双学科官方 Canvas + 自由创造） */}
             <div
               data-starter-grid="true"
               className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
@@ -4105,25 +4136,67 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 data-starter-card="solve"
                 disabled={isSendingAny || isCompressingImage}
                 onClick={() => handlePickSampleProblem(WELCOME_SAMPLE_PROBLEMS[0])}
-                className="group flex min-w-0 flex-col gap-1.5 rounded-2xl border border-ink/10 bg-surface/60 p-4 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface disabled:opacity-60"
+                className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-ink/10 bg-surface/65 p-4 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface disabled:opacity-60"
               >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
-                    <BookOpen className="h-4 w-4" />
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                      <BookOpen className="h-4 w-4" />
+                    </span>
+                    <span className="rounded-md bg-ink/5 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+                      高数
+                    </span>
+                  </div>
                   <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
                     开始 →
                   </span>
                 </div>
-                <h3 className="text-sm font-bold text-ink">苏格拉底解题引导</h3>
-                <p className="text-xs leading-relaxed text-muted">
-                  发题或传图，每次只拆解 1 个关键观察点，严守防剧透与变式检测。
-                </p>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-ink">防剧透解题引导</h3>
+                  <p className="text-xs leading-relaxed text-muted">
+                    体验一道经典不定积分的分步思路点拨，严守防剧透与变式检测。
+                  </p>
+                </div>
               </button>
 
               <button
                 type="button"
-                data-starter-card="canvas"
+                data-starter-card="canvas-taylor"
+                disabled={isSendingAny || isCompressingImage}
+                onClick={() => {
+                  const target = WELCOME_AGENT_DEMOS.find(
+                    (d) => d.id === 'agent-canvas-taylor'
+                  );
+                  if (target) handlePickAgentDemo(target);
+                }}
+                className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-accent/25 bg-accent-soft/35 p-4 text-left shadow-sm transition-all hover:border-accent/55 hover:bg-accent-soft/55 disabled:opacity-60"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-canvas text-accent ring-1 ring-inset ring-accent/20">
+                      <Sparkles className="h-4 w-4" />
+                    </span>
+                    <span className="rounded-md bg-canvas/80 px-1.5 py-0.5 text-[10px] font-semibold text-accent ring-1 ring-inset ring-accent/20">
+                      高数 · 可视化
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                    演示 →
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-ink">
+                    泰勒展开逐阶逼近（分屏 Canvas）
+                  </h3>
+                  <p className="text-xs leading-relaxed text-muted">
+                    切换 sin x、eˣ 与 ln(1+x)，拖动阶数与探针观察截断误差与收敛边界。
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                data-starter-card="canvas-quadratic"
                 disabled={isSendingAny || isCompressingImage}
                 onClick={() => {
                   const target = WELCOME_AGENT_DEMOS.find(
@@ -4131,93 +4204,74 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   );
                   if (target) handlePickAgentDemo(target);
                 }}
-                className="group flex min-w-0 flex-col gap-1.5 rounded-2xl border border-accent/25 bg-accent-soft/35 p-4 text-left shadow-sm transition-all hover:border-accent/55 hover:bg-accent-soft/55 disabled:opacity-60"
+                className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-accent/25 bg-accent-soft/35 p-4 text-left shadow-sm transition-all hover:border-accent/55 hover:bg-accent-soft/55 disabled:opacity-60"
               >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-canvas text-accent ring-1 ring-inset ring-accent/20">
-                    <Sparkles className="h-4 w-4" />
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-canvas text-accent ring-1 ring-inset ring-accent/20">
+                      <Sparkles className="h-4 w-4" />
+                    </span>
+                    <span className="rounded-md bg-canvas/80 px-1.5 py-0.5 text-[10px] font-semibold text-accent ring-1 ring-inset ring-accent/20">
+                      线代 · 可视化
+                    </span>
+                  </div>
                   <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
-                    体验 →
+                    演示 →
                   </span>
                 </div>
-                <h3 className="text-sm font-bold text-ink">
-                  联网探索与分屏 Canvas
-                </h3>
-                <p className="text-xs leading-relaxed text-muted">
-                  概念直讲与可视化对比（示范：正交变换法 vs 配方法几何变形）。
-                </p>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-ink">
+                    正交变换法 vs 配方法（分屏 Canvas）
+                  </h3>
+                  <p className="text-xs leading-relaxed text-muted">
+                    同屏拖动滑块对比椭圆刚体旋转（保形保角）与剪切畸变差异。
+                  </p>
+                </div>
               </button>
 
               <button
                 type="button"
-                data-starter-card="review"
-                disabled={isSendingAny || isCompressingImage}
+                data-starter-card="create-canvas"
                 onClick={() => {
-                  const target = WELCOME_AGENT_DEMOS.find(
-                    (d) => d.id === 'agent-review-taylor'
+                  setSlashDismissed(true);
+                  setInputText('/canvas ');
+                  window.requestAnimationFrame(() => {
+                    const el = textareaRef.current;
+                    if (!el) return;
+                    el.focus({ preventScroll: true });
+                    const end = el.value.length;
+                    el.setSelectionRange(end, end);
+                  });
+                  showToast(
+                    '已填入 /canvas 草稿，直接描述你想定制的几何可视化或符号包即可。',
+                    'emerald'
                   );
-                  if (target) handlePickAgentDemo(target);
                 }}
-                className="group flex min-w-0 flex-col gap-1.5 rounded-2xl border border-ink/10 bg-surface/60 p-4 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface disabled:opacity-60"
+                className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-ink/10 bg-surface/65 p-4 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface"
               >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
-                    <ClipboardCheck className="h-4 w-4" />
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+                      <Puzzle className="h-4 w-4" />
+                    </span>
+                    <span className="rounded-md bg-ink/5 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+                      创造
+                    </span>
+                  </div>
                   <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
-                    复盘 →
+                    填入 →
                   </span>
                 </div>
-                <h3 className="text-sm font-bold text-ink">
-                  联动错题与抽认卡复盘
-                </h3>
-                <p className="text-xs leading-relaxed text-muted">
-                  查本地错题、批量制卡、记录长期记忆，并沉淀为可检索笔记。
-                </p>
-              </button>
-
-              <button
-                type="button"
-                data-starter-card="studio"
-                onClick={() => {
-                  if (onOpenStudio) onOpenStudio('create');
-                  else onOpenPluginManager?.();
-                }}
-                className="group flex min-w-0 flex-col gap-1.5 rounded-2xl border border-ink/10 bg-surface/60 p-4 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent">
-                    <Puzzle className="h-4 w-4" />
-                  </span>
-                  <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
-                    前往 →
-                  </span>
+                <div className="space-y-1">
+                  <h3 className="text-sm font-bold text-ink">
+                    自由创造 / 定制交互工具
+                  </h3>
+                  <p className="text-xs leading-relaxed text-muted">
+                    填入 /canvas 草稿，按你的学习主题定制交互几何画布或专属符号包。
+                  </p>
                 </div>
-                <h3 className="text-sm font-bold text-ink">
-                  进入创造工坊
-                </h3>
-                <p className="text-xs leading-relaxed text-muted">
-                  定制专属 Skill、符号包、主题组合包与沙箱交互 Canvas。
-                </p>
               </button>
             </div>
-
-            {demoMode && (
-              <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
-                {WELCOME_SAMPLE_PROBLEMS.map((sample) => (
-                  <button
-                    key={sample.id}
-                    type="button"
-                    disabled={isSendingAny || isCompressingImage}
-                    onClick={() => handlePickSampleProblem(sample)}
-                    className="rounded-full border border-ink/10 bg-canvas px-3 py-1 text-[11px] font-medium text-ink/80 transition-colors hover:border-accent/40 hover:text-accent"
-                  >
-                    示例：{sample.title}
-                  </button>
-                ))}
-              </div>
-            )}
           </section>
           )
         ) : (

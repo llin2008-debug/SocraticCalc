@@ -1,4 +1,8 @@
 import { executeAgentToolCall } from '../../lib/agent/toolRegistry';
+import {
+  OFFICIAL_DEMO_CANVAS_ID,
+  OFFICIAL_DEMO_TAYLOR_CANVAS_ID
+} from '../../lib/widgets/canvasArtifactStorage';
 import type { QuizOptionKey, VariantQuiz } from '../../lib/prompts/quiz';
 import { READY_FOR_QUIZ_TAG } from '../../lib/prompts/socratic';
 import { LlmServiceError } from '../../services/llm';
@@ -815,7 +819,8 @@ export interface WelcomeAgentDemoItem {
     | 'agent-review-taylor'
     | 'agent-note-plugin'
     | 'agent-widget-plot'
-    | 'agent-canvas-quadratic';
+    | 'agent-canvas-quadratic'
+    | 'agent-canvas-taylor';
   badge: string;
   sessionTitle: string;
   title: string;
@@ -826,8 +831,19 @@ export interface WelcomeAgentDemoItem {
 
 export const WELCOME_AGENT_DEMOS: ReadonlyArray<WelcomeAgentDemoItem> = [
   {
+    id: 'agent-canvas-taylor',
+    badge: '高数 · 可视化',
+    sessionTitle: '泰勒展开逐阶逼近与截断误差',
+    title: '泰勒展开逐阶逼近（分屏 Canvas）',
+    description:
+      '直观对比 sin x、eˣ 与 ln(1+x) 的逐阶逼近过程、截断误差带与收敛边界。',
+    subject: 'calculus',
+    promptText:
+      '【概念演示】请讲解泰勒展开的逐阶逼近与截断误差原理，并生成分屏 Canvas 可视化演示。'
+  },
+  {
     id: 'agent-canvas-quadratic',
-    badge: '分屏 Canvas',
+    badge: '线代 · 可视化',
     sessionTitle: '正交变换法 vs 配方法：几何变形对比',
     title: '正交变换法 vs 配方法（分屏 Canvas）',
     description: '直接讲解几何本质区别，并在右侧按需展开同步滑块对比 Canvas。',
@@ -872,36 +888,42 @@ export type DemoAgentScenarioId =
   | 'note-plugin'
   | 'widget-plot'
   | 'canvas-quadratic'
+  | 'canvas-taylor'
   | 'creator-skill';
 
 export function matchDemoAgentScenario(
   text: string
 ): DemoAgentScenarioId | null {
   if (!text) return null;
-  if (
-    /(正交变换.{0,8}配方法|配方法.{0,8}正交变换|二次型.{0,8}(对比|几何|变形|canvas)|\/canvas)/i.test(
-      text
-    )
-  ) {
-    return 'canvas-quadratic';
-  }
-  if (/(创造模式|创建.{0,8}skill|自定义.{0,8}skill|定制.{0,8}(插件|skill))/i.test(text)) {
-    return 'creator-skill';
-  }
-  if (/(sin\s*x.*\/.*x|\\frac\{\\sin\s*x\}\{x\}).*(图像|极限|探索)|画出.*(图像|函数)/.test(text)) {
-    return 'widget-plot';
-  }
-  if (
-    /(沉淀.{0,8}笔记|学习笔记|推荐.{0,8}插件|安装.{0,8}插件|符号包)/.test(text)
-  ) {
-    return 'note-plugin';
-  }
+  // 优先匹配带明确动作词的旧演示，避免被泛型「泰勒」关键词误劫持
   if (
     /(查.{0,6}错题|错题本).*(抽认卡|制卡|记忆)|(抽认卡|制卡).*(记忆|泰勒)|【Agent 演示】.*泰勒/.test(
       text
     )
   ) {
     return 'review-taylor';
+  }
+  if (
+    /(沉淀.{0,8}笔记|学习笔记|推荐.{0,8}插件|安装.{0,8}插件|符号包)/.test(text)
+  ) {
+    return 'note-plugin';
+  }
+  if (/(创造模式|创建.{0,8}skill|自定义.{0,8}skill|定制.{0,8}(插件|skill))/i.test(text)) {
+    return 'creator-skill';
+  }
+  if (/(^|\s)\/taylor\b|泰勒|麦克劳林/i.test(text)) {
+    return 'canvas-taylor';
+  }
+  if (
+    /(正交变换.{0,8}配方法|配方法.{0,8}正交变换|二次型.{0,8}(对比|几何|变形|canvas))/i.test(
+      text
+    ) ||
+    /^\s*\/canvas\s*$/i.test(text)
+  ) {
+    return 'canvas-quadratic';
+  }
+  if (/(sin\s*x.*\/.*x|\\frac\{\\sin\s*x\}\{x\}).*(图像|极限|探索)|画出.*(图像|函数)/.test(text)) {
+    return 'widget-plot';
   }
   return null;
 }
@@ -958,10 +980,23 @@ export async function runDemoAgentTurn(
       css: src.css,
       js: src.js
     };
+  } else if (scenario === 'canvas-taylor') {
+    const mod = await import('../../lib/widgets/demo/taylorExpansionCanvasLoader');
+    const src = mod.TAYLOR_EXPANSION_CANVAS_SOURCE;
+    canvasDemoArgs = {
+      title: '泰勒展开逐阶逼近与截断误差可视化',
+      summary:
+        '一键切换 sin x、eˣ 与 ln(1+x)，拖动阶数 n 与观察点 x₀ 直观查看多项式逐阶贴合、截断误差带与收敛边界。',
+      skillName: '数学几何可视化 Skill',
+      html: src.html,
+      css: src.css,
+      js: src.js
+    };
   }
 
   const toolCalls: Array<{ name: string; args: Record<string, unknown> }> =
-    scenario === 'canvas-quadratic' && canvasDemoArgs
+    (scenario === 'canvas-quadratic' || scenario === 'canvas-taylor') &&
+    canvasDemoArgs
       ? [
           {
             name: 'render_canvas_artifact',
@@ -1136,7 +1171,14 @@ export async function runDemoAgentTurn(
       flashcardEnabled,
       searchConfig,
       usedWebSearch,
-      allowOfficialDemoCanvas: scenario === 'canvas-quadratic',
+      allowOfficialDemoCanvas:
+        scenario === 'canvas-quadratic' || scenario === 'canvas-taylor',
+      officialDemoCanvasId:
+        scenario === 'canvas-quadratic'
+          ? OFFICIAL_DEMO_CANVAS_ID
+          : scenario === 'canvas-taylor'
+            ? OFFICIAL_DEMO_TAYLOR_CANVAS_ID
+            : undefined,
       signal,
       step: i + 1
     });
@@ -1145,8 +1187,10 @@ export async function runDemoAgentTurn(
   }
 
   const replyText =
-    scenario === 'canvas-quadratic'
-      ? `这是一个经典的**纯概念对比问题**，我直接把两者的几何本质讲清楚，并在上方为你内嵌了可实时拖动的 Canvas 对比演示：\n\n1. **正交变换法（$y = Q^T x$，$Q^TQ = E$）**：本质是**刚体旋转/镜像**。在固定坐标轴 $(y_1, y_2)$ 下，原斜椭圆平滑摆正到标准形 $6y_1^2 + y_2^2 = 6$，长短半轴长度、胖瘦形状与原十字主轴 $90^\\circ$ 夹角全程不变，系数恰好就是矩阵 $A$ 的特征值 $\\lambda_1 = 6,\\; \\lambda_2 = 1$。\n2. **配方法（$y = C^{-1} x$，拉格朗日消项）**：本质是**可逆剪切与拉伸**。例如 $5x_1^2 + 4x_1x_2 + 2x_2^2 = 3x_1^2 + 2(x_1+x_2)^2 = 3y_1^2 + 2y_2^2$，它虽然消去了交叉项，但把椭圆本体硬“掰正”并扭曲变形，原十字主轴不再垂直（夹角变为 $78.7^\\circ$），系数也不再等于特征值，仅保持正负惯性指数不变。\n\n点击上方卡片右上角的「**右侧分屏展开**」或「**全屏**」即可在一屏内完整对比两张椭圆与滑块 $t \\in [0, 1]$，还能点击「插入公式」填入输入框。\n\n*想进一步试试吗？把滑块拖到 $t=1$，观察哪一侧的原十字主轴依然保持 $90^\\circ$ 并与坐标轴重合？*`
+    scenario === 'canvas-taylor'
+      ? `这是一个经典的**高数可视化概念演示**，下方已为你内嵌可实时交互的泰勒展开 Canvas，直接概括核心规律：\n\n1. **$\\sin x$（奇次项交替逼近）**：麦克劳林展开 $T_{2m+1}(x) = \\sum_{k=0}^{m} (-1)^k \\frac{x^{2k+1}}{(2k+1)!}$ 仅含奇次项（偶次项系数为 $0$）。随着阶数 $n$ 增大，逼近多项式从原点附近向两侧对称扩张贴合，但在拟合区间外仍会迅速翘起。\n2. **$e^x$（单调快速贴合）**：各项系数 $\\frac{1}{k!}$ 全为正且随阶乘急速衰减，在任意有限区间上都具有极快的全局收敛速度。\n3. **$\\ln(1+x)$（收敛边界与发散现象）**：$x = -1$ 为竖直渐近线（无定义边界），幂级数收敛域为 $(-1, 1]$。在 $x > 1$ 的区域内，无论把阶数 $n$ 提高到多大，多项式 $T_n(x)$ 反而会剧烈震荡并远离原曲线。\n\n点击上方卡片右上角的「**右侧分屏展开**」或「**全屏**」即可使用完整控件：切换 3 个函数、拖动阶数 $n \\in [1, 9]$ 或点击「逐阶播放」、移动观察点探针 $x_0$ 实时读取 $f(x_0)$、$T_n(x_0)$ 与绝对截断误差 $|R_n(x_0)|$，还可通过 \`+\` / \`−\` / \`重置视图\`、滚轮缩放与拖拽平移放大检查局部贴合细节，或点击「**插入当前展开式**」将公式写入输入框并触发实时 KaTeX 预览。`
+      : scenario === 'canvas-quadratic'
+      ? `这是一个经典的**纯概念对比问题**，我直接把两者的几何本质讲清楚，并在上方为你内嵌了可实时拖动的 Canvas 对比演示：\n\n1. **正交变换法（$y = Q^T x$，$Q^TQ = E$）**：本质是**刚体旋转/镜像**。在固定坐标轴 $(y_1, y_2)$ 下，原斜椭圆平滑摆正到标准形 $6y_1^2 + y_2^2 = 6$，长短半轴长度、胖瘦形状与原十字主轴 $90^\\circ$ 夹角全程不变，系数恰好就是矩阵 $A$ 的特征值 $\\lambda_1 = 6,\\; \\lambda_2 = 1$。\n2. **配方法（$y = C^{-1} x$，拉格朗日消项）**：本质是**可逆剪切与拉伸**。例如 $5x_1^2 + 4x_1x_2 + 2x_2^2 = 3x_1^2 + 2(x_1+x_2)^2 = 3y_1^2 + 2y_2^2$，它虽然消去了交叉项，但把椭圆本体硬“掰正”并扭曲变形，原十字主轴不再垂直（夹角变为 $78.7^\\circ$），系数也不再等于特征值，仅保持正负惯性指数不变。\n\n点击上方卡片右上角的「**右侧分屏展开**」或「**全屏**」即可在一屏内完整对比两张椭圆与滑块 $t \\in [0, 1]$，还能点击「插入公式」填入输入框。`
       : scenario === 'creator-skill'
         ? '已为你起草好自定义 Skill 插件「**概率论边界核查 Skill**」（`type: "skill"`，已通过纯 JSON 与脚本安全扫描，暂未落库）。\n\n点击上方预览卡片中的「**确认安装**」即可立即生效，随后在「创造工坊 → 插件与 Skill 管理」中随时启停或导出。'
         : scenario === 'widget-plot'

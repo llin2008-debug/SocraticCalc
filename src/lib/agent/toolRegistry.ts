@@ -41,8 +41,10 @@ import {
 } from '../search/searchConfigStorage';
 import {
   generateCanvasArtifactId,
+  isOfficialDemoCanvasId,
   OFFICIAL_DEMO_CANVAS_ID,
-  saveCanvasArtifact
+  saveCanvasArtifact,
+  type OfficialDemoCanvasId
 } from '../widgets/canvasArtifactStorage';
 import { markWidgetFreshlyInvoked } from '../widgets/widgetRuntimeManager';
 import { verifyMathNumerically, type VerifyMathInput } from './mathVerifier';
@@ -342,6 +344,7 @@ export interface AgentToolExecutionContext {
   usedWebSearch?: boolean;
   /** 仅限宿主可信演示剧本（demoScript.ts）传入，绝不可由 LLM 工具入参覆盖 */
   allowOfficialDemoCanvas?: boolean;
+  officialDemoCanvasId?: OfficialDemoCanvasId;
   signal?: AbortSignal;
   step?: number;
 }
@@ -976,10 +979,14 @@ export async function executeAgentToolCall(
         typeof args.skillName === 'string' && args.skillName.trim()
           ? args.skillName.trim().slice(0, 48)
           : '数学几何可视化 Skill';
-      const isOfficialDemo = ctx.allowOfficialDemoCanvas === true;
-      const artifactId = isOfficialDemo
-        ? OFFICIAL_DEMO_CANVAS_ID
-        : generateCanvasArtifactId();
+      const verifiedOfficialId: OfficialDemoCanvasId | null =
+        isOfficialDemoCanvasId(ctx.officialDemoCanvasId)
+          ? ctx.officialDemoCanvasId
+          : ctx.allowOfficialDemoCanvas === true
+            ? OFFICIAL_DEMO_CANVAS_ID
+            : null;
+      const isOfficialDemo = verifiedOfficialId !== null;
+      const artifactId = verifiedOfficialId ?? generateCanvasArtifactId();
 
       if (!html.trim()) {
         return finish(

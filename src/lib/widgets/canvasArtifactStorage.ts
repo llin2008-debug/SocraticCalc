@@ -6,6 +6,21 @@ import type { WidgetSourceBundle } from './widgetSrcdocBuilder';
 export const CANVAS_ARTIFACT_PLUGIN_ID = 'builtin-canvas-artifacts';
 export const CANVAS_ARTIFACT_KEY_PREFIX = 'artifact:';
 export const OFFICIAL_DEMO_CANVAS_ID = 'demo-canvas-quadratic-form';
+export const OFFICIAL_DEMO_TAYLOR_CANVAS_ID = 'demo-canvas-taylor-expansion';
+export const OFFICIAL_DEMO_CANVAS_IDS = [
+  OFFICIAL_DEMO_CANVAS_ID,
+  OFFICIAL_DEMO_TAYLOR_CANVAS_ID
+] as const;
+export type OfficialDemoCanvasId = (typeof OFFICIAL_DEMO_CANVAS_IDS)[number];
+
+export function isOfficialDemoCanvasId(
+  artifactId: string | undefined | null
+): artifactId is OfficialDemoCanvasId {
+  return (
+    typeof artifactId === 'string' &&
+    (OFFICIAL_DEMO_CANVAS_IDS as readonly string[]).includes(artifactId)
+  );
+}
 
 const CANVAS_ARTIFACT_FALLBACK_KEY = 'socraticcalc_canvas_artifacts_fallback_v1';
 
@@ -173,6 +188,24 @@ export async function loadCanvasArtifact(
       artifactId: OFFICIAL_DEMO_CANVAS_ID,
       title: '正交变换法 vs 配方法：二次型几何变形对比',
       summary: '固定坐标轴 (y₁, y₂)，拖动滑块 t ∈ [0, 1] 同屏对比椭圆刚体旋转（保形保角）与剪切畸变（主轴不再垂直）。',
+      skillName: '数学几何可视化 Skill',
+      isOfficialDemo: true,
+      html: src.html,
+      css: src.css,
+      js: src.js,
+      byteSize: encoder.encode(JSON.stringify(src)).byteLength,
+      updatedAt: new Date().toISOString()
+    };
+  }
+
+  if (artifactId === OFFICIAL_DEMO_TAYLOR_CANVAS_ID) {
+    const mod = await import('./demo/taylorExpansionCanvasLoader');
+    const src = mod.TAYLOR_EXPANSION_CANVAS_SOURCE;
+    return {
+      artifactId: OFFICIAL_DEMO_TAYLOR_CANVAS_ID,
+      title: '泰勒展开逐阶逼近与截断误差可视化',
+      summary:
+        '一键切换 sin x、eˣ 与 ln(1+x)，拖动阶数 n 与观察点 x₀ 直观查看多项式逐阶贴合、截断误差带与收敛边界。',
       skillName: '数学几何可视化 Skill',
       isOfficialDemo: true,
       html: src.html,

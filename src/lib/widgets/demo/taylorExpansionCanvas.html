@@ -1,0 +1,57 @@
+<div id="teRoot" class="te-root">
+  <header class="te-head">
+    <div class="te-fn-group" role="tablist" aria-label="选择函数">
+      <button type="button" class="te-fn-btn is-active" data-fn="sin" role="tab" aria-selected="true">sin x</button>
+      <button type="button" class="te-fn-btn" data-fn="exp" role="tab" aria-selected="false">eˣ</button>
+      <button type="button" class="te-fn-btn" data-fn="ln1p" role="tab" aria-selected="false">ln(1+x)</button>
+    </div>
+    <div class="te-actions">
+      <button id="tePlayBtn" type="button" class="te-btn te-btn-ghost">逐阶播放</button>
+      <button id="teInsertBtn" type="button" class="te-btn te-btn-accent">插入当前展开式</button>
+    </div>
+  </header>
+
+  <main class="te-stage">
+    <div class="te-canvas-wrap">
+      <canvas id="teCanvas" aria-label="泰勒展开逼近与截断误差画布"></canvas>
+
+      <div class="te-legend" aria-hidden="true">
+        <span class="te-legend-item"><i class="te-swatch te-swatch-fx"></i><span id="teLegendFx">f(x) = sin x</span></span>
+        <span class="te-legend-item"><i class="te-swatch te-swatch-tn"></i><span id="teLegendTn">T₃(x)</span></span>
+        <span class="te-legend-item"><i class="te-swatch te-swatch-err"></i><span>截断误差带</span></span>
+        <span id="teDomainBadge" class="te-domain-badge" hidden>收敛域 (-1, 1]</span>
+      </div>
+
+      <div class="te-zoom-bar" role="group" aria-label="视图缩放控制">
+        <button id="teZoomInBtn" type="button" class="te-zoom-btn" title="放大" aria-label="放大">+</button>
+        <button id="teZoomOutBtn" type="button" class="te-zoom-btn" title="缩小" aria-label="缩小">−</button>
+        <button id="teResetViewBtn" type="button" class="te-zoom-btn te-zoom-reset" title="重置视图">重置视图</button>
+      </div>
+    </div>
+
+    <div class="te-readout" aria-live="polite">
+      <span class="te-stat">x₀ = <strong id="teStatX0">2.00</strong></span>
+      <span class="te-stat">f(x₀) = <strong id="teStatFx">—</strong></span>
+      <span class="te-stat">Tₙ(x₀) = <strong id="teStatTn" class="te-val-accent">—</strong></span>
+      <span class="te-stat">|Rₙ(x₀)| = <strong id="teStatErr">—</strong></span>
+      <span id="teStatusHint" class="te-hint"></span>
+    </div>
+  </main>
+
+  <div class="te-controls">
+    <div class="te-slider-row te-order-row">
+      <label for="teOrderSlider" class="te-slider-label">
+        <span>展开阶数</span>
+        <strong id="teOrderVal">n = 3</strong>
+      </label>
+      <input id="teOrderSlider" type="range" min="1" max="9" step="1" value="3" />
+    </div>
+    <div class="te-slider-row te-probe-row">
+      <label for="teProbeSlider" class="te-slider-label">
+        <span>观察点 x₀</span>
+        <strong id="teProbeVal">2.00</strong>
+      </label>
+      <input id="teProbeSlider" type="range" min="-4.5" max="4.5" step="0.05" value="2" />
+    </div>
+  </div>
+</div>
