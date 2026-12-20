@@ -517,17 +517,44 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           const norm = id.replace(/\\/g, '/');
-          if (norm.includes('/node_modules/dexie/')) {
+          const nmIndex = norm.lastIndexOf('/node_modules/');
+          if (nmIndex === -1) return undefined;
+
+          const subPath = norm.slice(nmIndex + '/node_modules/'.length);
+          const pkg = subPath.startsWith('@')
+            ? subPath.split('/').slice(0, 2).join('/')
+            : subPath.split('/')[0];
+
+          if (pkg === 'dexie') {
             return 'vendor-dexie';
           }
-          if (norm.includes('/node_modules/katex/')) {
+          if (pkg === 'katex') {
             return 'vendor-katex';
           }
-          if (norm.includes('/node_modules/pdfjs-dist/')) {
+          if (pkg === 'pdfjs-dist') {
             return 'vendor-pdfjs';
           }
-          if (norm.includes('/node_modules/mathlive/')) {
+          if (pkg === 'mathlive') {
             return 'vendor-mathlive';
+          }
+          if (pkg === 'react' || pkg === 'react-dom' || pkg === 'scheduler') {
+            return 'vendor-react';
+          }
+          if (
+            pkg === 'react-markdown' ||
+            pkg === 'unified' ||
+            pkg === 'property-information' ||
+            pkg === 'zwitch' ||
+            pkg.startsWith('remark-') ||
+            pkg.startsWith('rehype-') ||
+            pkg.startsWith('mdast-') ||
+            pkg.startsWith('hast-') ||
+            pkg.startsWith('micromark') ||
+            pkg.startsWith('unist-') ||
+            pkg.startsWith('vfile') ||
+            pkg.startsWith('character-entities')
+          ) {
+            return 'vendor-markdown';
           }
           return undefined;
         }
