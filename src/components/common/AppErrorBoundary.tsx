@@ -1,6 +1,5 @@
 import React from 'react';
 import { AlertTriangle, ChevronDown, Download, RotateCw } from 'lucide-react';
-import { exportFullBackupJson } from '../../lib/db/backup';
 import { sanitizeErrorText } from '../../services/llm';
 
 interface AppErrorBoundaryProps {
@@ -60,6 +59,7 @@ export class AppErrorBoundary extends React.Component<
     if (this.state.exporting) return;
     this.setState({ exporting: true, exportFeedback: null });
     try {
+      const { exportFullBackupJson } = await import('../../lib/db/backup');
       const result = await exportFullBackupJson();
       this.setState({
         exporting: false,

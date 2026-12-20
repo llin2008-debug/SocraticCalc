@@ -125,6 +125,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setProxyBaseSavedTip(null);
   }, [open]);
 
+  // 懒加载条件卸载时兜底中止正在进行的连通性探测请求
+  useEffect(() => {
+    return () => {
+      probeAbortRef.current?.abort();
+      probeAbortRef.current = null;
+    };
+  }, []);
+
   // 打开弹窗或 storageRevision 变更时刷新本地存储概况（含 memoryCount）
   useEffect(() => {
     if (!open) return;

@@ -34,7 +34,6 @@ import {
   DEFAULT_MIN_SCORE,
   retrieveExamChunks
 } from '../rag/retriever';
-import { lookupLocalMathTheorems } from '../rag/mathTheorems';
 import {
   getQuotaLimits,
   performWebSearch
@@ -459,6 +458,7 @@ export async function executeAgentToolCall(
         hintSummary: h.chunk.hintSummary
       }));
 
+      const { lookupLocalMathTheorems } = await import('../rag/mathTheorems');
       const localTheorems = lookupLocalMathTheorems(query, 3).map((t) => ({
         id: t.id,
         title: t.title,
@@ -600,6 +600,7 @@ export async function executeAgentToolCall(
         typeof args.limit === 'number'
           ? Math.max(1, Math.min(10, Math.round(args.limit)))
           : 5;
+      const { lookupLocalMathTheorems } = await import('../rag/mathTheorems');
       const localTheorems = lookupLocalMathTheorems(query, 3).map((t) => ({
         id: t.id,
         title: t.title,

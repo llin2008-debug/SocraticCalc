@@ -26,7 +26,6 @@ import type {
   ExamBankNavigationState,
   PendingExamProblem
 } from './components/rag/ExamBankView';
-import { SettingsModal } from './components/settings/SettingsModal';
 import {
   loadAppSettings,
   saveAppSettings
@@ -93,6 +92,11 @@ const LazyMemoryPanelView = React.lazy(() =>
 const LazyCreatorStudioView = React.lazy(() =>
   import('./components/studio/CreatorStudioView').then((m) => ({
     default: m.CreatorStudioView
+  }))
+);
+const LazySettingsModal = React.lazy(() =>
+  import('./components/settings/SettingsModal').then((m) => ({
+    default: m.SettingsModal
   }))
 );
 
@@ -841,20 +845,33 @@ export default function App() {
         }}
       />
 
-      <SettingsModal
-        open={settingsOpen}
-        settings={settings}
-        searchConfig={searchConfig}
-        storageRevision={combinedAuxRevision}
-        onChange={setSettings}
-        onChangeSearchConfig={setSearchConfig}
-        onClose={() => setSettingsOpen(false)}
-        onDataRestored={(restoredSettings) => {
-          setSettings(restoredSettings);
-          setSubjects(loadSubjects());
-          setStorageRevision((prev) => prev + 1);
-        }}
-      />
+      {settingsOpen && (
+        <React.Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/35 p-4 backdrop-blur-[1px]">
+              <div className="flex items-center gap-2 rounded-2xl border border-ink/10 bg-canvas px-4 py-3 text-xs font-medium text-muted shadow-lg">
+                <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                <span>正在加载模型与备份设置…</span>
+              </div>
+            </div>
+          }
+        >
+          <LazySettingsModal
+            open={settingsOpen}
+            settings={settings}
+            searchConfig={searchConfig}
+            storageRevision={combinedAuxRevision}
+            onChange={setSettings}
+            onChangeSearchConfig={setSearchConfig}
+            onClose={() => setSettingsOpen(false)}
+            onDataRestored={(restoredSettings) => {
+              setSettings(restoredSettings);
+              setSubjects(loadSubjects());
+              setStorageRevision((prev) => prev + 1);
+            }}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 }

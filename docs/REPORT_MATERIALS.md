@@ -131,18 +131,18 @@
 
 ### 4.1 `manualChunks` 拆包前后主入口体积对比（真实构建实测）
 
-| 指标 | 拆包前（`ad21ee0` / `c292752~1`） | 当前（`v2-next` 收官构建） | 变化 |
-| :--- | ---: | ---: | ---: |
-| 主入口 JS 文件 | `index-BRsUdrGq.js` | `index-BlusYfE6.js` | — |
-| 主入口原始体积 | `824.53 kB` | `628.94 kB` | **-195.59 kB (-23.7%)** |
-| 主入口 gzip 体积 | `263.71 kB` | `204.97 kB` | **-58.74 kB (-22.3%)** |
-| `vendor-react`（独立缓存） | 内联在主入口 | `143.08 kB` (gzip `45.84 kB`) | 独立分包 |
-| `vendor-markdown`（独立缓存） | 内联在主入口 | `135.58 kB` (gzip `42.19 kB`) | 独立分包 |
-| `vendor-katex` | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | 持平 |
-| `vendor-dexie` | `99.87 kB` (gzip `32.64 kB`) | `99.69 kB` (gzip `32.61 kB`) | -0.18 kB |
-| PWA Precache 条目 / 体积 | `69 entries` (`4977.15 KiB`) | `72 entries` (`5088.79 KiB`) | +3 条（含泰勒 Canvas 等新功能） |
+| 指标 | 拆包前（`ad21ee0` / `c292752~1`） | 拆包后（`d0e3d4e`） | 本轮懒加载瘦身后（当前） | 累计变化 |
+| :--- | ---: | ---: | ---: | ---: |
+| 主入口 JS 文件 | `index-BRsUdrGq.js` | `index-BlusYfE6.js` | `index-DGVbtZGu.js` | — |
+| 主入口原始体积 | `824.53 kB` | `628.94 kB` | **`553.66 kB`** | **-270.87 kB (-32.9%)** |
+| 主入口 gzip 体积 | `263.71 kB` | `204.97 kB` | **`180.78 kB`** | **-82.93 kB (-31.4%)** |
+| `vendor-react`（独立缓存） | 内联在主入口 | `143.08 kB` (gzip `45.84 kB`) | `143.08 kB` (gzip `45.84 kB`) | 独立分包 |
+| `vendor-markdown`（独立缓存） | 内联在主入口 | `135.58 kB` (gzip `42.19 kB`) | `135.58 kB` (gzip `42.19 kB`) | 独立分包 |
+| `vendor-katex` | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | 持平 |
+| `vendor-dexie` | `99.87 kB` (gzip `32.64 kB`) | `99.69 kB` (gzip `32.61 kB`) | `99.69 kB` (gzip `32.61 kB`) | -0.18 kB |
+| PWA Precache 条目 / 体积 | `69 entries` (`4977.15 KiB`) | `72 entries` (`5088.79 KiB`) | `76 entries` (`5091.39 KiB`) | 含按需懒加载新分包 |
 
-> 注：拆包前构建通过只读临时 `git worktree` 在 `c292752~1` (`ad21ee0`) 实测，期间 `v2-next` 又新增了中文定理索引、数值验算器、泰勒 Canvas 演示与 `AppErrorBoundary`，主入口仍保持下降 **23.7%**。
+> 注：拆包前构建通过只读临时 `git worktree` 在 `c292752~1` (`ad21ee0`) 实测；本轮进一步懒加载 `SettingsModal`、`mathTheorems`（57 条定理）与 `AppErrorBoundary` 内的 `backup.ts` 后，主入口较 `d0e3d4e` 再降 **75.28 kB (-12.0%)**、较拆包前累计下降 **32.9%**。
 
 ### 4.2 懒加载分包体积表（当前 `vite build` 实测，0 错误 / 0 `Circular chunk` 警告）
 
@@ -152,16 +152,19 @@
 | `vendor-pdfjs-CpfMDvtf.js` | `501.41 kB` | `149.93 kB` | 导入整卷 PDF 时动态加载 |
 | `pdf.worker.min-CIqJB0yW.mjs` | `1,271.92 kB` | — | 本地 PDF Worker（零 CDN） |
 | `NotebookView-DoFMrJbk.js` | `468.75 kB` | `299.89 kB` | 切至「错题本」（内含离线 KaTeX 字体） |
-| `ExamBankView-VVm9g6Sg.js` | `38.25 kB` | `9.85 kB` | 切至「真题库」 |
-| `ExamCropWorkbench-B5JogZvb.js` | `34.94 kB` | `11.52 kB` | 进入试卷框选裁题工作台 |
-| `taylorExpansionCanvasLoader-*.js` | `33.38 kB` | `8.85 kB` | 打开高数泰勒展开 Canvas |
-| `functionPlotLoader-*.js` | `27.97 kB` | `8.20 kB` | 打开函数极限探索器 |
-| `CreatorStudioView-DKEEluUA.js` | `25.70 kB` | `7.94 kB` | 切至「创造工坊」 |
-| `quadraticFormCanvasLoader-*.js` | `19.65 kB` | `6.17 kB` | 打开线代椭圆二次型 Canvas |
-| `MemoryPanelView-UvWJXXV7.js` | `14.95 kB` | `4.84 kB` | 切至「长期记忆」 |
-| `FlashcardView-B_VcuxL1.js` | `12.79 kB` | `3.97 kB` | 切至「抽认卡」 |
-| `MathLivePopover-BmaNlcgq.js` | `10.87 kB` | `4.08 kB` | 打开公式编辑器浮层 |
-| `CanvasSplitPane-BmueSKXX.js` | `5.59 kB` | `2.35 kB` | 展开右侧分屏 Canvas |
+| `ExamBankView-JChxwd7F.js` | `38.25 kB` | `9.85 kB` | 切至「真题库」 |
+| `mathTheorems-O7FCIt2G.js` | `37.97 kB` | `14.96 kB` | 调用本地检索/联网工具时按需加载 |
+| `ExamCropWorkbench-CQcvrWGZ.js` | `34.94 kB` | `11.52 kB` | 进入试卷框选裁题工作台 |
+| `taylorExpansionCanvasLoader-C96UV-2V.js` | `33.38 kB` | `8.85 kB` | 打开高数泰勒展开 Canvas |
+| `SettingsModal-BDFXMUOJ.js` | `30.37 kB` | `8.91 kB` | 点击左下角设置齿轮时按需加载 |
+| `functionPlotLoader-B0yeBRPd.js` | `27.97 kB` | `8.20 kB` | 打开函数极限探索器 |
+| `CreatorStudioView-DGzpIfMI.js` | `25.70 kB` | `7.94 kB` | 切至「创造工坊」 |
+| `quadraticFormCanvasLoader-Bx6WPPsn.js` | `19.65 kB` | `6.17 kB` | 打开线代椭圆二次型 Canvas |
+| `MemoryPanelView-Dga6KNeT.js` | `14.95 kB` | `4.85 kB` | 切至「长期记忆」 |
+| `FlashcardView-CoBogh9K.js` | `12.78 kB` | `3.97 kB` | 切至「抽认卡」 |
+| `MathLivePopover-BSBduYca.js` | `10.87 kB` | `4.09 kB` | 打开公式编辑器浮层 |
+| `backup-p2zekSiS.js` | `9.23 kB` | `3.13 kB` | 设置页或异常救生舱导出备份时按需加载 |
+| `CanvasSplitPane-B6p95z98.js` | `5.59 kB` | `2.35 kB` | 展开右侧分屏 Canvas |
 
 ### 4.3 离线字体、单测与全站巡检指标
 
@@ -171,9 +174,9 @@
 | 离线学案模板外链 | **0 个** `http(s)://` | `src/lib/html-template/renderStudyGuide.ts` 零外链 |
 | MathLive 本地预缓存字体 | **20 个** `.woff2` | `dist/mathlive-fonts/`（0 字体 404） |
 | 主站构建 KaTeX woff2 字体 | **19 个** `.woff2` | `dist/assets/KaTeX_*.woff2` |
-| `npm test`（`node:test`） | **38 / 38 通过**（11 suites，0 失败） | 耗时 `209.48 ms`（从 18 条扩编至 38 条） |
+| `npm test`（`node:test`） | **38 / 38 通过**（11 suites，0 失败） | 耗时 `180.64 ms`（从 18 条扩编至 38 条） |
 | `npm run typecheck` | **0 错误** | `tsc --noEmit` |
-| `npm run build` | **0 错误 / 0 `Circular chunk`** | `vite build` 耗时 `3.85 s` |
+| `npm run build` | **0 错误 / 0 `Circular chunk`** | `vite build` 耗时 `3.59 s` |
 | 6 页 × 2 主题 × 2 视口巡检 | **24 / 24 通过** | `overflowFailuresCount: 0`、`navMissesCount: 0`、`themeMismatchesCount: 0` |
 | 巡检运行时错误 | **0 错误 / 0 404 / 0 异常** | `http404Count: 0`、`sameOrigin404Count: 0`、`consoleErrorsCount: 0`、`uncaughtExceptionsCount: 0` |
 
