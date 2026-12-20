@@ -172,7 +172,7 @@ export async function loadCanvasArtifact(
     return {
       artifactId: OFFICIAL_DEMO_CANVAS_ID,
       title: '正交变换法 vs 配方法：二次型几何变形对比',
-      summary: '拖动滑块 t ∈ [0, 1] 同屏对比刚体旋转（正交）与剪切拉伸（配方）的网格与角度变化。',
+      summary: '固定坐标轴 (y₁, y₂)，拖动滑块 t ∈ [0, 1] 同屏对比椭圆刚体旋转（保形保角）与剪切畸变（主轴不再垂直）。',
       skillName: '数学几何可视化 Skill',
       isOfficialDemo: true,
       html: src.html,

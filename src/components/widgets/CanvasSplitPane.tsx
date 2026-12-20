@@ -118,8 +118,7 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
         config: {
           html: record.html,
           css: record.css,
-          js: record.js,
-          defaultHeight: 540
+          js: record.js
         }
       }
     : null;
@@ -131,7 +130,7 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
       className="flex h-full min-h-0 flex-col bg-canvas text-ink"
     >
       {/* 顶栏 */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink/10 bg-surface/85 px-3.5 py-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink/10 bg-surface/85 px-3 py-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
@@ -144,7 +143,7 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
               </span>
             )}
           </div>
-          <h2 className="mt-1 truncate text-sm font-bold text-ink">
+          <h2 className="mt-0.5 truncate text-xs font-bold text-ink sm:text-sm">
             {artifact.title}
           </h2>
         </div>
@@ -188,17 +187,17 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
         </div>
       )}
 
-      {/* 主体 */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      {/* 主体：精简嵌套边距，交由内部一屏同屏全高布局 */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {loading ? (
-          <div className="flex items-center justify-center gap-2 rounded-2xl border border-ink/10 bg-surface/60 px-4 py-10 text-xs text-muted">
+          <div className="flex flex-1 items-center justify-center gap-2 px-4 text-xs text-muted">
             <Loader2 className="h-4 w-4 animate-spin text-accent" />
             <span>正在从本地 IndexedDB 加载 Canvas…</span>
           </div>
         ) : error ? (
           <div
             role="alert"
-            className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-700 dark:text-rose-300"
+            className="m-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-700 dark:text-rose-300"
           >
             {error}
           </div>
@@ -209,6 +208,8 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
             instanceKey={artifact.instanceKey}
             title={artifact.title}
             mode="chat"
+            layout="fill"
+            variant="embedded"
             allowAutoRun={canAutoRunDemoCanvas}
             trustedDemoAutoRun={canAutoRunDemoCanvas}
             sourceOverride={{
@@ -259,7 +260,7 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
       {/* 桌面端 (>= 1024px) 右侧平滑分屏 */}
       <aside
         aria-label="分屏 Canvas 面板"
-        className="hidden lg:sticky lg:top-0 lg:flex lg:h-[calc(100dvh-20px)] lg:w-[46%] lg:max-w-[600px] lg:min-w-[380px] lg:shrink-0 lg:flex-col lg:overflow-hidden lg:border-l lg:border-ink/10 lg:rounded-r-[22px] lg:bg-canvas"
+        className="hidden lg:flex lg:h-full lg:min-h-0 lg:w-[46%] lg:max-w-[600px] lg:min-w-[380px] lg:shrink-0 lg:flex-col lg:overflow-hidden lg:border-l lg:border-ink/10 lg:rounded-r-[22px] lg:bg-canvas"
       >
         {innerContent}
       </aside>

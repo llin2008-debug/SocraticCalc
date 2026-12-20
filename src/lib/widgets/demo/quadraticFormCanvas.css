@@ -1,47 +1,61 @@
+html,
+body {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: rgb(var(--color-canvas));
+}
+
 .qf-root {
   font-family: var(--font-reading, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   background: rgb(var(--color-canvas));
   color: rgb(var(--color-ink));
-  padding: 14px;
+  height: 100vh;
+  width: 100%;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 6px;
+  overflow: hidden;
 }
 
 .qf-head {
+  flex-shrink: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px;
-}
-
-.qf-title-wrap h2 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 1.4;
+  gap: 8px;
 }
 
 .qf-sub {
-  margin: 3px 0 0;
-  font-size: 12px;
+  margin: 0;
+  min-width: 0;
+  font-size: 11px;
   color: rgb(var(--color-muted));
-  line-height: 1.5;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qf-sub strong {
+  color: rgb(var(--color-ink));
+  font-weight: 600;
 }
 
 .qf-actions {
   display: flex;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
 .qf-btn {
-  border-radius: 10px;
-  padding: 6px 12px;
-  font-size: 12px;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition: opacity 0.15s ease, background 0.15s ease;
 }
 
@@ -65,76 +79,51 @@
   background: rgb(var(--color-accent-hover));
 }
 
-.qf-controls {
-  background: rgb(var(--color-surface));
-  border: 1px solid rgb(var(--color-ink) / 0.12);
-  border-radius: 14px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
+.qf-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
-.qf-slider-label {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.qf-slider-label strong {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: rgb(var(--color-accent));
-}
-
-#qfSlider {
-  width: 100%;
-  accent-color: rgb(var(--color-accent));
-  cursor: pointer;
-}
-
-.qf-ticks {
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
-  color: rgb(var(--color-muted));
-}
-
-.qf-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-@media (max-width: 600px) {
+@media (min-width: 560px) {
   .qf-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
   }
 }
 
 .qf-card {
-  background: rgb(var(--color-surface) / 0.65);
+  min-height: 0;
+  height: 100%;
+  background: rgb(var(--color-surface) / 0.6);
   border: 1px solid rgb(var(--color-ink) / 0.12);
-  border-radius: 14px;
-  padding: 10px;
+  border-radius: 12px;
+  padding: 6px 8px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
+  overflow: hidden;
 }
 
 .qf-card-head {
+  flex-shrink: 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
 }
 
 .qf-badge {
-  font-size: 11px;
+  flex-shrink: 0;
+  font-size: 10px;
   font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 8px;
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  white-space: nowrap;
 }
 
 .qf-badge-ok {
@@ -156,61 +145,143 @@
 }
 
 .qf-stats {
+  min-width: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10px;
   color: rgb(var(--color-muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .qf-canvas-wrap {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  position: relative;
   background: rgb(var(--color-canvas));
-  border: 1px solid rgb(var(--color-ink) / 0.1);
-  border-radius: 10px;
+  border: 1px solid rgb(var(--color-ink) / 0.09);
+  border-radius: 8px;
   overflow: hidden;
 }
 
 .qf-canvas-wrap canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
 }
 
 .qf-desc {
+  flex-shrink: 0;
   margin: 0;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: 10px;
+  line-height: 1.3;
   color: rgb(var(--color-muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.qf-legend {
+.qf-controls {
+  flex-shrink: 0;
+  background: rgb(var(--color-surface));
+  border: 1px solid rgb(var(--color-ink) / 0.12);
+  border-radius: 10px;
+  padding: 5px 10px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 11px;
-  color: rgb(var(--color-muted));
-  padding-top: 2px;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.qf-legend span {
+.qf-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.qf-slider-label {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
 }
 
-.qf-dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
+.qf-slider-label strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: rgb(var(--color-accent));
+  min-width: 52px;
 }
 
-.qf-dot-a {
-  background: #a65d37;
+#qfSlider {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  accent-color: rgb(var(--color-accent));
+  cursor: pointer;
 }
 
-.qf-dot-b {
-  background: #059669;
+.qf-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: rgb(var(--color-muted));
 }
 
-.qf-dot-e {
-  background: #d97706;
+/* 紧凑内嵌预览模式（对话内 200px 预览卡） */
+.qf-root.qf-preview {
+  padding: 6px;
+  gap: 4px;
+}
+
+.qf-root.qf-preview .qf-head,
+.qf-root.qf-preview .qf-desc,
+.qf-root.qf-preview .qf-ticks {
+  display: none;
+}
+
+.qf-root.qf-preview .qf-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.qf-root.qf-preview .qf-card {
+  padding: 4px 5px;
+  gap: 3px;
+}
+
+.qf-root.qf-preview .qf-stats {
+  display: none;
+}
+
+.qf-root.qf-preview .qf-controls {
+  padding: 3px 8px;
+}
+
+@media (max-height: 240px) {
+  .qf-head,
+  .qf-desc,
+  .qf-ticks {
+    display: none;
+  }
+
+  .qf-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .qf-card {
+    padding: 4px 5px;
+    gap: 3px;
+  }
+
+  .qf-stats {
+    display: none;
+  }
+
+  .qf-controls {
+    padding: 3px 8px;
+  }
 }

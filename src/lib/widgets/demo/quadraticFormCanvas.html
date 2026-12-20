@@ -1,54 +1,49 @@
-<div class="qf-root">
+<div id="qfRoot" class="qf-root">
   <header class="qf-head">
-    <div class="qf-title-wrap">
-      <h2>二次型化标准形：正交变换法 vs 配方法</h2>
-      <p class="qf-sub">对比模型：f(x₁, x₂) = 5x₁² + 4x₁x₂ + 2x₂² = 6（拖动滑块观察坐标网格与椭圆的同步变形）</p>
-    </div>
+    <p class="qf-sub">
+      等值曲线：<strong>f(x₁, x₂) = 5x₁² + 4x₁x₂ + 2x₂² = 6</strong>（特征值 λ₁ = 6, λ₂ = 1）
+    </p>
     <div class="qf-actions">
       <button id="qfPlayBtn" type="button" class="qf-btn qf-btn-ghost">自动演示</button>
       <button id="qfInsertBtn" type="button" class="qf-btn qf-btn-accent">插入公式</button>
     </div>
   </header>
 
-  <div class="qf-controls">
-    <label for="qfSlider" class="qf-slider-label">
-      <span>变换进度</span>
-      <strong id="qfTVal">t = 0.65</strong>
-    </label>
-    <input id="qfSlider" type="range" min="0" max="1" step="0.01" value="0.65" />
-    <div class="qf-ticks">
-      <span>0 · 原坐标系 (x₁, x₂)</span>
-      <span>1 · 标准形坐标系 (y₁, y₂)</span>
-    </div>
-  </div>
-
   <div class="qf-grid">
     <section class="qf-card">
       <div class="qf-card-head">
-        <span class="qf-badge qf-badge-ok">正交变换法 x = Qy</span>
-        <span id="qfOrthoStats" class="qf-stats">夹角 90.0° · det = 1.00</span>
+        <span class="qf-badge qf-badge-ok">正交变换 y = Qᵀx</span>
+        <span id="qfOrthoStats" class="qf-stats">主轴夹角 90.0° · 半轴 1.00 / 2.45</span>
       </div>
       <div class="qf-canvas-wrap">
-        <canvas id="qfCanvasOrtho" width="420" height="320"></canvas>
+        <canvas id="qfCanvasOrtho"></canvas>
       </div>
-      <p class="qf-desc">刚体旋转：基向量始终垂直且长度保持为 1，网格方块不变形，椭圆长短轴特征值 λ₁=6, λ₂=1。</p>
+      <p class="qf-desc">刚体旋转：椭圆形状、面积与十字主轴 90° 夹角全程不变，摆正后为 6y₁² + y₂² = 6。</p>
     </section>
 
     <section class="qf-card">
       <div class="qf-card-head">
-        <span class="qf-badge qf-badge-warn">配方法 x = Cy</span>
-        <span id="qfCompStats" class="qf-stats">夹角变化中 · det = 1.00</span>
+        <span class="qf-badge qf-badge-warn">配方法 y = C⁻¹x</span>
+        <span id="qfCompStats" class="qf-stats">主轴夹角 90.0° · 半轴 1.00 / 2.45</span>
       </div>
       <div class="qf-canvas-wrap">
-        <canvas id="qfCanvasComp" width="420" height="320"></canvas>
+        <canvas id="qfCanvasComp"></canvas>
       </div>
-      <p class="qf-desc">剪切拉伸：拉格朗日配方消去交叉项，网格发生倾斜拉伸（角度 ≠ 90°），仅保持正负惯性指数不变。</p>
+      <p class="qf-desc">剪切变形：硬“掰正”消去交叉项但扭曲形状，原十字主轴不再垂直（3y₁² + 2y₂² = 6）。</p>
     </section>
   </div>
 
-  <footer class="qf-legend">
-    <span><i class="qf-dot qf-dot-a"></i>基向量 e₁ / 变换后方向</span>
-    <span><i class="qf-dot qf-dot-b"></i>基向量 e₂ / 变换后方向</span>
-    <span><i class="qf-dot qf-dot-e"></i>等值曲线 f(x₁,x₂) = 6</span>
-  </footer>
+  <div class="qf-controls">
+    <div class="qf-slider-row">
+      <label for="qfSlider" class="qf-slider-label">
+        <span>变换进度</span>
+        <strong id="qfTVal">t = 0.65</strong>
+      </label>
+      <input id="qfSlider" type="range" min="0" max="1" step="0.01" value="0.65" />
+    </div>
+    <div class="qf-ticks">
+      <span>0 · 原斜椭圆 (x₁, x₂)</span>
+      <span>1 · 摆正标准形 (y₁, y₂)</span>
+    </div>
+  </div>
 </div>

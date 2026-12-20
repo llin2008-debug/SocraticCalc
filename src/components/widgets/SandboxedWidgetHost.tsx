@@ -48,6 +48,12 @@ export interface SandboxedWidgetHostProps {
   sourceOverride?: WidgetSourceBundle | null;
   /** 仅官方预置 demoMode Canvas 剧本允许置为 true 以自动运行 */
   trustedDemoAutoRun?: boolean;
+  /** auto: 按组件高度自适应；fill: 填满父容器高度（供分屏 Canvas 与内嵌预览卡使用） */
+  layout?: 'auto' | 'fill';
+  /** card: 独立圆角边框卡片；embedded: 去除冗余外框与圆角 */
+  variant?: 'card' | 'embedded';
+  /** 隐藏自带顶栏（供 200px 紧凑内嵌预览卡使用） */
+  hideHeader?: boolean;
   onInsertLatex?: (latex: string) => void;
   onSendPrompt?: (prompt: string) => void;
   className?: string;
@@ -91,10 +97,15 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
     allowAutoRun = true,
     sourceOverride,
     trustedDemoAutoRun = false,
+    layout = 'auto',
+    variant = 'card',
+    hideHeader = false,
     onInsertLatex,
     onSendPrompt,
     className = ''
   }) => {
+    const isFill = layout === 'fill';
+    const isEmbedded = variant === 'embedded';
     const isBuiltin = Boolean(widget.builtin) && widget.id.startsWith('builtin-');
     const shouldAutoStart =
       allowAutoRun &&
@@ -162,7 +173,7 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
         window.clearTimeout(handshakeTimerRef.current);
         handshakeTimerRef.current = null;
       }
-    }, []);
+    }, [isFill]);
 
     const ensureSourceLoaded = useCallback(async (): Promise<WidgetSourceBundle | null> => {
       if (sourceOverride) {
@@ -268,7 +279,7 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
           resizeTimerRef.current = null;
         }
       };
-    }, []);
+    }, [isFill]);
 
     // srcdoc 仅在 [source, stablePropsJson, runNonce, runEpoch] 变化时拼装，严禁随主题切换重建
     const builtSrcdoc = useMemo(() => {
@@ -306,6 +317,7 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
     }, [status]);
 
     const applyThrottledResize = useCallback((nextHeightRaw: unknown) => {
+      if (isFill) return;
       const clamped = clampHeight(nextHeightRaw, 360);
       const now = Date.now();
       const elapsed = now - lastResizeAtRef.current;
@@ -325,7 +337,7 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
           }
         }, RESIZE_THROTTLE_MS - elapsed);
       }
-    }, []);
+    }, [isFill]);
 
     // 安全 postMessage 监听与逐类型校验
     useEffect(() => {
@@ -481,73 +493,85 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
         data-widget-instance={instanceKey}
         data-widget-status={status}
         data-widget-run-epoch={runEpoch}
-        className={`w-full min-w-0 overflow-hidden rounded-2xl border border-ink/15 bg-canvas shadow-sm ${className}`}
+        className={`w-full min-w-0 overflow-hidden bg-canvas ${
+          isEmbedded
+            ? 'rounded-none border-0 shadow-none'
+            : 'rounded-2xl border border-ink/15 shadow-sm'
+        } ${isFill ? 'flex h-full min-h-0 flex-col' : ''} ${className}`}
       >
         {/* 头部栏 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink/10 bg-surface/80 px-3 py-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            {isBuiltin ? (
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            ) : (
-              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-            )}
-            <span className="truncate text-xs font-semibold text-ink">
-              {displayTitle}
-            </span>
-            <span
-              className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                isBuiltin
-                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-              }`}
-            >
-              {isBuiltin ? '官方沙箱' : '第三方沙箱'}
-            </span>
-          </div>
+        {!hideHeader && (
+          <div
+            className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ink/10 ${
+              isEmbedded ? 'bg-surface/55 px-2.5 py-1.5' : 'bg-surface/80 px-3 py-2'
+            }`}
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              {isBuiltin ? (
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              )}
+              {!isEmbedded && (
+                <span className="truncate text-xs font-semibold text-ink">
+                  {displayTitle}
+                </span>
+              )}
+              <span
+                className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                  isBuiltin
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                {isBuiltin ? '官方沙箱' : '第三方沙箱'}
+              </span>
+            </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              data-widget-source-btn={widget.id}
-              onClick={() => void handleToggleSource()}
-              className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-canvas px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:text-ink"
-            >
-              <Code2 className="h-3 w-3" />
-              <span>{sourceOpen ? '收起源码' : '查看源码'}</span>
-            </button>
-
-            {isRunning ? (
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                data-widget-stop-btn={widget.id}
-                onClick={stopWidget}
-                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-500/20 dark:text-rose-300"
+                data-widget-source-btn={widget.id}
+                onClick={() => void handleToggleSource()}
+                className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-canvas px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:text-ink"
               >
-                <Square className="h-3 w-3 fill-current" />
-                <span>停止组件</span>
+                <Code2 className="h-3 w-3" />
+                <span>{sourceOpen ? '收起源码' : '查看源码'}</span>
               </button>
-            ) : (
-              <button
-                type="button"
-                data-widget-run-btn={widget.id}
-                onClick={() => void startWidget()}
-                className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
-              >
-                {status === 'idle' ? (
-                  <>
-                    <Play className="h-3 w-3 fill-current" />
-                    <span>点击运行</span>
-                  </>
-                ) : (
-                  <>
-                    <RotateCcw className="h-3 w-3" />
-                    <span>重新运行</span>
-                  </>
-                )}
-              </button>
-            )}
+
+              {isRunning ? (
+                <button
+                  type="button"
+                  data-widget-stop-btn={widget.id}
+                  onClick={stopWidget}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-500/20 dark:text-rose-300"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  <span>停止组件</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-widget-run-btn={widget.id}
+                  onClick={() => void startWidget()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+                >
+                  {status === 'idle' ? (
+                    <>
+                      <Play className="h-3 w-3 fill-current" />
+                      <span>点击运行</span>
+                    </>
+                  ) : (
+                    <>
+                      <RotateCcw className="h-3 w-3" />
+                      <span>重新运行</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* 握手超时提示 */}
         {isRunning && handshakeTimedOut && (
@@ -630,12 +654,16 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
 
         {/* 主体区域 */}
         {status === 'loading_source' ? (
-          <div className="flex items-center justify-center gap-2 bg-canvas px-4 py-8 text-xs text-muted">
+          <div
+            className={`flex items-center justify-center gap-2 bg-canvas px-4 py-8 text-xs text-muted ${
+              isFill ? 'min-h-0 flex-1' : ''
+            }`}
+          >
             <Loader2 className="h-4 w-4 animate-spin text-accent" />
             <span>正在按需加载沙箱交互组件…</span>
           </div>
         ) : status === 'running' && builtSrcdoc ? (
-          <div className="w-full bg-canvas">
+          <div className={`w-full bg-canvas ${isFill ? 'min-h-0 flex-1' : ''}`}>
             <iframe
               key={`${instanceKey}:${runEpoch}`}
               ref={iframeRef}
@@ -645,15 +673,19 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
               onLoad={handleIframeLoad}
               style={{
                 width: '100%',
-                height: `${iframeHeight}px`,
+                height: isFill ? '100%' : `${iframeHeight}px`,
                 border: '0',
                 display: 'block'
               }}
-              className="bg-canvas transition-[height] duration-150"
+              className={isFill ? 'bg-canvas' : 'bg-canvas transition-[height] duration-150'}
             />
           </div>
         ) : status === 'error' ? (
-          <div className="flex flex-col items-center justify-center gap-2 bg-canvas px-4 py-6 text-center text-xs text-rose-700 dark:text-rose-300">
+          <div
+            className={`flex flex-col items-center justify-center gap-2 bg-canvas px-4 py-6 text-center text-xs text-rose-700 dark:text-rose-300 ${
+              isFill ? 'min-h-0 flex-1' : ''
+            }`}
+          >
             <p>{errorMessage || '组件加载失败。'}</p>
             <button
               type="button"
@@ -664,7 +696,11 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
             </button>
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center gap-2 bg-canvas px-4 py-6 text-center">
+          <div
+            className={`flex flex-col items-center justify-center gap-2 bg-canvas px-4 py-6 text-center ${
+              isFill ? 'min-h-0 flex-1' : ''
+            }`}
+          >
             <p className="max-w-md text-xs leading-relaxed text-muted">
               {status === 'idle'
                 ? widget.description || '交互组件已就绪，点击「点击运行」在无同源沙箱中启动。'

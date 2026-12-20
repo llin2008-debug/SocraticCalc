@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  AlertTriangle,
   BookMarked,
   BookmarkCheck,
   BookmarkPlus,
@@ -13,8 +12,6 @@ import {
   Layers,
   Lightbulb,
   Loader2,
-  PanelRightOpen,
-  Sparkles,
   StepForward,
   ZoomIn
 } from 'lucide-react';
@@ -24,6 +21,7 @@ import { RETIRED_BUILTIN_WIDGET_IDS } from '../../lib/plugins/pluginRepo';
 import type { AgentToolTraceEntry, CanvasArtifactMeta } from '../../types/agent';
 import type { WidgetPlugin } from '../../types/plugin';
 import { MathMarkdown } from '../common/MathMarkdown';
+import { CanvasInlineCard } from '../widgets/CanvasInlineCard';
 import { SandboxedWidgetHost } from '../widgets/SandboxedWidgetHost';
 import { AgentToolTraceCard } from './AgentToolTraceCard';
 import type { StoredChatMessage, StoredRagCitation } from './chatStorage';
@@ -134,10 +132,14 @@ export interface ChatMessageItemProps {
   isQuizGenerating: boolean;
   isQuizTriggerDisabled: boolean;
   flashcardEnabled?: boolean;
+  demoMode?: boolean;
   enabledWidgets?: WidgetPlugin[];
+  activeCanvasArtifactId?: string | null;
+  activeCanvasKey?: string | null;
   onInsertLatexFromWidget?: (latex: string) => void;
   onSendPromptFromWidget?: (prompt: string) => void;
   onOpenCanvas?: (artifact: CanvasArtifactMeta) => void;
+  onOpenCanvasFullscreen?: (artifact: CanvasArtifactMeta) => void;
   onToggleRagExpand: (msgId: string) => void;
   onOpenLightbox: (src: string, assetId?: string) => void;
   onCopyMessage: (msg: StoredChatMessage) => void;
@@ -159,10 +161,14 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     isQuizGenerating,
     isQuizTriggerDisabled,
     flashcardEnabled = false,
+    demoMode = false,
     enabledWidgets = [],
+    activeCanvasArtifactId = null,
+    activeCanvasKey = null,
     onInsertLatexFromWidget,
     onSendPromptFromWidget,
     onOpenCanvas,
+    onOpenCanvasFullscreen,
     onToggleRagExpand,
     onOpenLightbox,
     onCopyMessage,
@@ -328,60 +334,25 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
           );
         })}
 
-        {/* 对话内 Canvas 入口卡片（默认不强行劈屏，点击后在右侧展开分屏面板） */}
+        {/* 对话内 Canvas 紧凑实时预览卡片（右侧分屏打开同一 Canvas 时自动暂停内嵌预览） */}
         {canvasArtifacts.map((entry) => {
           const artifact = entry.canvasArtifact!;
+          const isSplitOpenForThis = Boolean(
+            activeCanvasArtifactId &&
+              activeCanvasArtifactId === artifact.artifactId &&
+              (!activeCanvasKey || activeCanvasKey === artifact.instanceKey)
+          );
           return (
-            <div
+            <CanvasInlineCard
               key={artifact.instanceKey}
-              data-canvas-entry-card={artifact.artifactId}
-              className="w-full max-w-[95%] overflow-hidden rounded-2xl border border-accent/30 bg-canvas p-3.5 shadow-sm sm:max-w-[88%]"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2.5">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
-                      <Sparkles className="h-2.5 w-2.5" />
-                      已调用：{artifact.skillName || '数学几何可视化 Skill'}
-                    </span>
-                    {artifact.isOfficialDemo && (
-                      <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                        官方演示
-                      </span>
-                    )}
-                  </div>
-                  <h4 className="break-words text-sm font-bold text-ink">
-                    {artifact.title}
-                  </h4>
-                  {artifact.summary && (
-                    <p className="text-xs leading-relaxed text-muted">
-                      {artifact.summary}
-                    </p>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  data-open-canvas-btn={artifact.artifactId}
-                  onClick={() => onOpenCanvas?.(artifact)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
-                >
-                  <PanelRightOpen className="h-3.5 w-3.5" />
-                  <span>打开 Canvas</span>
-                </button>
-              </div>
-
-              {artifact.fromWebSearch && (
-                <div
-                  role="alert"
-                  data-web-search-warning="true"
-                  className="mt-2.5 flex items-start gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 dark:text-amber-200"
-                >
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                  <span>来源于联网内容，请仔细审查源码</span>
-                </div>
-              )}
-            </div>
+              artifact={artifact}
+              demoMode={demoMode}
+              isSplitOpenForThis={isSplitOpenForThis}
+              onOpenCanvas={onOpenCanvas}
+              onOpenCanvasFullscreen={onOpenCanvasFullscreen}
+              onInsertLatex={onInsertLatexFromWidget}
+              onSendPrompt={onSendPromptFromWidget}
+            />
           );
         })}
         <RagCitationsBar
