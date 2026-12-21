@@ -46,7 +46,7 @@ npm run typecheck && npm run build && npm run preview
 
 ### 运行模式区别
 
-- **`npm run dev`（或部署至 Vercel）**：完整模式，包含 `/api/chat` 与 `/api/search` 转发代理，**接入真实大模型 API 时必须使用此模式**。
+- **`npm run dev`（或部署至 Cloudflare Pages / Vercel）**：完整模式，包含 `/api/chat` 与 `/api/search` 转发代理（Cloudflare Pages 自动挂载 `functions/api/*`，Vercel 使用 `api/*`），**接入真实大模型 API 与联网搜索时必须使用此模式**。
 - **`npm run preview`**：纯静态预览模式，仅用于验证生产构建产物与**无密钥演示模式**（不挂载 `/api/*` 开发代理）。
 
 ---
