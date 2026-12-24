@@ -2,7 +2,7 @@
  * 个人学习管家 Agent 独立类型定义（不改动任何共享冻结契约与 Dexie SCHEMA_VERSION）
  */
 
-import type { StudyGuideSize } from './mistake';
+import type { MistakeItem, StudyGuideSize } from './mistake';
 import type { SubjectType } from './rag';
 import type { ThemePresetId } from './personalization';
 
@@ -119,6 +119,16 @@ export type PersonalAgentUndoAction =
       updates: Array<{ id: string; prevMastered: boolean }>;
     }
   | {
+      kind: 'delete_mistakes_undo';
+      label: string;
+      ids: string[];
+    }
+  | {
+      kind: 'restore_mistakes_full';
+      label: string;
+      snapshots: MistakeItem[];
+    }
+  | {
       kind: 'restore_appearance';
       label: string;
       prevThemeId?: string;
@@ -133,6 +143,35 @@ export type PersonalAgentUndoAction =
       kind: 'delete_memory';
       label: string;
       id: string;
+    }
+  | {
+      kind: 'restore_rag_doc_meta';
+      label: string;
+      docId: string;
+      prevEnabled?: boolean;
+      prevSubject?: SubjectType;
+      prevSubjectId?: string;
+    }
+  | {
+      kind: 'delete_rag_doc_undo';
+      label: string;
+      docId: string;
+    }
+  | {
+      kind: 'delete_subject_undo';
+      label: string;
+      subjectId: string;
+    }
+  | {
+      kind: 'delete_plugin_undo';
+      label: string;
+      pluginId: string;
+    }
+  | {
+      kind: 'restore_plugin_enabled';
+      label: string;
+      pluginId: string;
+      prevEnabled: boolean;
     };
 
 /** L3 高危/重操作：强制弹出确认执行卡片，用户点头后才执行 */
@@ -154,6 +193,24 @@ export type PersonalAgentConfirmAction =
       summary: string;
       flashcardIds: string[];
       flashcardFronts: string[];
+    }
+  | {
+      kind: 'delete_rag_docs';
+      summary: string;
+      docIds: string[];
+      docTitles: string[];
+    }
+  | {
+      kind: 'delete_subject';
+      summary: string;
+      subjectId: string;
+      subjectName: string;
+    }
+  | {
+      kind: 'delete_plugins';
+      summary: string;
+      pluginIds: string[];
+      pluginNames: string[];
     }
   | {
       kind: 'trigger_study_guide';

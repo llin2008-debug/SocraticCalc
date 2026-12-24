@@ -13,6 +13,7 @@ import {
   sendChatCompletion,
   type ChatMessage
 } from './llm';
+import { saveGeneratedStudyGuide } from '../lib/db/studyGuideRepo';
 
 /** 学案三档严格题量映射（严禁无上限输入） */
 export const STUDY_GUIDE_PROBLEM_COUNTS: Record<StudyGuideSize, number> = {
@@ -885,7 +886,9 @@ export async function generateStudyGuide(
   }
 
   if (demoMode || modelConfig.demoMode) {
-    return buildDemoStudyGuide(mistakes, normalizedSize);
+    const demoGuide = buildDemoStudyGuide(mistakes, normalizedSize);
+    void saveGeneratedStudyGuide(demoGuide);
+    return demoGuide;
   }
 
   const maxParseRetries = Math.max(0, Math.min(2, options.maxParseRetries ?? 1));
@@ -914,6 +917,7 @@ export async function generateStudyGuide(
       subject
     );
     if (parsed.ok) {
+      void saveGeneratedStudyGuide(parsed.data);
       return parsed.data;
     }
 

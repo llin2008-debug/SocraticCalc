@@ -1,16 +1,21 @@
 /**
- * 个人学习管家 Agent 的 7 个受控工具（覆盖 L1 只读 / L2 温和操控+一键撤销 / L3 高危确认卡或完全权限自动执行）
- * - 直接复用既有错题、抽认卡、长期记忆、主题与会话接口，避免逻辑双轨冗余
- * - 绝对安全红线：不接触、不返回、不修改任何 API Key
+ * 个人学习管家 Agent 的 10 个受控工具（覆盖 L1 只读 / L2 温和操控+一键撤销 / L3 高危确认卡或完全权限自动执行）
+ * - 直接复用既有错题、学案、RAG 真题库、抽认卡、长期记忆、自定义学科、插件/Gem、备份导出、主题与会话接口
+ * - 绝对安全红线：绝不暴露原始 localStorage 读写，绝不接触、不返回、不修改任何 API Key
  */
 
 import type { ChatSession } from '../../components/chat/chatStorage';
 import type { LlmToolDefinition } from '../../types/agent';
 import {
+  addMistake,
   loadMistakesWithSync,
   replaceAllMistakesFromBackup
 } from '../../services/mistakeStorage';
-import type { MistakeItem, StudyGuideSize } from '../../types/mistake';
+import type {
+  MistakeItem,
+  StudyGuidePayload,
+  StudyGuideSize
+} from '../../types/mistake';
 import type {
   DailyTodoItem,
   DeadlinePriority,
@@ -28,6 +33,10 @@ import type { SubjectType } from '../../types/rag';
 import type { SubjectDefinition } from '../../types/subject';
 import { createMemory, deleteMemory, listMemories } from '../db/memoryRepo';
 import {
+  getSavedStudyGuide,
+  listSavedStudyGuides
+} from '../db/studyGuideRepo';
+import {
   addDaysToDateKey,
   computeDaysUntilDeadline,
   getLocalDateKey,
@@ -38,10 +47,32 @@ import {
 import {
   createFlashcards,
   deleteFlashcards,
+  exportDeckToMarkdown,
   listDueFlashcards,
   listFlashcards
 } from '../plugins/flashcardService';
-import { resolveSubjectMeta } from '../subjects/subjectStorage';
+import {
+  deleteDeclarativePlugin,
+  listDeclarativePlugins,
+  saveDeclarativePlugin,
+  toggleDeclarativePlugin
+} from '../plugins/pluginRepo';
+import {
+  createStudyDocAsync,
+  deleteStudyDocByIdAsync,
+  getAllExamChunks,
+  getChunksForDocument,
+  loadExamDocumentsAsync,
+  toggleExamDocumentEnabledAsync,
+  updateExamDocumentSubjectAsync
+} from '../rag/examStorage';
+import { retrieveExamChunks } from '../rag/retriever';
+import {
+  addCustomSubject,
+  deleteCustomSubject,
+  loadSubjects,
+  resolveSubjectMeta
+} from '../subjects/subjectStorage';
 import { BUILTIN_THEME_PRESETS } from '../theme/appearanceStorage';
 
 export interface PersonalAgentHostBridge {
@@ -67,6 +98,7 @@ export interface PersonalAgentHostBridge {
     subjectFilter?: 'all' | SubjectType;
   }) => void;
   onDataMutated: () => void;
+  onPluginsMutated?: () => void;
 }
 
 export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
@@ -92,13 +124,14 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'manage_sessions',
       description:
-        'L2/L3 会话管理：跳转打开会话(navigate)、重命名(rename)、修改学科分类(set_subject)、归档(archive)、取消归档(unarchive)、新建会话(create)均自动执行并可一键撤销；删除(delete)为 L3 高危操作，将弹出确认卡片等待用户点击确认。',
+        'L1/L2/L3 会话管理：读取会话逐条消息正文(read_messages，L1 只读，自动剥离图片防爆上下文)；跳转打开会话(navigate)、重命名(rename)、修改学科分类(set_subject)、归档(archive)、取消归档(unarchive)、新建会话(create)均自动执行并可一键撤销；删除(delete)为 L3 高危操作。',
       parameters: {
         type: 'object',
         properties: {
           action: {
             type: 'string',
             enum: [
+              'read_messages',
               'navigate',
               'rename',
               'set_subject',
@@ -117,6 +150,18 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
           titleQuery: {
             type: 'string',
             description: '按标题关键词模糊匹配会话（当未传 sessionId 时可用）'
+          },
+          limit: {
+            type: 'number',
+            description: '仅 read_messages 使用：最多读取的消息条数（默认 12，上限 30）'
+          },
+          offset: {
+            type: 'number',
+            description: '仅 read_messages 使用：偏移条数（默认 0）'
+          },
+          fromEnd: {
+            type: 'boolean',
+            description: '仅 read_messages 使用：true 表示取最近 limit 条（默认 true），false 表示从头分页'
           },
           newTitle: { type: 'string', description: '重命名或新建会话时的标题' },
           subjectId: {
@@ -191,17 +236,48 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'manage_mistakes_and_guide',
       description:
-        'L1/L2/L3 错题与学案管理：查询错题(list)、标记已掌握/待复习(set_mastered，支持撤销)；删除错题(delete)和生成三档 HTML 学案(trigger_study_guide)为 L3 操作，将弹出确认卡片。',
+        'L1/L2/L3 错题本与学案管理：查询错题列表与详情(list，可传 includeDetail=true 读取题干/错因/思路)、新增错题(add，可撤销)、修改错题笔记(update，可撤销)、标记已掌握/待复习(set_mastered，可撤销)、列出已生成学案历史(list_study_guides)、读取学案全文内容(read_study_guide，含知识点/公式表/错题复盘/练习题与解析)；删除错题(delete)和生成三档 HTML 学案(trigger_study_guide)为 L3 操作。',
       parameters: {
         type: 'object',
         properties: {
           action: {
             type: 'string',
-            enum: ['list', 'set_mastered', 'delete', 'trigger_study_guide']
+            enum: [
+              'list',
+              'add',
+              'update',
+              'set_mastered',
+              'delete',
+              'list_study_guides',
+              'read_study_guide',
+              'trigger_study_guide'
+            ]
           },
           subject: { type: 'string', enum: ['all', 'calculus', 'linalg'] },
+          includeDetail: {
+            type: 'boolean',
+            description: '仅 list 使用：是否返回完整题干、错因与正解思路（默认 false）'
+          },
+          mistakeId: { type: 'string', description: '单条错题 ID（update 时使用）' },
           mistakeIds: { type: 'array', items: { type: 'string' } },
+          mistake: {
+            type: 'object',
+            description: '仅 add / update 使用的错题内容对象',
+            properties: {
+              subject: { type: 'string', enum: ['calculus', 'linalg'] },
+              topic: { type: 'string', description: '考点标题' },
+              question: { type: 'string', description: '题目内容（支持 LaTeX）' },
+              wrongAttempt: { type: 'string', description: '错误思路或易错原因（选填）' },
+              correctIdea: { type: 'string', description: '核心正确思路与避坑要点' },
+              tags: { type: 'array', items: { type: 'string' } },
+              sessionTitle: { type: 'string' }
+            }
+          },
           mastered: { type: 'boolean' },
+          guideId: {
+            type: 'string',
+            description: '仅 read_study_guide 使用：要读取的学案 ID，省略时默认读取最新一份学案'
+          },
           guideSize: { type: 'string', enum: ['compact', 'standard', 'intensive'] }
         },
         required: ['action']
@@ -305,6 +381,150 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
           },
           gemId: { type: 'string', description: '导师 Gem ID 或名称关键词' }
         }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'manage_rag_docs',
+      description:
+        'L1/L2/L3 RAG 知识库与真题讲义文档管理：列出文档(list)、读取文档正文与切分题纲(read_doc)、伪向量检索片段(search)、启用/停用文档(toggle_enabled，可撤销)、改文档学科(set_subject，可撤销)、新建 Markdown 学习讲义入库(create_study_doc，可撤销)；删除用户文档(delete)为 L3 高危操作（内置示例卷不可删）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'list',
+              'read_doc',
+              'search',
+              'toggle_enabled',
+              'set_subject',
+              'create_study_doc',
+              'delete'
+            ]
+          },
+          docId: { type: 'string', description: '目标文档 ID' },
+          docIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '批量删除的文档 ID 列表'
+          },
+          titleQuery: {
+            type: 'string',
+            description: '按文档标题/文件名关键词匹配（未传 docId 时可用）'
+          },
+          query: { type: 'string', description: '仅 search 使用：检索问题或关键词' },
+          subject: { type: 'string', enum: ['all', 'calculus', 'linalg'] },
+          subjectId: { type: 'string', description: '学科 ID 或名称' },
+          enabled: { type: 'boolean', description: 'toggle_enabled 目标启用状态' },
+          maxChars: {
+            type: 'number',
+            description: 'read_doc 最多返回的字符数（默认 6000，上限 16000）'
+          },
+          topK: { type: 'number', description: 'search 返回条数（默认 4，上限 8）' },
+          title: { type: 'string', description: 'create_study_doc 讲义标题' },
+          markdown: { type: 'string', description: 'create_study_doc 的 Markdown 正文' },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'create_study_doc 考点标签'
+          }
+        },
+        required: ['action']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'manage_subjects_and_gems',
+      description:
+        'L1/L2/L3 自定义学科、导师 Gem 与插件管理：列出全部学科与插件/Gem/Skill(list)、新建自定义学科(create_subject，可撤销)、新建自定义导师 Gem(create_gem，自动走安全校验，可撤销)、启停插件/Gem/Skill(toggle_plugin，可撤销)；删除自定义学科(delete_subject)与删除自定义插件(delete_plugin)为 L3 高危操作。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'list',
+              'create_subject',
+              'delete_subject',
+              'create_gem',
+              'toggle_plugin',
+              'delete_plugin'
+            ]
+          },
+          subject: {
+            type: 'object',
+            description: '仅 create_subject 使用',
+            properties: {
+              name: { type: 'string', description: '新学科/学习方向名称（如：概率论与数理统计）' },
+              shortName: { type: 'string', description: '短名（≤6 字，选填）' },
+              baseSubject: {
+                type: 'string',
+                enum: ['calculus', 'linalg'],
+                description: '底层数学引擎归属（默认 calculus）'
+              },
+              keywords: {
+                type: 'array',
+                items: { type: 'string' },
+                description: '用于自动归类的学科关键词'
+              }
+            },
+            required: ['name']
+          },
+          subjectId: { type: 'string', description: 'delete_subject 目标自定义学科 ID 或名称' },
+          gem: {
+            type: 'object',
+            description: '仅 create_gem 使用',
+            properties: {
+              name: { type: 'string', description: '新导师 Gem 名称' },
+              description: { type: 'string', description: '简短定位描述' },
+              badge: { type: 'string', description: '短徽标（≤6 字，如：概率专攻）' },
+              suggestedSubject: {
+                type: 'string',
+                enum: ['all', 'calculus', 'linalg'],
+                description: '推荐适用学科，默认 all'
+              },
+              strategyPrompt: {
+                type: 'string',
+                description: '教学策略指令（纯文本，严禁包含 HTML/script；服从解题防剧透规则）'
+              }
+            },
+            required: ['name', 'strategyPrompt']
+          },
+          pluginId: { type: 'string', description: '目标插件/Gem/Skill ID' },
+          pluginIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '批量删除自定义插件 ID 列表'
+          },
+          enabled: { type: 'boolean', description: 'toggle_plugin 目标启用状态' }
+        },
+        required: ['action']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'export_data',
+      description:
+        'L2 安全导出数据：一键导出脱敏全量备份 JSON（full_backup，自动剥离全部 API Key）、导出指定会话为 Markdown（session_markdown）或导出抽认卡组为 Markdown（flashcards_markdown）。注：导入恢复涉及文件选择器与覆盖风险，请引导用户在设置页手动操作。',
+      parameters: {
+        type: 'object',
+        properties: {
+          target: {
+            type: 'string',
+            enum: ['full_backup', 'session_markdown', 'flashcards_markdown']
+          },
+          sessionId: { type: 'string', description: 'session_markdown 目标会话 ID' },
+          titleQuery: { type: 'string', description: 'session_markdown 按标题模糊匹配会话' },
+          deck: { type: 'string', description: 'flashcards_markdown 指定卡组名（省略则导出全部）' }
+        },
+        required: ['target']
       }
     }
   }
@@ -491,10 +711,12 @@ export async function executePersonalAgentTool(
       const includeArchived = args.includeArchived !== false;
       const sessions = bridge.getSessions();
       const subjects = bridge.getSubjects();
-      const [plan, dueCards, mistakes] = await Promise.all([
+      const [plan, dueCards, mistakes, ragDocs, savedGuides] = await Promise.all([
         loadStudyPlan(),
         listDueFlashcards(),
-        loadMistakesWithSync()
+        loadMistakesWithSync(),
+        loadExamDocumentsAsync(),
+        listSavedStudyGuides()
       ]);
 
       const visibleSessions = sessions
@@ -535,11 +757,18 @@ export async function executePersonalAgentTool(
         todayTodos,
         dueFlashcardCount: dueCards.length,
         pendingMistakeCount: mistakes.filter((m) => !m.mastered).length,
+        ragDocCount: ragDocs.length,
+        savedStudyGuideCount: savedGuides.length,
+        subjects: subjects.map((s) => ({
+          id: s.id,
+          name: s.name,
+          builtin: s.builtin
+        })),
         availableThemes: BUILTIN_THEME_PRESETS.map((t) => ({ id: t.id, name: t.name })),
         availableGems: bridge.getEnabledGems().map((g) => ({ id: g.id, name: g.name }))
       };
 
-      const summary = `已读取 ${visibleSessions.length} 条会话、${activeDeadlines.length} 个 DDL、${todayTodos.length} 项今日待办`;
+      const summary = `已读取 ${visibleSessions.length} 条会话、${activeDeadlines.length} 个 DDL、${todayTodos.length} 项今日待办、${ragDocs.length} 篇题库文档`;
       return {
         toolMessageContent: JSON.stringify(payload),
         event: {
@@ -595,6 +824,65 @@ export async function executePersonalAgentTool(
             label: '会话管理',
             status: 'error',
             summary: '未找到匹配的会话'
+          }
+        };
+      }
+
+      if (action === 'read_messages') {
+        const target = targets[0];
+        const rawLimit =
+          typeof args.limit === 'number' && Number.isFinite(args.limit)
+            ? Math.floor(args.limit)
+            : 12;
+        const limit = Math.max(1, Math.min(30, rawLimit));
+        const rawOffset =
+          typeof args.offset === 'number' && Number.isFinite(args.offset)
+            ? Math.max(0, Math.floor(args.offset))
+            : 0;
+        const fromEnd = args.fromEnd !== false;
+        const total = target.messages.length;
+
+        let startIdx = 0;
+        let endIdx = 0;
+        if (fromEnd) {
+          endIdx = Math.max(0, total - rawOffset);
+          startIdx = Math.max(0, endIdx - limit);
+        } else {
+          startIdx = Math.min(total, rawOffset);
+          endIdx = Math.min(total, startIdx + limit);
+        }
+
+        const sliced = target.messages.slice(startIdx, endIdx).map((m, i) => ({
+          index: startIdx + i,
+          id: m.id,
+          role: m.role,
+          text: m.text.slice(0, 1500),
+          truncated: m.text.length > 1500,
+          hasImage: Boolean(m.imageDataUrl || m.assetId),
+          actionType: m.actionType,
+          ragCitations: m.ragCitations?.map((c) => `${c.docTitle}·${c.chunkTitle}`),
+          createdAt: m.createdAt
+        }));
+
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            sessionId: target.id,
+            title: target.title,
+            subject: resolveSubjectMeta(subjects, target.subjectId, target.subject).name,
+            totalMessages: total,
+            returnedRange: { start: startIdx, end: endIdx },
+            hasMore: fromEnd ? startIdx > 0 : endIdx < total,
+            messages: sliced
+          }),
+          event: {
+            id: makeEventId('sess_msg'),
+            toolName,
+            level: 'L1',
+            label: '读取会话消息记录',
+            status: 'done',
+            summary: `已读取《${target.title}》的 ${sliced.length}/${total} 条消息`,
+            navigateTo: { tab: 'chat', sessionId: target.id, label: '查看会话' }
           }
         };
       }
@@ -935,26 +1223,272 @@ export async function executePersonalAgentTool(
 
       if (action === 'list') {
         const subj = args.subject === 'calculus' || args.subject === 'linalg' ? args.subject : 'all';
+        const includeDetail = args.includeDetail === true;
         const filtered = mistakes.filter((m) => (subj === 'all' ? true : m.subject === subj));
         return {
           toolMessageContent: JSON.stringify({
             total: filtered.length,
             pending: filtered.filter((m) => !m.mastered).length,
-            items: filtered.slice(0, 20).map((m) => ({
+            items: filtered.slice(0, includeDetail ? 15 : 25).map((m) => ({
               id: m.id,
               topic: m.topic,
               subject: m.subject,
               mastered: Boolean(m.mastered),
-              tags: m.tags
+              tags: m.tags,
+              ...(includeDetail
+                ? {
+                    question: m.question.slice(0, 600),
+                    wrongAttempt: m.wrongAttempt?.slice(0, 400),
+                    correctIdea: m.correctIdea.slice(0, 600),
+                    sessionTitle: m.sessionTitle,
+                    createdAt: m.createdAt
+                  }
+                : {})
             }))
           }),
           event: {
             id: makeEventId('mis'),
             toolName,
             level: 'L1',
-            label: '查询本地错题本',
+            label: includeDetail ? '读取错题本详情' : '查询本地错题本',
             status: 'done',
             summary: `命中 ${filtered.length} 道错题（待复习 ${filtered.filter((m) => !m.mastered).length} 道）`
+          }
+        };
+      }
+
+      if (action === 'add') {
+        const raw =
+          args.mistake && typeof args.mistake === 'object'
+            ? (args.mistake as Record<string, unknown>)
+            : {};
+        const question = typeof raw.question === 'string' ? raw.question.trim() : '';
+        const correctIdea =
+          typeof raw.correctIdea === 'string' ? raw.correctIdea.trim() : '';
+        if (!question || !correctIdea) {
+          throw new Error('新增错题必须提供 question（题干）与 correctIdea（核心思路）');
+        }
+        const subject: SubjectType = raw.subject === 'linalg' ? 'linalg' : 'calculus';
+        const topic =
+          typeof raw.topic === 'string' && raw.topic.trim()
+            ? raw.topic.trim().slice(0, 48)
+            : subject === 'calculus'
+              ? '高等数学错题'
+              : '线性代数错题';
+        const tags = Array.isArray(raw.tags)
+          ? raw.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          : [];
+        const addedRes = addMistake({
+          subject,
+          topic,
+          question,
+          wrongAttempt:
+            typeof raw.wrongAttempt === 'string' ? raw.wrongAttempt.trim() : undefined,
+          correctIdea,
+          tags,
+          source: 'manual',
+          sessionTitle:
+            typeof raw.sessionTitle === 'string' ? raw.sessionTitle.trim() : undefined
+        });
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            added: addedRes.added,
+            id: addedRes.item.id,
+            topic: addedRes.item.topic,
+            totalCount: addedRes.totalCount
+          }),
+          event: {
+            id: makeEventId('mis_add'),
+            toolName,
+            level: 'L2',
+            label: addedRes.added ? '收录错题至错题本' : '错题已存在',
+            status: 'done',
+            summary: addedRes.added
+              ? `已收录「${addedRes.item.topic}」（共 ${addedRes.totalCount} 道）`
+              : `错题本中已存在相同题目「${addedRes.item.topic}」`,
+            ...(addedRes.added
+              ? {
+                  undo: {
+                    kind: 'delete_mistakes_undo' as const,
+                    label: '撤销收录',
+                    ids: [addedRes.item.id]
+                  }
+                }
+              : {}),
+            navigateTo: { tab: 'notebook', label: '查看错题本' }
+          }
+        };
+      }
+
+      if (action === 'update') {
+        const mistakeId =
+          typeof args.mistakeId === 'string' && args.mistakeId.trim()
+            ? args.mistakeId.trim()
+            : Array.isArray(args.mistakeIds) && typeof args.mistakeIds[0] === 'string'
+              ? args.mistakeIds[0].trim()
+              : '';
+        const target = mistakes.find((m) => m.id === mistakeId);
+        if (!target) {
+          throw new Error('未找到要修改的错题 ID，请先调用 list 查询错题本');
+        }
+        const raw =
+          args.mistake && typeof args.mistake === 'object'
+            ? (args.mistake as Record<string, unknown>)
+            : {};
+        const snapshot: MistakeItem = { ...target, tags: [...target.tags] };
+        const updated: MistakeItem = {
+          ...target,
+          subject:
+            raw.subject === 'calculus' || raw.subject === 'linalg'
+              ? raw.subject
+              : target.subject,
+          topic:
+            typeof raw.topic === 'string' && raw.topic.trim()
+              ? raw.topic.trim().slice(0, 48)
+              : target.topic,
+          question:
+            typeof raw.question === 'string' && raw.question.trim()
+              ? raw.question.trim()
+              : target.question,
+          wrongAttempt:
+            typeof raw.wrongAttempt === 'string'
+              ? raw.wrongAttempt.trim() || undefined
+              : target.wrongAttempt,
+          correctIdea:
+            typeof raw.correctIdea === 'string' && raw.correctIdea.trim()
+              ? raw.correctIdea.trim()
+              : target.correctIdea,
+          tags: Array.isArray(raw.tags)
+            ? raw.tags
+                .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+                .map((t) => t.trim())
+                .slice(0, 6)
+            : target.tags
+        };
+        const nextAll = mistakes.map((m) => (m.id === target.id ? updated : m));
+        await replaceAllMistakesFromBackup(nextAll);
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            id: updated.id,
+            topic: updated.topic
+          }),
+          event: {
+            id: makeEventId('mis_upd'),
+            toolName,
+            level: 'L2',
+            label: '更新错题笔记',
+            status: 'done',
+            summary: `已更新「${updated.topic}」的错题记录`,
+            undo: {
+              kind: 'restore_mistakes_full',
+              label: '撤销错题修改',
+              snapshots: [snapshot]
+            },
+            navigateTo: { tab: 'notebook', label: '查看错题本' }
+          }
+        };
+      }
+
+      if (action === 'list_study_guides') {
+        const saved = await listSavedStudyGuides();
+        return {
+          toolMessageContent: JSON.stringify({
+            total: saved.length,
+            demoFallbackAvailable: saved.length === 0 && bridge.getPageContext().demoMode,
+            guides: saved.map((g) => ({
+              id: g.id,
+              title: g.payload.title,
+              subject: g.payload.subject,
+              size: g.payload.size,
+              generatedAt: g.generatedAt,
+              knowledgePoints: g.payload.knowledgePoints,
+              formulaCount: g.payload.formulaCheatSheet.length,
+              reviewCount: g.payload.mistakeReviews.length,
+              problemCount: g.payload.practiceProblems.length
+            }))
+          }),
+          event: {
+            id: makeEventId('sg_list'),
+            toolName,
+            level: 'L1',
+            label: '查询历史学案列表',
+            status: 'done',
+            summary:
+              saved.length > 0
+                ? `本地已保存 ${saved.length} 份复习学案`
+                : '本地暂无已生成的历史学案（可先生成一份或读取演示预览学案）',
+            navigateTo: { tab: 'notebook', label: '前往学案工坊' }
+          }
+        };
+      }
+
+      if (action === 'read_study_guide') {
+        const requestedId =
+          typeof args.guideId === 'string' && args.guideId.trim()
+            ? args.guideId.trim()
+            : undefined;
+        const found = await getSavedStudyGuide(requestedId);
+        let payload: StudyGuidePayload | null = found?.payload ?? null;
+        let guideId = found?.id ?? 'demo_preview';
+        let source: 'saved' | 'demo_preview' = 'saved';
+
+        if (!payload && !requestedId && bridge.getPageContext().demoMode) {
+          const { buildDemoStudyGuide } = await import('../../services/studyGuide');
+          payload = buildDemoStudyGuide(mistakes, 'standard');
+          source = 'demo_preview';
+        }
+
+        if (!payload) {
+          throw new Error(
+            requestedId
+              ? `未找到 ID 为 ${requestedId} 的学案，请先调用 list_study_guides 查看列表`
+              : '当前本地尚无已生成的学案，可先到「错题本与学案工坊」生成一份学案后再读取。'
+          );
+        }
+
+        const formatted = {
+          id: guideId,
+          source,
+          title: payload.title,
+          subject: payload.subject,
+          size: payload.size,
+          generatedAt: payload.generatedAt,
+          summary: payload.summary,
+          knowledgePoints: payload.knowledgePoints,
+          formulaCheatSheet: payload.formulaCheatSheet.slice(0, 12).map((f) => ({
+            name: f.name,
+            expression: f.expression.slice(0, 300),
+            usageTip: f.usageTip.slice(0, 240)
+          })),
+          mistakeReviews: payload.mistakeReviews.slice(0, 10).map((r) => ({
+            originalQuestion: r.originalQuestion.slice(0, 320),
+            errorDiagnosis: r.errorDiagnosis.slice(0, 240),
+            keyMethod: r.keyMethod.slice(0, 320),
+            checkpointTip: r.checkpointTip.slice(0, 200)
+          })),
+          practiceProblems: payload.practiceProblems.slice(0, 8).map((p) => ({
+            id: p.id,
+            difficulty: p.difficulty,
+            question: p.question.slice(0, 420),
+            hint: p.hint.slice(0, 240),
+            solution: p.solution.slice(0, 700)
+          }))
+        };
+
+        return {
+          toolMessageContent: JSON.stringify({ ok: true, guide: formatted }),
+          event: {
+            id: makeEventId('sg_read'),
+            toolName,
+            level: 'L1',
+            label: '读取学案内容',
+            status: 'done',
+            summary: `已读取《${payload.title}》（${payload.formulaCheatSheet.length} 条公式 · ${payload.practiceProblems.length} 道巩固题）`,
+            navigateTo: { tab: 'notebook', label: '打开学案工坊' }
           }
         };
       }
@@ -1342,6 +1876,669 @@ export async function executePersonalAgentTool(
       };
     }
 
+    // 7. L1/L2/L3 RAG 知识库与真题讲义文档管理
+    if (toolName === 'manage_rag_docs') {
+      const action = String(args.action || '');
+      const docs = await loadExamDocumentsAsync();
+      const subjects = bridge.getSubjects();
+
+      if (action === 'list') {
+        const subj =
+          args.subject === 'calculus' || args.subject === 'linalg'
+            ? args.subject
+            : 'all';
+        const filtered = docs.filter((d) =>
+          subj === 'all' ? true : d.subject === subj
+        );
+        return {
+          toolMessageContent: JSON.stringify({
+            total: filtered.length,
+            enabledCount: filtered.filter((d) => d.enabled).length,
+            docs: filtered.slice(0, 30).map((d) => ({
+              id: d.id,
+              title: d.title,
+              fileName: d.fileName,
+              subject: d.subject,
+              subjectName: resolveSubjectMeta(
+                subjects,
+                (d as { subjectId?: string }).subjectId,
+                d.subject
+              ).name,
+              enabled: d.enabled,
+              isPreset: Boolean(d.isPreset),
+              chunkCount: d.chunkCount,
+              uploadedAt: d.uploadedAt
+            }))
+          }),
+          event: {
+            id: makeEventId('rag_list'),
+            toolName,
+            level: 'L1',
+            label: '查询 RAG 知识库文档',
+            status: 'done',
+            summary: `共 ${filtered.length} 篇文档（已启用 ${filtered.filter((d) => d.enabled).length} 篇）`,
+            navigateTo: { tab: 'rag', label: '查看真题库' }
+          }
+        };
+      }
+
+      if (action === 'search') {
+        const query = typeof args.query === 'string' ? args.query.trim() : '';
+        if (!query) throw new Error('检索关键词 query 不能为空');
+        const subj =
+          args.subject === 'calculus' || args.subject === 'linalg'
+            ? args.subject
+            : undefined;
+        const topK =
+          typeof args.topK === 'number' && Number.isFinite(args.topK)
+            ? Math.max(1, Math.min(8, Math.floor(args.topK)))
+            : 4;
+        const chunks = getAllExamChunks(docs, { onlyEnabled: true, subject: subj });
+        const docTitleMap = new Map(docs.map((d) => [d.id, d.title]));
+        const hits = retrieveExamChunks(query, chunks, { subject: subj, topK });
+        return {
+          toolMessageContent: JSON.stringify({
+            query,
+            hitCount: hits.length,
+            hits: hits.map((h) => ({
+              docId: h.chunk.docId,
+              docTitle: docTitleMap.get(h.chunk.docId) ?? h.chunk.sourceFile,
+              chunkTitle: h.chunk.title,
+              subject: h.chunk.subject,
+              score: Number(h.score.toFixed(3)),
+              tags: h.chunk.tags,
+              questionExcerpt: h.chunk.questionText.slice(0, 320),
+              hintExcerpt: h.chunk.hintSummary.slice(0, 320)
+            }))
+          }),
+          event: {
+            id: makeEventId('rag_search'),
+            toolName,
+            level: 'L1',
+            label: '检索本地 RAG 知识库',
+            status: 'done',
+            summary: `检索「${query.slice(0, 18)}」命中 ${hits.length} 条真题/讲义片段`,
+            navigateTo: { tab: 'rag', label: '打开真题库' }
+          }
+        };
+      }
+
+      if (action === 'create_study_doc') {
+        const title = typeof args.title === 'string' ? args.title.trim() : '';
+        const markdown = typeof args.markdown === 'string' ? args.markdown.trim() : '';
+        if (!title || !markdown) {
+          throw new Error('新建学习讲义必须提供 title 与 markdown 正文');
+        }
+        const subjResolved = resolveSubjectInput(args.subjectId ?? args.subject, subjects);
+        const tags = Array.isArray(args.tags)
+          ? args.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+          : undefined;
+        const res = await createStudyDocAsync({
+          title,
+          markdown,
+          tags,
+          subjectMode: subjResolved ? subjResolved.baseSubject : 'auto',
+          subjectId: subjResolved?.subjectId
+        });
+        if (!res.ok) {
+          throw new Error(res.error);
+        }
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            docId: res.doc.id,
+            title: res.doc.title,
+            fileName: res.doc.fileName,
+            chunkCount: res.chunks.length
+          }),
+          event: {
+            id: makeEventId('rag_create'),
+            toolName,
+            level: 'L2',
+            label: '沉淀学习讲义入库',
+            status: 'done',
+            summary: `已创建《${res.doc.title}》（${res.chunks.length} 个分块，已入库启用）`,
+            undo: {
+              kind: 'delete_rag_doc_undo',
+              label: '撤销建档',
+              docId: res.doc.id
+            },
+            navigateTo: { tab: 'rag', label: '去真题库查看' }
+          }
+        };
+      }
+
+      // 定位单个或多个目标文档
+      const findDocByArgs = () => {
+        if (typeof args.docId === 'string' && args.docId.trim()) {
+          return docs.find((d) => d.id === args.docId?.toString().trim()) ?? null;
+        }
+        if (typeof args.titleQuery === 'string' && args.titleQuery.trim()) {
+          const q = args.titleQuery.trim().toLowerCase();
+          return (
+            docs.find(
+              (d) =>
+                d.title.toLowerCase().includes(q) ||
+                d.fileName.toLowerCase().includes(q)
+            ) ?? null
+          );
+        }
+        return null;
+      };
+
+      if (action === 'read_doc') {
+        const target = findDocByArgs();
+        if (!target) {
+          throw new Error('未匹配到指定知识库文档，请先调用 manage_rag_docs(list) 确认 docId');
+        }
+        const maxChars =
+          typeof args.maxChars === 'number' && Number.isFinite(args.maxChars)
+            ? Math.max(500, Math.min(16000, Math.floor(args.maxChars)))
+            : 6000;
+        const chunks = getChunksForDocument(target);
+        const content = target.rawContent.slice(0, maxChars);
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            id: target.id,
+            title: target.title,
+            fileName: target.fileName,
+            subject: target.subject,
+            enabled: target.enabled,
+            isPreset: Boolean(target.isPreset),
+            totalChars: target.rawContent.length,
+            truncated: target.rawContent.length > maxChars,
+            content,
+            chunks: chunks.slice(0, 20).map((c) => ({
+              id: c.id,
+              title: c.title,
+              tags: c.tags
+            }))
+          }),
+          event: {
+            id: makeEventId('rag_read'),
+            toolName,
+            level: 'L1',
+            label: '读取知识库文档全文',
+            status: 'done',
+            summary: `已读取《${target.title}》（${chunks.length} 个题块，${target.rawContent.length} 字）`,
+            navigateTo: { tab: 'rag', label: '打开真题库' }
+          }
+        };
+      }
+
+      if (action === 'toggle_enabled') {
+        const target = findDocByArgs();
+        if (!target) {
+          throw new Error('未匹配到指定知识库文档，请先调用 list 确认 docId');
+        }
+        const nextEnabled =
+          typeof args.enabled === 'boolean' ? args.enabled : !target.enabled;
+        const prevEnabled = target.enabled;
+        if (nextEnabled !== prevEnabled) {
+          await toggleExamDocumentEnabledAsync(docs, target.id);
+        }
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            docId: target.id,
+            title: target.title,
+            enabled: nextEnabled
+          }),
+          event: {
+            id: makeEventId('rag_toggle'),
+            toolName,
+            level: 'L2',
+            label: nextEnabled ? '启用知识库文档' : '停用知识库文档',
+            status: 'done',
+            summary: `已${nextEnabled ? '启用' : '停用'}《${target.title}》`,
+            undo: {
+              kind: 'restore_rag_doc_meta',
+              label: '撤销启停',
+              docId: target.id,
+              prevEnabled
+            }
+          }
+        };
+      }
+
+      if (action === 'set_subject') {
+        const target = findDocByArgs();
+        if (!target) {
+          throw new Error('未匹配到指定知识库文档，请先调用 list 确认 docId');
+        }
+        const subj = resolveSubjectInput(args.subjectId ?? args.subject, subjects);
+        if (!subj) {
+          throw new Error('无法识别目标学科 subjectId');
+        }
+        const prevSubject = target.subject;
+        const prevSubjectId = (target as { subjectId?: string }).subjectId;
+        await updateExamDocumentSubjectAsync(
+          docs,
+          target.id,
+          subj.baseSubject,
+          subj.subjectId
+        );
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            docId: target.id,
+            title: target.title,
+            subject: subj.name
+          }),
+          event: {
+            id: makeEventId('rag_subj'),
+            toolName,
+            level: 'L2',
+            label: '调整知识库文档学科',
+            status: 'done',
+            summary: `已将《${target.title}》归类至「${subj.name}」`,
+            undo: {
+              kind: 'restore_rag_doc_meta',
+              label: '撤销学科调整',
+              docId: target.id,
+              prevSubject,
+              prevSubjectId
+            }
+          }
+        };
+      }
+
+      if (action === 'delete') {
+        const idSet = new Set<string>();
+        if (typeof args.docId === 'string' && args.docId.trim()) {
+          idSet.add(args.docId.trim());
+        }
+        if (Array.isArray(args.docIds)) {
+          for (const id of args.docIds) {
+            if (typeof id === 'string' && id.trim()) idSet.add(id.trim());
+          }
+        }
+        const matched =
+          idSet.size > 0
+            ? docs.filter((d) => idSet.has(d.id))
+            : (() => {
+                const one = findDocByArgs();
+                return one ? [one] : [];
+              })();
+        if (matched.length === 0) {
+          throw new Error('未匹配到指定文档 ID，请先调用 list 核对');
+        }
+        const deletable = matched.filter((d) => !d.isPreset);
+        if (deletable.length === 0) {
+          throw new Error('内置预置真题样卷不支持删除（可通过 toggle_enabled 停用）。');
+        }
+        const docIds = deletable.map((d) => d.id);
+        const docTitles = deletable.map((d) => d.title);
+        const summary = `待确认删除 ${deletable.length} 篇知识库文档：${docTitles.slice(0, 2).join('、')}${deletable.length > 2 ? '…' : ''}`;
+        return finalizeL3ToolAction({
+          eventIdPrefix: 'rag_del',
+          toolName,
+          confirmLabel: `确认删除 ${deletable.length} 篇知识库文档`,
+          autoLabel: `删除 ${deletable.length} 篇知识库文档`,
+          confirm: {
+            kind: 'delete_rag_docs',
+            summary,
+            docIds,
+            docTitles
+          },
+          bridge,
+          fullAutoMode,
+          awaitingMessage:
+            '已向用户展示知识库文档删除确认操作，请提示用户确认后生效。',
+          extraToolPayload: { docCount: deletable.length, docIds }
+        });
+      }
+    }
+
+    // 8. L1/L2/L3 自定义学科、导师 Gem 与插件管理
+    if (toolName === 'manage_subjects_and_gems') {
+      const action = String(args.action || '');
+      const currentSubjects = loadSubjects();
+      const allPlugins = await listDeclarativePlugins();
+
+      if (action === 'list') {
+        return {
+          toolMessageContent: JSON.stringify({
+            subjects: currentSubjects.map((s) => ({
+              id: s.id,
+              name: s.name,
+              shortName: s.shortName,
+              baseSubject: s.baseSubject,
+              builtin: s.builtin,
+              keywords: s.keywords
+            })),
+            plugins: allPlugins.map((p) => ({
+              id: p.id,
+              type: p.type,
+              name: p.name,
+              enabled: p.enabled,
+              builtin: Boolean(p.builtin),
+              description: p.description,
+              ...(p.type === 'gem'
+                ? {
+                    badge: p.config.badge,
+                    suggestedSubject: p.config.suggestedSubject,
+                    strategyPreview: p.config.strategyPrompt.slice(0, 120)
+                  }
+                : {})
+            }))
+          }),
+          event: {
+            id: makeEventId('sub_list'),
+            toolName,
+            level: 'L1',
+            label: '读取学科与 Gem/插件清单',
+            status: 'done',
+            summary: `共 ${currentSubjects.length} 个学科、${allPlugins.length} 个插件/Gem`,
+            navigateTo: { tab: 'studio', label: '打开创造工坊' }
+          }
+        };
+      }
+
+      if (action === 'create_subject') {
+        const raw =
+          args.subject && typeof args.subject === 'object'
+            ? (args.subject as Record<string, unknown>)
+            : {};
+        const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+        if (!name) throw new Error('请提供新学科名称 subject.name');
+        const res = addCustomSubject({
+          name,
+          shortName: typeof raw.shortName === 'string' ? raw.shortName.trim() : undefined,
+          baseSubject: raw.baseSubject === 'linalg' ? 'linalg' : 'calculus',
+          keywords: Array.isArray(raw.keywords)
+            ? raw.keywords.filter((k): k is string => typeof k === 'string')
+            : undefined
+        });
+        if (!res.ok) {
+          throw new Error(res.error);
+        }
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            subject: res.subject
+          }),
+          event: {
+            id: makeEventId('sub_add'),
+            toolName,
+            level: 'L2',
+            label: '新建自定义学科',
+            status: 'done',
+            summary: `已创建学科「${res.subject.name}」（ID: ${res.subject.id}）`,
+            undo: {
+              kind: 'delete_subject_undo',
+              label: '撤销新建学科',
+              subjectId: res.subject.id
+            }
+          }
+        };
+      }
+
+      if (action === 'delete_subject') {
+        const q = typeof args.subjectId === 'string' ? args.subjectId.trim().toLowerCase() : '';
+        const target = currentSubjects.find(
+          (s) => s.id.toLowerCase() === q || s.name.toLowerCase() === q
+        );
+        if (!target) {
+          throw new Error('未找到指定学科，请先调用 list 查看学科列表');
+        }
+        if (target.builtin || target.id === 'calculus' || target.id === 'linalg') {
+          throw new Error('内置学科（高等数学/线性代数）不支持删除。');
+        }
+        const summary = `待确认删除自定义学科「${target.name}」`;
+        return finalizeL3ToolAction({
+          eventIdPrefix: 'sub_del',
+          toolName,
+          confirmLabel: `确认删除学科「${target.name}」`,
+          autoLabel: `删除学科「${target.name}」`,
+          confirm: {
+            kind: 'delete_subject',
+            summary,
+            subjectId: target.id,
+            subjectName: target.name
+          },
+          bridge,
+          fullAutoMode,
+          awaitingMessage:
+            '已向用户展示删除自定义学科确认操作，请提示用户确认后生效。',
+          extraToolPayload: { subjectId: target.id, subjectName: target.name }
+        });
+      }
+
+      if (action === 'create_gem') {
+        const raw =
+          args.gem && typeof args.gem === 'object'
+            ? (args.gem as Record<string, unknown>)
+            : {};
+        const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 32) : '';
+        const strategyPrompt =
+          typeof raw.strategyPrompt === 'string' ? raw.strategyPrompt.trim() : '';
+        if (!name || !strategyPrompt) {
+          throw new Error('新建导师 Gem 必须提供 gem.name 与 gem.strategyPrompt');
+        }
+        const suggestedSubject =
+          raw.suggestedSubject === 'calculus' || raw.suggestedSubject === 'linalg'
+            ? raw.suggestedSubject
+            : 'all';
+        const nowIso = new Date().toISOString();
+        const gemId = `custom-gem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+        const candidate: GemPlugin = {
+          id: gemId,
+          type: 'gem',
+          name,
+          description:
+            typeof raw.description === 'string' && raw.description.trim()
+              ? raw.description.trim().slice(0, 120)
+              : `${name}（由个人学习管家创建）`,
+          enabled: true,
+          builtin: false,
+          updatedAt: nowIso,
+          config: {
+            badge:
+              typeof raw.badge === 'string' && raw.badge.trim()
+                ? Array.from(raw.badge.trim()).slice(0, 6).join('')
+                : Array.from(name).slice(0, 4).join(''),
+            suggestedSubject,
+            strategyPrompt
+          }
+        };
+        const saved = await saveDeclarativePlugin(candidate);
+        bridge.onPluginsMutated?.();
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            id: saved.id,
+            name: saved.name
+          }),
+          event: {
+            id: makeEventId('gem_add'),
+            toolName,
+            level: 'L2',
+            label: '新建自定义导师 Gem',
+            status: 'done',
+            summary: `已创建导师 Gem「${saved.name}」（已通过安全校验并启用）`,
+            undo: {
+              kind: 'delete_plugin_undo',
+              label: '撤销新建 Gem',
+              pluginId: saved.id
+            },
+            navigateTo: { tab: 'studio', label: '在工坊查看' }
+          }
+        };
+      }
+
+      if (action === 'toggle_plugin') {
+        const q = typeof args.pluginId === 'string' ? args.pluginId.trim().toLowerCase() : '';
+        const target = allPlugins.find(
+          (p) => p.id.toLowerCase() === q || p.name.toLowerCase().includes(q)
+        );
+        if (!target) {
+          throw new Error('未找到目标插件或 Gem，请先调用 list 确认 pluginId');
+        }
+        const nextEnabled =
+          typeof args.enabled === 'boolean' ? args.enabled : !target.enabled;
+        const prevEnabled = target.enabled;
+        await toggleDeclarativePlugin(target.id, nextEnabled);
+        bridge.onPluginsMutated?.();
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            pluginId: target.id,
+            name: target.name,
+            enabled: nextEnabled
+          }),
+          event: {
+            id: makeEventId('plg_toggle'),
+            toolName,
+            level: 'L2',
+            label: nextEnabled ? '启用插件/Gem' : '停用插件/Gem',
+            status: 'done',
+            summary: `已${nextEnabled ? '启用' : '停用'}「${target.name}」`,
+            undo: {
+              kind: 'restore_plugin_enabled',
+              label: '撤销启停',
+              pluginId: target.id,
+              prevEnabled
+            }
+          }
+        };
+      }
+
+      if (action === 'delete_plugin') {
+        const ids = new Set<string>();
+        if (typeof args.pluginId === 'string' && args.pluginId.trim()) {
+          ids.add(args.pluginId.trim());
+        }
+        if (Array.isArray(args.pluginIds)) {
+          for (const id of args.pluginIds) {
+            if (typeof id === 'string' && id.trim()) ids.add(id.trim());
+          }
+        }
+        const matched = allPlugins.filter((p) => ids.has(p.id));
+        if (matched.length === 0) {
+          throw new Error('未匹配到指定插件 ID，请先调用 list 核对');
+        }
+        const deletable = matched.filter((p) => !p.builtin);
+        if (deletable.length === 0) {
+          throw new Error('内置 Gem/插件不支持删除（可使用 toggle_plugin 停用）。');
+        }
+        const pluginIds = deletable.map((p) => p.id);
+        const pluginNames = deletable.map((p) => p.name);
+        const summary = `待确认删除 ${deletable.length} 个自定义插件/Gem：${pluginNames.slice(0, 3).join('、')}${deletable.length > 3 ? '…' : ''}`;
+        return finalizeL3ToolAction({
+          eventIdPrefix: 'plg_del',
+          toolName,
+          confirmLabel: `确认删除 ${deletable.length} 个插件/Gem`,
+          autoLabel: `删除 ${deletable.length} 个插件/Gem`,
+          confirm: {
+            kind: 'delete_plugins',
+            summary,
+            pluginIds,
+            pluginNames
+          },
+          bridge,
+          fullAutoMode,
+          awaitingMessage:
+            '已向用户展示删除自定义插件确认操作，请提示用户确认后生效。',
+          extraToolPayload: { pluginCount: deletable.length, pluginIds }
+        });
+      }
+    }
+
+    // 9. L2 安全数据导出（脱敏全量 JSON 备份 / 会话 Markdown / 抽认卡 Markdown）
+    if (toolName === 'export_data') {
+      const target = String(args.target || '');
+
+      if (target === 'full_backup') {
+        const { exportFullBackupJson } = await import('../db/backup');
+        const exported = await exportFullBackupJson();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            target,
+            fileName: exported.fileName,
+            bytes: exported.bytes,
+            summary: exported.summary,
+            apiKeysStripped: true
+          }),
+          event: {
+            id: makeEventId('exp_bk'),
+            toolName,
+            level: 'L2',
+            label: '导出脱敏全量备份',
+            status: 'done',
+            summary: `已导出 ${exported.fileName}（含 ${exported.summary.sessionCount} 会话 · ${exported.summary.mistakeCount} 错题 · ${exported.summary.flashcardCount} 抽认卡，已剥离全部密钥）`
+          }
+        };
+      }
+
+      if (target === 'session_markdown') {
+        const matched = resolveTargetSessions(args, bridge.getSessions());
+        if (matched.length === 0) {
+          throw new Error('未找到要导出的会话，请先调用 get_app_context 确认 sessionId');
+        }
+        const session = matched[0];
+        const { exportSessionAsMarkdown } = await import('../../services/exportMarkdown');
+        const exported = await exportSessionAsMarkdown(session);
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            target,
+            sessionId: session.id,
+            title: session.title,
+            fileName: exported.fileName
+          }),
+          event: {
+            id: makeEventId('exp_md'),
+            toolName,
+            level: 'L2',
+            label: '导出会话为 Markdown',
+            status: 'done',
+            summary: `已导出《${session.title}》→ ${exported.fileName}`
+          }
+        };
+      }
+
+      if (target === 'flashcards_markdown') {
+        const allCards = await listFlashcards();
+        const deckFilter =
+          typeof args.deck === 'string' && args.deck.trim() ? args.deck.trim() : '';
+        const selected = deckFilter
+          ? allCards.filter((c) => c.deck.includes(deckFilter))
+          : allCards;
+        if (selected.length === 0) {
+          throw new Error('没有符合条件的抽认卡可导出');
+        }
+        const label = deckFilter || 'SocraticCalc-抽认卡组';
+        const exported = await exportDeckToMarkdown(selected, label);
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            target,
+            cardCount: selected.length,
+            fileName: exported.fileName
+          }),
+          event: {
+            id: makeEventId('exp_fc'),
+            toolName,
+            level: 'L2',
+            label: '导出抽认卡为 Markdown',
+            status: 'done',
+            summary: `已导出 ${selected.length} 张抽认卡 → ${exported.fileName}`
+          }
+        };
+      }
+
+      throw new Error(`不支持的导出目标：${target}`);
+    }
+
     throw new Error(`未知工具：${toolName}`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : '工具执行失败';
@@ -1400,6 +2597,23 @@ export async function executePersonalAgentUndo(
     return;
   }
 
+  if (undo.kind === 'delete_mistakes_undo') {
+    const idSet = new Set(undo.ids);
+    const mistakes = await loadMistakesWithSync();
+    await replaceAllMistakesFromBackup(mistakes.filter((m) => !idSet.has(m.id)));
+    bridge.onDataMutated();
+    return;
+  }
+
+  if (undo.kind === 'restore_mistakes_full') {
+    const mistakes = await loadMistakesWithSync();
+    const snapMap = new Map(undo.snapshots.map((s) => [s.id, s]));
+    const restored = mistakes.map((m) => snapMap.get(m.id) ?? m);
+    await replaceAllMistakesFromBackup(restored);
+    bridge.onDataMutated();
+    return;
+  }
+
   if (undo.kind === 'restore_appearance') {
     if (
       undo.prevThemeId === 'parchment-light' ||
@@ -1423,6 +2637,51 @@ export async function executePersonalAgentUndo(
 
   if (undo.kind === 'delete_memory') {
     await deleteMemory(undo.id);
+    bridge.onDataMutated();
+    return;
+  }
+
+  if (undo.kind === 'restore_rag_doc_meta') {
+    const docs = await loadExamDocumentsAsync();
+    if (typeof undo.prevEnabled === 'boolean') {
+      const target = docs.find((d) => d.id === undo.docId);
+      if (target && target.enabled !== undo.prevEnabled) {
+        await toggleExamDocumentEnabledAsync(docs, undo.docId);
+      }
+    } else if (undo.prevSubject) {
+      await updateExamDocumentSubjectAsync(
+        docs,
+        undo.docId,
+        undo.prevSubject,
+        undo.prevSubjectId
+      );
+    }
+    bridge.onDataMutated();
+    return;
+  }
+
+  if (undo.kind === 'delete_rag_doc_undo') {
+    await deleteStudyDocByIdAsync(undo.docId);
+    bridge.onDataMutated();
+    return;
+  }
+
+  if (undo.kind === 'delete_subject_undo') {
+    deleteCustomSubject(undo.subjectId);
+    bridge.onDataMutated();
+    return;
+  }
+
+  if (undo.kind === 'delete_plugin_undo') {
+    await deleteDeclarativePlugin(undo.pluginId);
+    bridge.onPluginsMutated?.();
+    bridge.onDataMutated();
+    return;
+  }
+
+  if (undo.kind === 'restore_plugin_enabled') {
+    await toggleDeclarativePlugin(undo.pluginId, undo.prevEnabled);
+    bridge.onPluginsMutated?.();
     bridge.onDataMutated();
   }
 }
@@ -1450,6 +2709,32 @@ export async function executePersonalAgentConfirm(
     const deletedCount = await deleteFlashcards(confirm.flashcardIds);
     bridge.onDataMutated();
     return `已删除 ${deletedCount || confirm.flashcardIds.length} 张抽认卡。`;
+  }
+
+  if (confirm.kind === 'delete_rag_docs') {
+    let deleted = 0;
+    for (const id of confirm.docIds) {
+      if (await deleteStudyDocByIdAsync(id)) {
+        deleted += 1;
+      }
+    }
+    bridge.onDataMutated();
+    return `已删除 ${deleted || confirm.docIds.length} 篇知识库文档。`;
+  }
+
+  if (confirm.kind === 'delete_subject') {
+    deleteCustomSubject(confirm.subjectId);
+    bridge.onDataMutated();
+    return `已删除自定义学科「${confirm.subjectName}」。`;
+  }
+
+  if (confirm.kind === 'delete_plugins') {
+    for (const id of confirm.pluginIds) {
+      await deleteDeclarativePlugin(id);
+    }
+    bridge.onPluginsMutated?.();
+    bridge.onDataMutated();
+    return `已删除 ${confirm.pluginIds.length} 个自定义插件/Gem。`;
   }
 
   if (confirm.kind === 'trigger_study_guide') {

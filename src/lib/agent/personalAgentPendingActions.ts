@@ -60,11 +60,20 @@ export function formatConfirmActionShortLabel(
   if (confirm.kind === 'delete_flashcards') {
     return `删除 ${confirm.flashcardIds.length} 张抽认卡`;
   }
+  if (confirm.kind === 'delete_rag_docs') {
+    return `删除 ${confirm.docIds.length} 篇知识库文档`;
+  }
+  if (confirm.kind === 'delete_subject') {
+    return `删除学科「${confirm.subjectName}」`;
+  }
+  if (confirm.kind === 'delete_plugins') {
+    return `删除 ${confirm.pluginIds.length} 个插件/Gem`;
+  }
   return `生成「${getStudyGuideSizeLabel(confirm.size)}」学案`;
 }
 
 /**
- * 汇总待确认操作摘要（同类删除数量自动合并，按会话 → 错题 → 抽认卡 → 学案排序）
+ * 汇总待确认操作摘要（同类删除数量自动合并，按会话 → 错题 → 抽认卡 → 知识库 → 学科/插件 → 学案排序）
  */
 export function buildPendingActionsSummary(
   entries: ReadonlyArray<PendingConfirmEntry>
@@ -74,6 +83,9 @@ export function buildPendingActionsSummary(
   let sessionCount = 0;
   let mistakeCount = 0;
   let flashcardCount = 0;
+  let ragDocCount = 0;
+  const subjectNames: string[] = [];
+  let pluginCount = 0;
   const guideLabels: string[] = [];
 
   for (const entry of entries) {
@@ -84,6 +96,12 @@ export function buildPendingActionsSummary(
       mistakeCount += c.mistakeIds.length;
     } else if (c.kind === 'delete_flashcards') {
       flashcardCount += c.flashcardIds.length;
+    } else if (c.kind === 'delete_rag_docs') {
+      ragDocCount += c.docIds.length;
+    } else if (c.kind === 'delete_subject') {
+      subjectNames.push(c.subjectName);
+    } else if (c.kind === 'delete_plugins') {
+      pluginCount += c.pluginIds.length;
     } else if (c.kind === 'trigger_study_guide') {
       guideLabels.push(`生成「${getStudyGuideSizeLabel(c.size)}」学案`);
     }
@@ -93,6 +111,11 @@ export function buildPendingActionsSummary(
   if (sessionCount > 0) parts.push(`删除 ${sessionCount} 条会话`);
   if (mistakeCount > 0) parts.push(`删除 ${mistakeCount} 道错题`);
   if (flashcardCount > 0) parts.push(`删除 ${flashcardCount} 张抽认卡`);
+  if (ragDocCount > 0) parts.push(`删除 ${ragDocCount} 篇知识库文档`);
+  for (const name of subjectNames) {
+    parts.push(`删除学科「${name}」`);
+  }
+  if (pluginCount > 0) parts.push(`删除 ${pluginCount} 个插件/Gem`);
   for (const g of guideLabels) {
     parts.push(g);
   }

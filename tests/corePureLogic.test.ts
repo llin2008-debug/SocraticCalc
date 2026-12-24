@@ -76,8 +76,10 @@ import {
   executePersonalAgentConfirm,
   executePersonalAgentTool,
   executePersonalAgentUndo,
+  PERSONAL_AGENT_TOOLS,
   type PersonalAgentHostBridge
 } from '../src/lib/agent/personalAgentTools.ts';
+import { saveGeneratedStudyGuide } from '../src/lib/db/studyGuideRepo.ts';
 import { resetDexieReadyForReload } from '../src/lib/db/migration.ts';
 import {
   createFlashcards,
@@ -1763,6 +1765,348 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
       assert.equal(mutatedCount, 2);
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
+      resetDexieReadyForReload();
+    }
+  });
+
+  it('expands Personal Agent to 10 tools: read session messages, CRUD mistakes, read study guide, RAG docs, subjects/Gems & sanitized export', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevDocument = (globalThis as { document?: unknown }).document;
+    const mockWindow = {
+      ...createMockWindowForAgentTests(),
+      setTimeout: () => 0
+    };
+    const downloadedFiles: string[] = [];
+    const mockDocument = {
+      createElement: () => ({
+        href: '',
+        download: '',
+        style: {},
+        click() {
+          downloadedFiles.push(this.download);
+        }
+      }),
+      body: {
+        appendChild() {},
+        removeChild() {}
+      }
+    };
+
+    (globalThis as { window?: unknown }).window = mockWindow;
+    (globalThis as { document?: unknown }).document = mockDocument;
+    resetDexieReadyForReload();
+
+    try {
+      assert.equal(PERSONAL_AGENT_TOOLS.length, 10);
+
+      let mutatedCount = 0;
+      let pluginsMutatedCount = 0;
+      const sampleSessions = [
+        {
+          id: 'sess_calc_1',
+          title: '泰勒展开与极限复盘',
+          subject: 'calculus' as const,
+          messages: [
+            {
+              id: 'm_1',
+              role: 'user' as const,
+              text: '帮我看看 lim (x - sin x) / x^3 为什么不能直接用等价无穷小',
+              imageDataUrl: 'data:image/png;base64,AAAA_HUGE_IMAGE_DATA',
+              createdAt: '2026-12-25T01:00:00Z'
+            },
+            {
+              id: 'm_2',
+              role: 'assistant' as const,
+              text: '因为分子是加减相消结构，一阶项抵消后需要展开到三阶。',
+              createdAt: '2026-12-25T01:00:10Z'
+            },
+            {
+              id: 'm_3',
+              role: 'user' as const,
+              text: '我算出来结果是 1/6！',
+              createdAt: '2026-12-25T01:01:00Z'
+            }
+          ],
+          createdAt: '2026-12-25T01:00:00Z',
+          updatedAt: '2026-12-25T01:01:00Z'
+        }
+      ];
+
+      const bridge: PersonalAgentHostBridge = {
+        getSessions: () => sampleSessions,
+        getSubjects: () => [],
+        getEnabledGems: () => [],
+        getCurrentThemeId: () => 'parchment-light',
+        getActiveGemId: () => 'builtin-gem-socratic',
+        getPageContext: () => ({
+          activeTab: 'agent',
+          currentThemeId: 'parchment-light',
+          activeGemName: '严格苏格拉底导师',
+          sessionCount: sampleSessions.length,
+          archivedSessionCount: 0,
+          dueFlashcardCount: 0,
+          pendingMistakeCount: 0,
+          demoMode: true
+        }),
+        onNavigateTab: () => {},
+        onSelectSession: () => {},
+        onCreateSession: () => sampleSessions[0],
+        onMutateSessions: () => {},
+        onDeleteSessions: () => {},
+        onSelectTheme: () => {},
+        onSelectGem: () => {},
+        onTriggerStudyGuide: () => {},
+        onDataMutated: () => {
+          mutatedCount += 1;
+        },
+        onPluginsMutated: () => {
+          pluginsMutatedCount += 1;
+        }
+      };
+
+      // 1. Read session messages (strips base64 image, preserves text & pagination)
+      const readMsgs = await executePersonalAgentTool(
+        'manage_sessions',
+        JSON.stringify({ action: 'read_messages', sessionId: 'sess_calc_1', limit: 2 }),
+        bridge
+      );
+      assert.equal(readMsgs.event.status, 'done');
+      const parsedMsgs = JSON.parse(readMsgs.toolMessageContent) as {
+        totalMessages: number;
+        hasMore: boolean;
+        messages: Array<{ id: string; text: string; hasImage: boolean }>;
+      };
+      assert.equal(parsedMsgs.totalMessages, 3);
+      assert.equal(parsedMsgs.hasMore, true);
+      assert.equal(parsedMsgs.messages.length, 2);
+      assert.equal(parsedMsgs.messages[1].text, '我算出来结果是 1/6！');
+      assert.ok(!readMsgs.toolMessageContent.includes('AAAA_HUGE_IMAGE_DATA'));
+
+      // 2. Add & update mistake with undo + list(includeDetail: true)
+      const addedMis = await executePersonalAgentTool(
+        'manage_mistakes_and_guide',
+        JSON.stringify({
+          action: 'add',
+          mistake: {
+            subject: 'calculus',
+            topic: '泰勒展开极限',
+            question: '求 $\\lim_{x\\to 0}\\frac{x-\\sin x}{x^3}$',
+            wrongAttempt: '把 sin x 替换为 x 得 0',
+            correctIdea: '加减项不可直接等价替换，展开到三阶得 1/6',
+            tags: ['泰勒展开']
+          }
+        }),
+        bridge
+      );
+      assert.equal(addedMis.event.status, 'done');
+      assert.ok(addedMis.event.undo);
+      const misId = (JSON.parse(addedMis.toolMessageContent) as { id: string }).id;
+
+      const updatedMis = await executePersonalAgentTool(
+        'manage_mistakes_and_guide',
+        JSON.stringify({
+          action: 'update',
+          mistakeId: misId,
+          mistake: { topic: '泰勒三阶比阶陷阱', tags: ['泰勒展开', '极限'] }
+        }),
+        bridge
+      );
+      assert.equal(updatedMis.event.status, 'done');
+
+      const detailList = await executePersonalAgentTool(
+        'manage_mistakes_and_guide',
+        JSON.stringify({ action: 'list', includeDetail: true }),
+        bridge
+      );
+      const detailParsed = JSON.parse(detailList.toolMessageContent) as {
+        items: Array<{ topic: string; question: string; correctIdea: string }>;
+      };
+      assert.equal(detailParsed.items.length, 1);
+      assert.equal(detailParsed.items[0].topic, '泰勒三阶比阶陷阱');
+      assert.ok(detailParsed.items[0].correctIdea.includes('1/6'));
+
+      // Undo update restores previous topic
+      await executePersonalAgentUndo(updatedMis.event.undo!, bridge);
+      assert.equal((await loadMistakesWithSync())[0].topic, '泰勒展开极限');
+
+      // 3. Save & read study guide content (list_study_guides + read_study_guide)
+      const demoGuide = buildDemoStudyGuide(await loadMistakesWithSync(), 'compact');
+      const savedGuide = await saveGeneratedStudyGuide(demoGuide);
+      const listGuides = await executePersonalAgentTool(
+        'manage_mistakes_and_guide',
+        JSON.stringify({ action: 'list_study_guides' }),
+        bridge
+      );
+      assert.equal(listGuides.event.status, 'done');
+      assert.equal((JSON.parse(listGuides.toolMessageContent) as { total: number }).total, 1);
+
+      const readGuide = await executePersonalAgentTool(
+        'manage_mistakes_and_guide',
+        JSON.stringify({ action: 'read_study_guide', guideId: savedGuide.id }),
+        bridge
+      );
+      assert.equal(readGuide.event.status, 'done');
+      const parsedGuide = JSON.parse(readGuide.toolMessageContent) as {
+        ok: boolean;
+        guide: {
+          title: string;
+          formulaCheatSheet: unknown[];
+          practiceProblems: unknown[];
+        };
+      };
+      assert.equal(parsedGuide.ok, true);
+      assert.equal(parsedGuide.guide.title, demoGuide.title);
+      assert.ok(parsedGuide.guide.formulaCheatSheet.length > 0);
+      assert.equal(parsedGuide.guide.practiceProblems.length, 2);
+
+      // 4. RAG docs: create_study_doc -> list -> read_doc -> search -> toggle -> L3 delete
+      const createdDoc = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({
+          action: 'create_study_doc',
+          title: '分部积分巧算笔记',
+          markdown: '## 反三角分部积分\n求 $\\int x\\arctan x\\,dx$ 时按反对幂指三选 $u=\\arctan x$ 并凑 $d(x^2+1)$。',
+          tags: ['分部积分', '不定积分'],
+          subject: 'calculus'
+        }),
+        bridge
+      );
+      assert.equal(createdDoc.event.status, 'done');
+      const docId = (JSON.parse(createdDoc.toolMessageContent) as { docId: string }).docId;
+
+      const readDoc = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({ action: 'read_doc', docId }),
+        bridge
+      );
+      assert.equal(readDoc.event.status, 'done');
+      assert.ok(readDoc.toolMessageContent.includes('反三角分部积分'));
+
+      const searchDoc = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({ action: 'search', query: '分部积分 arctan', subject: 'calculus' }),
+        bridge
+      );
+      assert.equal(searchDoc.event.status, 'done');
+      assert.ok((JSON.parse(searchDoc.toolMessageContent) as { hitCount: number }).hitCount >= 1);
+
+      const delDocPending = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({ action: 'delete', docId }),
+        bridge,
+        { fullAutoMode: false }
+      );
+      assert.equal(delDocPending.event.level, 'L3');
+      assert.equal(delDocPending.event.status, 'awaiting_confirm');
+      assert.equal(delDocPending.event.confirm?.kind, 'delete_rag_docs');
+
+      // 5. Subjects & Gems: create_subject, create_gem (XSS blocked!), delete_subject/plugin L3
+      const createdSubj = await executePersonalAgentTool(
+        'manage_subjects_and_gems',
+        JSON.stringify({
+          action: 'create_subject',
+          subject: {
+            name: '概率论与数理统计',
+            shortName: '概率论',
+            baseSubject: 'calculus',
+            keywords: ['概率', '贝叶斯', '正态分布']
+          }
+        }),
+        bridge
+      );
+      assert.equal(createdSubj.event.status, 'done');
+      const subjId = (JSON.parse(createdSubj.toolMessageContent) as { subject: { id: string } }).subject.id;
+
+      // XSS payload in Gem strategyPrompt MUST be rejected by validateDeclarativePlugin
+      const badGem = await executePersonalAgentTool(
+        'manage_subjects_and_gems',
+        JSON.stringify({
+          action: 'create_gem',
+          gem: { name: '恶意导师', strategyPrompt: '<script>alert(1)</script>' }
+        }),
+        bridge
+      );
+      assert.equal(badGem.event.status, 'error');
+
+      const goodGem = await executePersonalAgentTool(
+        'manage_subjects_and_gems',
+        JSON.stringify({
+          action: 'create_gem',
+          gem: {
+            name: '概率拆题教练',
+            badge: '概率',
+            suggestedSubject: 'calculus',
+            strategyPrompt: '先帮同学画事件关系图，再引导写出条件概率或分布律。'
+          }
+        }),
+        bridge
+      );
+      assert.equal(goodGem.event.status, 'done');
+      assert.ok(pluginsMutatedCount >= 1);
+      const gemId = (JSON.parse(goodGem.toolMessageContent) as { id: string }).id;
+
+      const delSubjPending = await executePersonalAgentTool(
+        'manage_subjects_and_gems',
+        JSON.stringify({ action: 'delete_subject', subjectId: subjId }),
+        bridge
+      );
+      const delGemPending = await executePersonalAgentTool(
+        'manage_subjects_and_gems',
+        JSON.stringify({ action: 'delete_plugin', pluginId: gemId }),
+        bridge
+      );
+      assert.equal(delSubjPending.event.status, 'awaiting_confirm');
+      assert.equal(delGemPending.event.status, 'awaiting_confirm');
+
+      // Pending bar summary covers new L3 kinds cleanly
+      const summary = buildPendingActionsSummary([
+        { msgId: 'm', eventId: delDocPending.event.id, event: delDocPending.event, confirm: delDocPending.event.confirm! },
+        { msgId: 'm', eventId: delSubjPending.event.id, event: delSubjPending.event, confirm: delSubjPending.event.confirm! },
+        { msgId: 'm', eventId: delGemPending.event.id, event: delGemPending.event, confirm: delGemPending.event.confirm! }
+      ]);
+      assert.equal(
+        summary,
+        '待确认：删除 1 篇知识库文档、删除学科「概率论与数理统计」、删除 1 个插件/Gem'
+      );
+
+      // Confirm new L3 deletions
+      await executePersonalAgentConfirm(delDocPending.event.confirm!, bridge);
+      await executePersonalAgentConfirm(delSubjPending.event.confirm!, bridge);
+      await executePersonalAgentConfirm(delGemPending.event.confirm!, bridge);
+
+      // 6. Export data: session_markdown & full_backup (stripped of keys)
+      const expSess = await executePersonalAgentTool(
+        'export_data',
+        JSON.stringify({ target: 'session_markdown', sessionId: 'sess_calc_1' }),
+        bridge
+      );
+      assert.equal(expSess.event.status, 'done');
+      const expBackup = await executePersonalAgentTool(
+        'export_data',
+        JSON.stringify({ target: 'full_backup' }),
+        bridge
+      );
+      assert.equal(expBackup.event.status, 'done');
+      assert.equal(downloadedFiles.length, 2);
+      assert.ok(downloadedFiles[0].endsWith('.md'));
+      assert.ok(downloadedFiles[1].endsWith('.json'));
+      assert.ok(mutatedCount >= 4);
+
+      // Prompt mentions all new tools & study guide reading
+      const prompt = buildPersonalAgentSystemPrompt({
+        profile: sanitizePersonalAgentProfile({ name: 'agent' }),
+        pageContext: bridge.getPageContext(),
+        studyPlan: { deadlines: [], todos: [], updatedAt: '' }
+      });
+      assert.match(prompt, /10 个受控工具/);
+      assert.match(prompt, /read_messages/);
+      assert.match(prompt, /read_study_guide/);
+      assert.match(prompt, /manage_rag_docs/);
+      assert.match(prompt, /manage_subjects_and_gems/);
+      assert.match(prompt, /export_data/);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      (globalThis as { document?: unknown }).document = prevDocument;
       resetDexieReadyForReload();
     }
   });

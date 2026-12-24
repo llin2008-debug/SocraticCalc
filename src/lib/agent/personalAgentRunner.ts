@@ -179,7 +179,53 @@ async function runDemoPersonalAgentTurn(
     return { content: reply, toolEvents: events };
   }
 
-  // 演示 4：触发生成三档学案（L3 确认卡 / 完全权限自动执行）
+  // 演示 4a：读取学案内容（优先读已保存学案，演示模式回退预览学案）
+  if (/读|看|查看|总结|内容/.test(text) && /学案/.test(text)) {
+    const readRes = await executePersonalAgentTool(
+      'manage_mistakes_and_guide',
+      JSON.stringify({ action: 'read_study_guide' }),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(readRes.event);
+    let reply = `${greetingPrefix}已读取最新学案内容。`;
+    try {
+      const parsed = JSON.parse(readRes.toolMessageContent) as {
+        ok?: boolean;
+        guide?: {
+          title?: string;
+          summary?: string;
+          knowledgePoints?: string[];
+          practiceProblems?: Array<{ question?: string; difficulty?: string }>;
+        };
+      };
+      if (parsed.ok && parsed.guide) {
+        const g = parsed.guide;
+        const pts = (g.knowledgePoints ?? []).slice(0, 5).join('、');
+        reply = `${greetingPrefix}已为你读取学案《${g.title ?? '复习学案'}》：\n\n- **核心考点**：${pts || '高数/线代综合'}\n- **概要**：${g.summary ?? ''}\n- **巩固题数**：共 ${g.practiceProblems?.length ?? 0} 道（含提示与详细解析）`;
+      }
+    } catch {
+      // ignore
+    }
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
+
+  // 演示 4b：导出脱敏全量备份
+  if (/导出/.test(text) && /备份/.test(text)) {
+    const expRes = await executePersonalAgentTool(
+      'export_data',
+      JSON.stringify({ target: 'full_backup' }),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(expRes.event);
+    const reply = `${greetingPrefix}已为你导出脱敏全量备份 JSON（全部 API Key 已自动剥离）。`;
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
+
+  // 演示 4c：触发生成三档学案（L3 确认卡 / 完全权限自动执行）
   if (/学案/.test(text)) {
     const size = /精简/.test(text) ? 'compact' : /强化/.test(text) ? 'intensive' : 'standard';
     const guideRes = await executePersonalAgentTool(

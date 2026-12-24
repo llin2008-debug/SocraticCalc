@@ -881,6 +881,12 @@ export default function App() {
       onDataMutated: () => {
         setAuxDataRevision((prev) => prev + 1);
         setExternalMistakeRevision((prev) => prev + 1);
+      },
+      onPluginsMutated: () => {
+        void listDeclarativePlugins().then((loaded) => {
+          setPlugins(loaded);
+          setAuxDataRevision((prev) => prev + 1);
+        });
       }
     }),
     [createSession, handleDeleteSession, handleSelectSession, setSessions]
