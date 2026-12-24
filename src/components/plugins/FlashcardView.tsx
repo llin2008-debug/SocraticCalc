@@ -55,7 +55,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
   const [subjectFilterId, setSubjectFilterId] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'review' | 'all'>('review');
   const [reviewQueueIds, setReviewQueueIds] = useState<string[]>([]);
-  const [isFlipped, setIsFlipped] = useState(false);
+  const [flipState, setFlipState] = useState<{
+    cardId: string | null;
+    flipped: boolean;
+    count: number;
+  }>({ cardId: null, flipped: false, count: 0 });
   const [createOpen, setCreateOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyRating, setBusyRating] = useState(false);
@@ -74,7 +78,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
       })
       .map((c) => c.id);
     setReviewQueueIds(dueIds);
-    setIsFlipped(false);
+    setFlipState({ cardId: null, flipped: false, count: 0 });
     setIsHydrated(true);
   }, [modelConfig.demoMode]);
 
@@ -113,6 +117,29 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
   const currentReviewCard =
     scopedQueueIds.length > 0 ? (cardById.get(scopedQueueIds[0]) ?? null) : null;
 
+  // 按 currentReviewCard.id 同步隔离翻面状态，切卡首帧即归零，严禁闪出下一张卡答案面
+  const isFlipped =
+    currentReviewCard !== null &&
+    flipState.cardId === currentReviewCard.id &&
+    flipState.flipped;
+  const flipCount =
+    currentReviewCard !== null && flipState.cardId === currentReviewCard.id
+      ? flipState.count
+      : 0;
+
+  const handleToggleFlip = () => {
+    if (!currentReviewCard) return;
+    setFlipState((prev) => {
+      const sameCard = prev.cardId === currentReviewCard.id;
+      const nextFlipped = sameCard ? !prev.flipped : true;
+      return {
+        cardId: currentReviewCard.id,
+        flipped: nextFlipped,
+        count: sameCard ? prev.count + 1 : 1
+      };
+    });
+  };
+
   const filteredAllCards = useMemo(() => {
     return cards.filter((c) => {
       if (selectedDeck !== 'all' && c.deck !== selectedDeck) return false;
@@ -132,7 +159,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
       if (updated) {
         setCards((prev) => prev.map((c) => (c.id === cardId ? updated : c)));
       }
-      setIsFlipped(false);
+      setFlipState({ cardId: null, flipped: false, count: 0 });
 
       // SM-2 防原地死循环：「重来」移至本轮复习队列末尾，其余移出本轮待复习队列
       setReviewQueueIds((prev) => {
@@ -304,147 +331,89 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
           {viewMode === 'review' ? (
             currentReviewCard ? (
               <section className="mx-auto flex w-full max-w-3xl flex-col gap-3.5">
-                {/* 纯 CSS 3D 翻转卡片（Grid 同格叠放防长公式裁切 + key 防切卡剧透闪烁） */}
-                <div key={currentReviewCard.id} className="sc-flip-scene w-full">
+                {/* 单面自然高度 + 横向轻滑抽换卡片（key 隔离换卡状态，严禁闪出新卡答案面） */}
+                <div
+                  key={currentReviewCard.id}
+                  role="button"
+                  tabIndex={0}
+                  data-flashcard-flip-card="true"
+                  data-flipped={isFlipped ? 'true' : 'false'}
+                  aria-pressed={isFlipped}
+                  aria-label={isFlipped ? '点击切回正面题干' : '点击切换查看背面答案'}
+                  onClick={handleToggleFlip}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleToggleFlip();
+                    }
+                  }}
+                  className="sc-content-card w-full cursor-pointer overflow-x-hidden rounded-2xl border p-5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 sm:p-7"
+                >
                   <div
-                    role="button"
-                    tabIndex={0}
-                    data-flashcard-flip-card="true"
-                    data-flipped={isFlipped ? 'true' : 'false'}
-                    aria-pressed={isFlipped}
-                    aria-label={isFlipped ? '点击翻回正面' : '点击翻转查看背面答案'}
-                    onClick={() => setIsFlipped((prev) => !prev)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setIsFlipped((prev) => !prev);
-                      }
-                    }}
-                    className={`sc-flip-card w-full cursor-pointer text-left focus-visible:rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
-                      isFlipped ? 'is-flipped' : ''
-                    }`}
+                    key={`${currentReviewCard.id}:${isFlipped ? 'back' : 'front'}:${flipCount}`}
+                    className={
+                      flipCount === 0
+                        ? ''
+                        : isFlipped
+                          ? 'sc-card-slide-to-back'
+                          : 'sc-card-slide-to-front'
+                    }
                   >
-                    {/* 正面 · 考前设问 */}
-                    <div
-                      aria-hidden={isFlipped}
-                      className={`sc-flip-face sc-flip-face-front sc-content-card flex flex-col rounded-2xl border p-5 transition-colors sm:p-7 ${
-                        isFlipped ? 'pointer-events-none' : ''
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
-                            正面 · 考前设问
-                          </span>
-                          <span className="rounded-md bg-surface px-2 py-0.5 text-[11px] text-muted">
-                            {currentReviewCard.deck}
-                          </span>
-                          {currentReviewCard.tags.map((tag) => (
-                            <span
-                              key={tag}
-                              className="rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] text-muted"
-                            >
-                              #{tag}
-                            </span>
-                          ))}
-                        </div>
-
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
-                          <FlipHorizontal2 className="h-3.5 w-3.5" />
-                          <span>轻点翻转看答案</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
+                          {isFlipped ? '背面 · 核心要点' : '正面 · 考前设问'}
                         </span>
-                      </div>
-
-                      <div className="min-h-[168px] flex-1 py-5">
-                        <MathMarkdown
-                          content={currentReviewCard.front}
-                          className="text-[15px] leading-7 text-ink"
-                        />
-                      </div>
-
-                      {currentReviewCard.sourceSessionId && onJumpToSession && (
-                        <div className="flex justify-end border-t border-border/50 pt-3">
-                          <button
-                            type="button"
-                            tabIndex={isFlipped ? -1 : 0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onJumpToSession(currentReviewCard.sourceSessionId!);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent"
+                        <span className="rounded-md bg-surface px-2 py-0.5 text-[11px] text-muted">
+                          {currentReviewCard.deck}
+                        </span>
+                        {currentReviewCard.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] text-muted"
                           >
-                            <span>
-                              跳回原对话
-                              {currentReviewCard.sourceSessionTitle
-                                ? `：${currentReviewCard.sourceSessionTitle}`
-                                : ''}
-                            </span>
-                            <ArrowUpRight className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
+                        <FlipHorizontal2 className="h-3.5 w-3.5" />
+                        <span>{isFlipped ? '点击切回正面' : '轻点切换看答案'}</span>
+                      </span>
                     </div>
 
-                    {/* 背面 · 核心要点 */}
-                    <div
-                      aria-hidden={!isFlipped}
-                      className={`sc-flip-face sc-flip-face-back sc-content-card flex flex-col rounded-2xl border p-5 transition-colors sm:p-7 ${
-                        !isFlipped ? 'pointer-events-none' : ''
-                      }`}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
-                            背面 · 核心要点
-                          </span>
-                          <span className="rounded-md bg-surface px-2 py-0.5 text-[11px] text-muted">
-                            {currentReviewCard.deck}
-                          </span>
-                          {currentReviewCard.tags.map((tag) => (
-                            <span
-                              key={tag}
-                              className="rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] text-muted"
-                            >
-                              #{tag}
-                            </span>
-                          ))}
-                        </div>
-
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
-                          <FlipHorizontal2 className="h-3.5 w-3.5" />
-                          <span>点击翻回正面</span>
-                        </span>
-                      </div>
-
-                      <div className="min-h-[168px] flex-1 py-5">
-                        <MathMarkdown
-                          content={currentReviewCard.back}
-                          className="text-[15px] leading-7 text-ink"
-                        />
-                      </div>
-
-                      {currentReviewCard.sourceSessionId && onJumpToSession && (
-                        <div className="flex justify-end border-t border-border/50 pt-3">
-                          <button
-                            type="button"
-                            tabIndex={!isFlipped ? -1 : 0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onJumpToSession(currentReviewCard.sourceSessionId!);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent"
-                          >
-                            <span>
-                              跳回原对话
-                              {currentReviewCard.sourceSessionTitle
-                                ? `：${currentReviewCard.sourceSessionTitle}`
-                                : ''}
-                            </span>
-                            <ArrowUpRight className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
+                    <div className="min-h-[168px] py-5">
+                      <MathMarkdown
+                        content={
+                          isFlipped
+                            ? currentReviewCard.back
+                            : currentReviewCard.front
+                        }
+                        className="text-[15px] leading-7 text-ink"
+                      />
                     </div>
+
+                    {currentReviewCard.sourceSessionId && onJumpToSession && (
+                      <div className="flex justify-end border-t border-border/50 pt-3">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onJumpToSession(currentReviewCard.sourceSessionId!);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent"
+                        >
+                          <span>
+                            跳回原对话
+                            {currentReviewCard.sourceSessionTitle
+                              ? `：${currentReviewCard.sourceSessionTitle}`
+                              : ''}
+                          </span>
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -501,7 +470,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                     type="button"
                     onClick={() => {
                       setReviewQueueIds(filteredAllCards.map((c) => c.id));
-                      setIsFlipped(false);
+                      setFlipState({ cardId: null, flipped: false, count: 0 });
                     }}
                     className="mt-4 inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-border bg-canvas px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70"
                   >
