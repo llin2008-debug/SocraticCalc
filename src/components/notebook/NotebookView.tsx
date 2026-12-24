@@ -16,6 +16,7 @@ import {
   Download,
   FileText,
   GraduationCap,
+  ListTodo,
   Loader2,
   Printer,
   RefreshCw,
@@ -57,6 +58,7 @@ import {
   STUDY_GUIDE_SUBJECT_LABELS,
   renderStudyGuideHtml
 } from '../../lib/html-template/renderStudyGuide';
+import { appendQuickDailyTodo } from '../../lib/db/studyPlanRepo';
 
 export interface PendingStudyGuideLaunch {
   size: StudyGuideSize;
@@ -298,6 +300,23 @@ export function NotebookView({
       setFeedback({ tone: 'error', text: error instanceof Error ? `操作未完成：${error.message}` : '操作未完成，请重试。' });
     } finally {
       setBusyAction(null);
+    }
+  }
+
+  async function handleAddMistakeToTodayTodo(item: MistakeItem): Promise<void> {
+    try {
+      await appendQuickDailyTodo({
+        title: `复盘错题：${item.topic}`,
+        estimatedMinutes: 15,
+        linkedTab: 'notebook'
+      });
+      setFeedback({
+        tone: 'success',
+        text: `已将「复盘错题：${item.topic}」加入今日待办，可在 Agent 工作台查看。`
+      });
+      callbackRef.current();
+    } catch {
+      setFeedback({ tone: 'error', text: '加入今日待办失败，请重试。' });
     }
   }
 
@@ -686,6 +705,10 @@ export function NotebookView({
                           <div className="flex shrink-0 flex-wrap items-center gap-2">
                             {!confirming ? (
                               <>
+                                <button type="button" data-mistake-add-todo="true" className={SOFT_BUTTON} disabled={activeBusy} onClick={() => void handleAddMistakeToTodayTodo(item)} title="加入 Agent 今日复习待办">
+                                  <ListTodo className="h-3.5 w-3.5" aria-hidden="true" />
+                                  加待办
+                                </button>
                                 <button type="button" className={mastered ? SECONDARY_BUTTON : SOFT_BUTTON} disabled={activeBusy} onClick={() => handleToggleMastered(item)}>
                                   {busyAction === `toggle:${item.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : mastered ? <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> : <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />}
                                   {mastered ? '移回待复习' : '标为已掌握'}

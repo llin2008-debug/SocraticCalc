@@ -7,9 +7,9 @@ import {
   Library,
   Loader2,
   Menu,
-  MessageSquare,
   Palette,
   Plus,
+  Sparkles,
   Wand2
 } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
@@ -41,9 +41,12 @@ import {
   listExamSetsWithStats
 } from './lib/db/examSetRepo';
 import {
+  ensureDailyBriefingIfEnabled,
   getLocalDateKey,
   getUrgentDeadlines,
+  loadPersonalAgentMeta,
   loadStudyPlan,
+  markPersonalAgentBriefingRead,
   sortActiveDeadlines
 } from './lib/db/studyPlanRepo';
 import {
@@ -136,12 +139,12 @@ const BASE_TABS: AppSidebarNavItem[] = [
     description: '个人学习简报、到期热身卡片与 Gem 快捷启动'
   },
   {
-    id: 'chat',
-    label: '对话',
-    shortLabel: '对话',
-    icon: MessageSquare,
+    id: 'agent',
+    label: 'Agent',
+    shortLabel: 'Agent',
+    icon: Sparkles,
     group: 'primary',
-    description: '苏格拉底防剧透解题、题型速通与分屏 Canvas'
+    description: '个人学习管家：DDL 倒计时、每日待办与跨模块调度（Ctrl+K 可抽屉呼出）'
   },
   {
     id: 'notebook',
@@ -227,9 +230,8 @@ export default function App() {
   const [externalMistakeRevision, setExternalMistakeRevision] = useState(0);
   const combinedAuxRevision = storageRevision + auxDataRevision;
 
-  // 个人学习管家 Agent 状态（形态 3：右侧抽屉 ⇄ 全屏双栏工作台，Ctrl+K 呼出）
-  const [personalAgentOpen, setPersonalAgentOpen] = useState(false);
-  const [personalAgentExpanded, setPersonalAgentExpanded] = useState(false);
+  // 个人学习管家 Agent 状态（侧栏一级入口直进全屏双栏工作台 ⇄ Ctrl+K / 悬浮抽屉图标右侧分屏）
+  const [personalAgentDrawerOpen, setPersonalAgentDrawerOpen] = useState(false);
   const [personalAgentProfile, setPersonalAgentProfile] =
     useState<PersonalAgentProfile>(() => loadPersonalAgentProfile());
   const [studyPlanSnapshot, setStudyPlanSnapshot] = useState<StudyPlanData>({
@@ -237,9 +239,13 @@ export default function App() {
     todos: [],
     updatedAt: ''
   });
+  const [studyAssetsHydrated, setStudyAssetsHydrated] = useState(false);
+  const [unreadBriefing, setUnreadBriefing] = useState(false);
   const [pendingMistakeCount, setPendingMistakeCount] = useState(0);
   const [pendingStudyGuideLaunch, setPendingStudyGuideLaunch] =
     useState<PendingStudyGuideLaunch | null>(null);
+  const lastNonAgentTabRef = useRef<AppSidebarTabId>('home');
+  const dailyBriefingCheckedRef = useRef(false);
 
   const handleChatStorageMutated = useCallback(() => {
     setAuxDataRevision((prev) => prev + 1);
@@ -438,16 +444,26 @@ export default function App() {
     }
   }, [activeTab, appearance.flashcardPluginEnabled]);
 
+  const agentNavLabel = useMemo(() => {
+    const trimmed = personalAgentProfile.name.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'agent') return 'Agent';
+    return trimmed;
+  }, [personalAgentProfile.name]);
+
   const visibleTabs = useMemo(() => {
     const base = appearance.flashcardPluginEnabled
       ? BASE_TABS
       : BASE_TABS.filter((t) => t.id !== 'flashcards');
-    return base.map((tab) =>
-      tab.id === 'flashcards'
-        ? { ...tab, badgeCount: dueFlashcardCount }
-        : tab
-    );
-  }, [appearance.flashcardPluginEnabled, dueFlashcardCount]);
+    return base.map((tab) => {
+      if (tab.id === 'flashcards') {
+        return { ...tab, badgeCount: dueFlashcardCount };
+      }
+      if (tab.id === 'agent') {
+        return { ...tab, label: agentNavLabel, shortLabel: agentNavLabel };
+      }
+      return tab;
+    });
+  }, [agentNavLabel, appearance.flashcardPluginEnabled, dueFlashcardCount]);
 
   const toggleDemoMode = () => {
     setSettings((prev) => ({
@@ -612,43 +628,106 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (activeTab !== 'agent') {
+      lastNonAgentTabRef.current = activeTab;
+    } else {
+      setPersonalAgentDrawerOpen(false);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
     let cancelled = false;
-    void Promise.all([loadStudyPlan(), loadMistakesWithSync()]).then(
-      ([plan, mistakes]) => {
-        if (cancelled) return;
-        setStudyPlanSnapshot(plan);
-        setPendingMistakeCount(mistakes.filter((m) => !m.mastered).length);
-      }
-    );
+    void Promise.all([
+      loadStudyPlan(),
+      loadMistakesWithSync(),
+      loadPersonalAgentMeta()
+    ]).then(([plan, mistakes, meta]) => {
+      if (cancelled) return;
+      setStudyPlanSnapshot(plan);
+      setPendingMistakeCount(mistakes.filter((m) => !m.mastered).length);
+      setUnreadBriefing(meta.unreadBriefing);
+      setStudyAssetsHydrated(true);
+    });
     return () => {
       cancelled = true;
     };
   }, [combinedAuxRevision]);
 
-  const handleTogglePersonalAgent = useCallback(() => {
-    setPersonalAgentOpen((prev) => {
+  // 每日首次打开应用静默推送 0-Token 学习简报（直接读取实时到期卡与错题，避免演示初始化竞态）
+  useEffect(() => {
+    if (!isHydrated || !studyAssetsHydrated || dailyBriefingCheckedRef.current) {
+      return;
+    }
+    dailyBriefingCheckedRef.current = true;
+    void (async () => {
+      if (demoMode && appearance.flashcardPluginEnabled) {
+        await ensureDemoFlashcards(true);
+      }
+      const [dueCards, mistakes] = await Promise.all([
+        appearance.flashcardPluginEnabled
+          ? listDueFlashcards()
+          : Promise.resolve([]),
+        loadMistakesWithSync()
+      ]);
+      const res = await ensureDailyBriefingIfEnabled({
+        profile: personalAgentProfile,
+        dueFlashcardCount: dueCards.length,
+        pendingMistakeCount: mistakes.filter((m) => !m.mastered).length,
+        isAgentCurrentlyOpen: activeTab === 'agent' || personalAgentDrawerOpen
+      });
+      setUnreadBriefing(res.unreadBriefing);
+      if (res.generated) {
+        setAuxDataRevision((prev) => prev + 1);
+      }
+    })();
+  }, [
+    activeTab,
+    appearance.flashcardPluginEnabled,
+    demoMode,
+    isHydrated,
+    personalAgentDrawerOpen,
+    personalAgentProfile,
+    studyAssetsHydrated
+  ]);
+
+  useEffect(() => {
+    if (activeTab === 'agent' || personalAgentDrawerOpen) {
+      if (unreadBriefing) {
+        setUnreadBriefing(false);
+        void markPersonalAgentBriefingRead();
+      }
+    }
+  }, [activeTab, personalAgentDrawerOpen, unreadBriefing]);
+
+  const handleTogglePersonalAgentDrawer = useCallback(() => {
+    if (activeTab === 'agent') {
+      const targetTab =
+        lastNonAgentTabRef.current === 'agent' ? 'home' : lastNonAgentTabRef.current;
+      setActiveTab(targetTab);
+      setPersonalAgentDrawerOpen(false);
+      return;
+    }
+    setPersonalAgentDrawerOpen((prev) => {
       const next = !prev;
       if (next) {
         chatControlRef.current?.closeCanvasSplitPane();
         setMobileSidebarOpen(false);
-      } else {
-        setPersonalAgentExpanded(false);
       }
       return next;
     });
-  }, []);
+  }, [activeTab]);
 
   // 全局 Ctrl+K / Cmd+K 快捷呼出个人学习管家抽屉
   useEffect(() => {
     const handleGlobalShortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        handleTogglePersonalAgent();
+        handleTogglePersonalAgentDrawer();
       }
     };
     window.addEventListener('keydown', handleGlobalShortcut);
     return () => window.removeEventListener('keydown', handleGlobalShortcut);
-  }, [handleTogglePersonalAgent]);
+  }, [handleTogglePersonalAgentDrawer]);
 
   const urgentDdlInfo = useMemo(() => {
     const todayKey = getLocalDateKey();
@@ -748,17 +827,14 @@ export default function App() {
       },
       onNavigateTab: (tab) => {
         setActiveTab(tab);
-        setPersonalAgentExpanded(false);
         setMobileSidebarOpen(false);
       },
       onSelectSession: (sessionId) => {
         handleSelectSession(sessionId);
-        setPersonalAgentExpanded(false);
       },
       onCreateSession: (params) => {
         const created = createSession(params);
         setActiveTab('chat');
-        setPersonalAgentExpanded(false);
         return created;
       },
       onMutateSessions: (updater) => {
@@ -782,7 +858,6 @@ export default function App() {
           nonce: Date.now()
         });
         setActiveTab('notebook');
-        setPersonalAgentExpanded(false);
         setMobileSidebarOpen(false);
       },
       onDataMutated: () => {
@@ -797,8 +872,13 @@ export default function App() {
     if (activeTab === 'chat') {
       return activeSession?.title || '对话';
     }
+    if (activeTab === 'agent') {
+      return agentNavLabel;
+    }
     return BASE_TABS.find((t) => t.id === activeTab)?.label ?? 'SocraticCalc';
-  }, [activeSession?.title, activeTab]);
+  }, [activeSession?.title, activeTab, agentNavLabel]);
+
+  const personalAgentHasAlert = unreadBriefing || urgentDdlInfo.hasUrgent;
 
   return (
     <div
@@ -845,15 +925,15 @@ export default function App() {
             data-personal-agent-trigger="true"
             aria-label={`呼出个人学习管家 ${personalAgentProfile.name}`}
             title={`呼出 ${personalAgentProfile.name}（Ctrl+K）`}
-            onClick={handleTogglePersonalAgent}
+            onClick={handleTogglePersonalAgentDrawer}
             className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border text-xs font-semibold transition-colors ${
-              personalAgentOpen
+              activeTab === 'agent' || personalAgentDrawerOpen
                 ? 'border-accent bg-accent-soft text-accent'
                 : 'border-ink/10 bg-canvas/75 text-accent hover:bg-canvas'
             }`}
           >
             <span aria-hidden="true">{personalAgentProfile.badge}</span>
-            {urgentDdlInfo.hasUrgent && !personalAgentOpen && (
+            {personalAgentHasAlert && activeTab !== 'agent' && !personalAgentDrawerOpen && (
               <span
                 aria-hidden="true"
                 className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-rose-500"
@@ -907,10 +987,8 @@ export default function App() {
               examSets={examSets}
               demoMode={demoMode}
               personalizationOpen={personalizationOpen}
-              personalAgentName={personalAgentProfile.name}
-              personalAgentBadge={personalAgentProfile.badge}
-              personalAgentOpen={personalAgentOpen}
-              hasUrgentDdl={urgentDdlInfo.hasUrgent}
+              personalAgentDrawerOpen={personalAgentDrawerOpen}
+              personalAgentHasAlert={personalAgentHasAlert}
               onToggleCollapse={handleToggleSidebarCollapse}
               onCloseDrawer={() => setMobileSidebarOpen(false)}
               onSelectTab={(tab) => {
@@ -918,7 +996,7 @@ export default function App() {
                 setMobileSidebarOpen(false);
               }}
               onCreateSession={() => handleCreateSession()}
-              onTogglePersonalAgent={handleTogglePersonalAgent}
+              onOpenPersonalAgentDrawer={handleTogglePersonalAgentDrawer}
               onSelectSession={handleSelectSession}
               onToggleArchiveSession={toggleArchiveSession}
               onDeleteSession={handleDeleteSession}
@@ -960,14 +1038,12 @@ export default function App() {
           examSets={examSets}
           demoMode={demoMode}
           personalizationOpen={personalizationOpen}
-          personalAgentName={personalAgentProfile.name}
-          personalAgentBadge={personalAgentProfile.badge}
-          personalAgentOpen={personalAgentOpen}
-          hasUrgentDdl={urgentDdlInfo.hasUrgent}
+          personalAgentDrawerOpen={personalAgentDrawerOpen}
+          personalAgentHasAlert={personalAgentHasAlert}
           onToggleCollapse={handleToggleSidebarCollapse}
           onSelectTab={(tab) => setActiveTab(tab)}
           onCreateSession={() => handleCreateSession()}
-          onTogglePersonalAgent={handleTogglePersonalAgent}
+          onOpenPersonalAgentDrawer={handleTogglePersonalAgentDrawer}
           onSelectSession={handleSelectSession}
           onToggleArchiveSession={toggleArchiveSession}
           onDeleteSession={handleDeleteSession}
@@ -979,16 +1055,10 @@ export default function App() {
         />
       </aside>
 
-      {/* 右侧全高 Inset Canvas（移动端铺满、平板留边、桌面贴侧栏融框；支持右侧个人管家分屏抽屉 ⇄ 全屏工作台） */}
+      {/* 右侧全高 Inset Canvas（移动端铺满、平板留边、桌面贴侧栏融框；支持独立 Agent 双栏工作台 ⇄ 右侧抽屉分屏） */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:px-3 sm:pb-3 lg:px-0 lg:py-2.5 lg:pr-2.5">
         <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-canvas sm:rounded-[var(--radius-canvas,22px)] sm:border sm:border-border sm:shadow-sm">
-          <div
-            className={
-              personalAgentOpen && personalAgentExpanded
-                ? 'hidden'
-                : 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
-            }
-          >
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/*
            * 对话工作区始终挂载，只切换可见性：
            * ChatWorkspace 卸载时会主动 abort 请求并清除草稿/流式状态，因此切到错题本、
@@ -1054,7 +1124,44 @@ export default function App() {
               isVisible={activeTab === 'chat'}
             />
           </div>
-          {activeTab !== 'chat' && (
+          {activeTab === 'agent' && (
+            <React.Suspense
+              fallback={
+                <div className="flex h-full min-h-0 flex-1 items-center justify-center gap-2 bg-canvas text-xs text-muted">
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                  <span>正在打开 {agentNavLabel} 工作台…</span>
+                </div>
+              }
+            >
+              <LazyPersonalAgentPane
+                open
+                expanded
+                isPageView
+                profile={personalAgentProfile}
+                settings={settings}
+                bridge={personalAgentBridge}
+                planRevision={combinedAuxRevision}
+                onProfileChange={setPersonalAgentProfile}
+                onBriefingRead={() => setUnreadBriefing(false)}
+                onToggleExpanded={() => {
+                  const targetTab =
+                    lastNonAgentTabRef.current === 'agent'
+                      ? 'home'
+                      : lastNonAgentTabRef.current;
+                  setActiveTab(targetTab);
+                  setPersonalAgentDrawerOpen(true);
+                }}
+                onClose={() => {
+                  const targetTab =
+                    lastNonAgentTabRef.current === 'agent'
+                      ? 'home'
+                      : lastNonAgentTabRef.current;
+                  setActiveTab(targetTab);
+                }}
+              />
+            </React.Suspense>
+          )}
+          {activeTab !== 'chat' && activeTab !== 'agent' && (
             <div
               data-tab-scroll-container={activeTab}
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
@@ -1082,7 +1189,7 @@ export default function App() {
                   urgentDdlSummary={urgentDdlInfo.homeSummary}
                   onOpenPersonalAgent={() => {
                     chatControlRef.current?.closeCanvasSplitPane();
-                    setPersonalAgentOpen(true);
+                    setActiveTab('agent');
                   }}
                   onStartChatWithGem={handleStartChatWithGem}
                   onSelectGem={(gemId) =>
@@ -1285,7 +1392,7 @@ export default function App() {
           )}
           </div>
 
-          {personalAgentOpen && (
+          {activeTab !== 'agent' && personalAgentDrawerOpen && (
             <React.Suspense
               fallback={
                 <aside className="hidden h-full w-[380px] shrink-0 items-center justify-center gap-2 border-l border-ink/[0.06] bg-canvas text-xs text-muted lg:flex">
@@ -1295,20 +1402,20 @@ export default function App() {
               }
             >
               <LazyPersonalAgentPane
-                open={personalAgentOpen}
-                expanded={personalAgentExpanded}
+                open={personalAgentDrawerOpen}
+                expanded={false}
+                isPageView={false}
                 profile={personalAgentProfile}
                 settings={settings}
                 bridge={personalAgentBridge}
                 planRevision={combinedAuxRevision}
                 onProfileChange={setPersonalAgentProfile}
-                onToggleExpanded={() =>
-                  setPersonalAgentExpanded((prev) => !prev)
-                }
-                onClose={() => {
-                  setPersonalAgentOpen(false);
-                  setPersonalAgentExpanded(false);
+                onBriefingRead={() => setUnreadBriefing(false)}
+                onToggleExpanded={() => {
+                  setPersonalAgentDrawerOpen(false);
+                  setActiveTab('agent');
                 }}
+                onClose={() => setPersonalAgentDrawerOpen(false)}
               />
             </React.Suspense>
           )}

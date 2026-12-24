@@ -212,6 +212,36 @@
     color: rgb(var(--color-ink));
     -webkit-tap-highlight-color: transparent;
   }
+
+  /* 全站极细自适应半透明滚动条（告别 Windows 粗灰默认滚动条） */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--color-ink) / 0.14) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgb(var(--color-ink) / 0.14);
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background-clip: padding-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(var(--color-ink) / 0.28);
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
 }
 
 .math-prose {

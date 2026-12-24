@@ -43,6 +43,7 @@ import {
   clearCompactionCache,
   compactConversationHistory
 } from '../../lib/agent/contextCompactor';
+import { appendQuickDailyTodo } from '../../lib/db/studyPlanRepo';
 import {
   AGENT_TOOL_DEFINITIONS,
   executeToolUndo
@@ -3735,6 +3736,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     [handleCopyMessage]
   );
 
+  const handleAddMessageToTodo = useCallback(
+    async (msg: StoredChatMessage) => {
+      if (!activeSession) return;
+      const baseTitle = activeSession.title.trim() || '当前题目复盘';
+      const title = `复盘：${baseTitle}`.slice(0, 72);
+      try {
+        await appendQuickDailyTodo({
+          title,
+          estimatedMinutes: 15,
+          linkedTab: 'chat'
+        });
+        onStorageMutated?.();
+        showToast(`已将「${title}」加入今日待办`, 'emerald');
+      } catch {
+        showToast('加入今日待办失败，请稍后重试', 'amber');
+      }
+      void msg;
+    },
+    [activeSession, onStorageMutated, showToast]
+  );
+
   const handleCreateFlashcardFromMessage = useCallback(
     (msg: StoredChatMessage) => {
       if (!activeSession) return;
@@ -4707,6 +4729,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         onCopyMessage={handleCopyMessageCb}
                         onManualCollectMessage={handleManualCollectMessage}
                         onCreateFlashcard={handleCreateFlashcardFromMessage}
+                        onAddMessageToTodo={(m) => void handleAddMessageToTodo(m)}
                         onRegenerateAssistantMessage={handleRegenerateAssistantMessage}
                         onContinueInterruptedMessage={(m) =>
                           void handleContinueInterruptedMessage(m)
@@ -4940,24 +4963,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       </main>
       </div>
 
-      {/* 底部悬浮输入栏 + 轻量引导动作条（去掉硬横线，让输入框轻盈浮于画布底部） */}
-      <footer className="relative z-20 w-full shrink-0 bg-canvas/95 backdrop-blur sm:rounded-b-[var(--radius-canvas,22px)]">
+      {/* 底部悬浮输入栏 + 24px 透明渐变羽化遮罩（防止正文被底栏硬裁切） */}
+      <footer className="relative z-20 w-full shrink-0 bg-canvas sm:rounded-b-[var(--radius-canvas,22px)]">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 -top-6 h-6 bg-gradient-to-t from-canvas via-canvas/85 to-transparent"
+        />
         <div className="safe-bottom relative mx-auto w-full max-w-3xl space-y-2 px-3 pt-1.5 sm:px-5">
-          {/* 用户上滑浏览历史时，在输入栏右上方浮现轻巧「回到底部」悬浮按钮 */}
+          {/* 用户上滑浏览历史时，居中浮现紧凑圆形「回到底部」按钮（不遮挡右侧正文句尾） */}
           {showScrollToBottom && activeSession.messages.length > 0 && (
-            <div className="pointer-events-none absolute right-3 -top-11 z-20 sm:right-5">
+            <div className="pointer-events-none absolute left-1/2 -top-10 z-20 -translate-x-1/2">
               <button
                 type="button"
+                data-scroll-to-bottom-btn="true"
                 aria-label="回到底部"
+                title="回到底部"
                 onClick={handleScrollToBottomClick}
-                className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-ink/15 bg-canvas/95 px-3 py-1.5 text-xs font-semibold text-ink shadow-md backdrop-blur transition-all hover:border-accent/45 hover:text-accent"
+                className="pointer-events-auto relative inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-canvas/95 text-muted shadow-md backdrop-blur transition-all hover:border-accent/45 hover:text-accent"
               >
-                <ArrowDown className="h-3.5 w-3.5 text-accent" />
-                <span>回到底部</span>
+                <ArrowDown className="h-4 w-4" />
                 {isActiveSessionSending && (
                   <span
                     aria-hidden="true"
-                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
+                    className="absolute right-0.5 top-0.5 h-2 w-2 animate-pulse rounded-full bg-accent"
                   />
                 )}
               </button>

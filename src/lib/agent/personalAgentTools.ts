@@ -172,7 +172,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
                 estimatedMinutes: { type: 'number' },
                 linkedTab: {
                   type: 'string',
-                  enum: ['home', 'chat', 'notebook', 'rag', 'flashcards', 'memory', 'studio']
+                  enum: ['home', 'agent', 'chat', 'notebook', 'rag', 'flashcards', 'memory', 'studio']
                 },
                 linkedDeadlineId: { type: 'string' }
               },
@@ -261,7 +261,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
         properties: {
           tab: {
             type: 'string',
-            enum: ['home', 'chat', 'notebook', 'rag', 'flashcards', 'memory', 'studio']
+            enum: ['home', 'agent', 'chat', 'notebook', 'rag', 'flashcards', 'memory', 'studio']
           },
           themeId: {
             type: 'string',
@@ -1101,6 +1101,7 @@ export async function executePersonalAgentTool(
 
       const validTabs: StudyTodoLinkedTab[] = [
         'home',
+        'agent',
         'chat',
         'notebook',
         'rag',

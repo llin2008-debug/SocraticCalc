@@ -43,6 +43,12 @@ import {
 import { buildPersonalAgentSystemPrompt } from '../src/lib/prompts/personalAgent.ts';
 import { sanitizePersonalAgentProfile } from '../src/lib/agent/personalAgentProfile.ts';
 import {
+  buildCompactToolDigest,
+  PERSONAL_AGENT_WINDOW_SIZE,
+  preparePersonalAgentContext
+} from '../src/lib/agent/personalAgentContext.ts';
+import {
+  buildDailyBriefingContent,
   computeDaysUntilDeadline,
   getUrgentDeadlines,
   sortActiveDeadlines
@@ -901,5 +907,121 @@ describe('Personal Agent (L0-L3): persona isolation, DDL countdown & undo/confir
     await executePersonalAgentConfirm(del.event.confirm!, bridge);
     assert.deepEqual(deletedIds, ['s1']);
     assert.equal(sessions.length, 0);
+  });
+
+  it('compacts long or cross-day personal agent history into 10-msg sliding window + rolling summary', () => {
+    const msgs = Array.from({ length: 18 }, (_, i) => ({
+      id: `m_${i}`,
+      role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      text:
+        i % 2 === 0
+          ? `帮我安排第 ${i + 1} 次高数极限与积分复习计划`
+          : `已为你排定第 ${i + 1} 轮复习待办。`,
+      toolEvents:
+        i % 2 === 1
+          ? [
+              {
+                id: `ev_${i}`,
+                toolName: 'manage_study_plan',
+                level: 'L2' as const,
+                label: '新增复习待办',
+                status: 'done' as const,
+                summary: `写入第 ${i + 1} 批待办`
+              }
+            ]
+          : undefined,
+      createdAt:
+        i < 6 ? '2026-12-23T09:00:00.000Z' : '2026-12-24T09:00:00.000Z'
+    }));
+
+    const prepared = preparePersonalAgentContext({ messages: msgs });
+    assert.equal(prepared.didCompact, true);
+    assert.equal(prepared.windowCount, PERSONAL_AGENT_WINDOW_SIZE);
+    assert.equal(prepared.apiHistory.length, PERSONAL_AGENT_WINDOW_SIZE);
+    assert.equal(prepared.summarizedCount, 8);
+    assert.ok(prepared.contextSummary.length > 0 && prepared.contextSummary.length <= 320);
+    assert.match(prepared.contextSummary, /用户交代/);
+    // Assistant message in window should carry 1-line compact tool digest
+    const assistantEntry = prepared.apiHistory.find((m) => m.role === 'assistant');
+    assert.ok(typeof assistantEntry?.content === 'string');
+    assert.match(assistantEntry.content as string, /\[操作记录: 新增复习待办/);
+    assert.equal(buildCompactToolDigest([]), '');
+
+    // Prompt injects rolling summary and supports 'agent' tab cleanly
+    const profile = sanitizePersonalAgentProfile({ name: 'agent' });
+    const prompt = buildPersonalAgentSystemPrompt({
+      profile,
+      pageContext: {
+        activeTab: 'agent',
+        currentThemeId: 'parchment-light',
+        activeGemName: '严格苏格拉底导师',
+        sessionCount: 3,
+        archivedSessionCount: 0,
+        dueFlashcardCount: 6,
+        pendingMistakeCount: 4,
+        demoMode: true
+      },
+      studyPlan: { deadlines: [], todos: [], updatedAt: '' },
+      contextSummary: prepared.contextSummary,
+      todayKey: '2026-12-24'
+    });
+    assert.match(prompt, /个人学习管家/);
+    assert.match(prompt, /\[近期管家备忘摘要/);
+  });
+
+  it('builds 0-token daily briefing with urgent DDL countdown and prior-day unfinished carry-over count', () => {
+    const profile = sanitizePersonalAgentProfile({
+      name: 'agent',
+      userTitle: '林同学',
+      style: 'strict',
+      ddlAlertDays: 5,
+      dailyBriefingEnabled: true,
+      browserNotifyEnabled: false
+    });
+    const briefing = buildDailyBriefingContent({
+      profile,
+      studyPlan: {
+        deadlines: [
+          {
+            id: 'd1',
+            title: '高等数学期末考试',
+            dueDate: '2026-12-27',
+            priority: 'high',
+            createdAt: '',
+            updatedAt: ''
+          }
+        ],
+        todos: [
+          {
+            id: 't_old_1',
+            date: '2026-12-23',
+            title: '昨日未刷完的泰勒展开错题',
+            completed: false,
+            createdAt: '',
+            updatedAt: ''
+          },
+          {
+            id: 't_old_done',
+            date: '2026-12-23',
+            title: '已完成热身',
+            completed: true,
+            createdAt: '',
+            updatedAt: ''
+          }
+        ],
+        updatedAt: ''
+      },
+      dueFlashcardCount: 6,
+      pendingMistakeCount: 4,
+      todayKey: '2026-12-24'
+    });
+
+    assert.equal(briefing.carryOverCount, 1);
+    assert.match(briefing.text, /林同学/);
+    assert.match(briefing.text, /高等数学期末考试/);
+    assert.match(briefing.text, /剩 3 天/);
+    assert.match(briefing.text, /6 张到期抽认卡/);
+    assert.match(briefing.text, /1 项昨日遗留任务/);
+    assert.match(briefing.notifySummary, /高等数学期末考试/);
   });
 });

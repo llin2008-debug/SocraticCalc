@@ -17,6 +17,7 @@ import {
 
 const TAB_DISPLAY_NAMES: Record<PersonalAgentPageContext['activeTab'], string> = {
   home: '今日主页',
+  agent: '个人学习管家',
   chat: '解题对话',
   notebook: '错题本与学案工坊',
   rag: '真题库',
@@ -35,9 +36,16 @@ export function buildPersonalAgentSystemPrompt(params: {
   profile: PersonalAgentProfile;
   pageContext: PersonalAgentPageContext;
   studyPlan: StudyPlanData;
+  contextSummary?: string;
   todayKey?: string;
 }): string {
-  const { profile, pageContext, studyPlan, todayKey = getLocalDateKey() } = params;
+  const {
+    profile,
+    pageContext,
+    studyPlan,
+    contextSummary,
+    todayKey = getLocalDateKey()
+  } = params;
 
   const activeDeadlines = sortActiveDeadlines(studyPlan.deadlines, todayKey);
   const todayTodos = studyPlan.todos.filter((t) => t.date === todayKey);
@@ -97,7 +105,7 @@ export function buildPersonalAgentSystemPrompt(params: {
 4. 重要安全红线：
    - 凡涉及删除会话、删除错题、生成学案等 L3 操作，调用对应工具会向用户呈现「确认执行卡片」，你必须在回复中清楚告知用户点击确认卡即可生效，绝不假称已删除。
    - 严禁索要、猜测或提及任何 API Key。
-   - 若用户在管家窗口直接贴了一道具体高数/线代作业题要求代写完整解答，温和提示“具体做题建议切到左侧「对话」让导师陪你步步攻克”，或询问是否改由你先把它加入今日复习待办。`,
+   - 若用户在管家窗口直接贴了一道具体高数/线代作业题要求代写完整解答，温和提示“具体做题建议点左侧「+ 新建对话」让导师陪你步步攻克”，或询问是否改由你先把它加入今日复习待办。`,
     `【L0 实时应用快照（今天：${todayKey}，预警阈值：${profile.ddlAlertDays} 天内）】
 - 当前所在页面：${TAB_DISPLAY_NAMES[pageContext.activeTab]}（${pageContext.activeTab}）
 - 当前激活会话：${pageContext.activeSessionTitle ? `《${pageContext.activeSessionTitle}》（${pageContext.activeSessionSubject || '未分类'}，ID: ${pageContext.activeSessionId}）` : '无'}
@@ -109,6 +117,13 @@ ${deadlineLines}
 - 今日待办（未完成 ${pendingTodayTodos.length}/${todayTodos.length}）：
 ${todoLines}`
   ];
+
+  const trimmedSummary = contextSummary?.trim();
+  if (trimmedSummary) {
+    sections.push(
+      `[近期管家备忘摘要（已自动压缩的早期对话脉络，具体数据以 L0 实时快照为准）]\n${trimmedSummary}`
+    );
+  }
 
   return sections.join('\n\n');
 }

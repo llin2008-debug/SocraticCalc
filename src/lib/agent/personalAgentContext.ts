@@ -1,0 +1,167 @@
+/**
+ * 个人 Agent 三层上下文管理器（纯函数、零 DOM 依赖、零 API 消耗）
+ * - 第一层：L0 实时状态快照（永远以真实本地数据为准，在 Prompt 构造时注入）
+ * - 第二层：最近 10 条瘦身对话窗口（剥离历史冗长工具 JSON，保留 1 行精简操作记录）+ 超 16 条/跨天自动滚动摘要
+ * - 第三层：长期稳定偏好（由 customHabits + memoryRepo 承载）
+ */
+
+import type { ChatMessage } from '../../services/llm';
+import type {
+  PersonalAgentMessage,
+  PersonalAgentToolEvent
+} from '../../types/personalAgent';
+
+export const PERSONAL_AGENT_WINDOW_SIZE = 10;
+export const PERSONAL_AGENT_COMPACT_THRESHOLD = 16;
+const MAX_SUMMARY_CHARS = 320;
+
+/**
+ * 将历史轮次的详细工具事件压缩为单行轻量摘要，防止冗余 JSON 撑爆 Token 预算
+ */
+export function buildCompactToolDigest(
+  events?: PersonalAgentToolEvent[]
+): string {
+  if (!events || events.length === 0) return '';
+  const parts = events
+    .filter((ev) => ev.status !== 'running')
+    .map((ev) => `${ev.label}（${ev.summary}）`)
+    .slice(0, 4);
+  if (parts.length === 0) return '';
+  return `[操作记录: ${parts.join('；')}]`;
+}
+
+/**
+ * 将滑出窗口的较早个人管家对话归并为 ≤320 字的增量备忘摘要（本地规则零 Token 消耗）
+ */
+export function summarizeEvictedAgentMessages(
+  evicted: ReadonlyArray<PersonalAgentMessage>,
+  previousSummary = ''
+): string {
+  if (evicted.length === 0) return previousSummary.trim();
+
+  const bullets: string[] = [];
+  if (previousSummary.trim()) {
+    bullets.push(previousSummary.trim());
+  }
+
+  for (const msg of evicted) {
+    if (msg.isBriefing) continue;
+    if (msg.role === 'user') {
+      const compactUser = msg.text.replace(/\s+/g, ' ').trim().slice(0, 42);
+      if (compactUser) {
+        bullets.push(`用户交代：${compactUser}`);
+      }
+    } else if (msg.toolEvents && msg.toolEvents.length > 0) {
+      const doneSummaries = msg.toolEvents
+        .filter((e) => e.status === 'done' || e.status === 'confirmed')
+        .map((e) => e.summary.slice(0, 36));
+      if (doneSummaries.length > 0) {
+        bullets.push(`已完成：${doneSummaries.slice(0, 2).join('；')}`);
+      }
+    }
+  }
+
+  // 去重并保留最近的高信息密度片段
+  const deduped: string[] = [];
+  for (const b of bullets) {
+    if (!deduped.includes(b)) deduped.push(b);
+  }
+
+  let joined = deduped.join(' | ');
+  if (joined.length > MAX_SUMMARY_CHARS) {
+    // 优先保留最新内容，截去最旧前缀
+    joined = `…${joined.slice(joined.length - (MAX_SUMMARY_CHARS - 1))}`;
+  }
+  return joined;
+}
+
+export interface PreparedPersonalAgentContext {
+  /** 送入模型的瘦身最近窗口消息（最多 PERSONAL_AGENT_WINDOW_SIZE 条） */
+  apiHistory: ChatMessage[];
+  /** 合并后的滚动早期备忘摘要 */
+  contextSummary: string;
+  /** 已被归并进摘要的早期消息条数 */
+  summarizedCount: number;
+  /** 本次是否新触发了滚动压缩 */
+  didCompact: boolean;
+  /** 窗口内实际携带的原始消息条数 */
+  windowCount: number;
+}
+
+function getMsgDateKey(iso: string): string {
+  if (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(iso)) {
+    return iso.slice(0, 10);
+  }
+  return '';
+}
+
+/**
+ * 构造发送给模型的瘦身历史上下文与增量滚动摘要（无损保留全部 UI 展示记录）
+ */
+export function preparePersonalAgentContext(params: {
+  messages: ReadonlyArray<PersonalAgentMessage>;
+  existingSummary?: string;
+  existingSummarizedCount?: number;
+  forceCompact?: boolean;
+}): PreparedPersonalAgentContext {
+  const {
+    messages,
+    existingSummary = '',
+    existingSummarizedCount = 0,
+    forceCompact = false
+  } = params;
+
+  const total = messages.length;
+  const safePrevCount = Math.max(0, Math.min(existingSummarizedCount, total));
+
+  // 判断是否跨越日期边界且条数已超过窗口大小
+  const oldestUnsummarizedDate =
+    total > safePrevCount ? getMsgDateKey(messages[safePrevCount].createdAt) : '';
+  const latestDate = total > 0 ? getMsgDateKey(messages[total - 1].createdAt) : '';
+  const crossedDayWithOverflow =
+    Boolean(oldestUnsummarizedDate && latestDate && oldestUnsummarizedDate !== latestDate) &&
+    total - safePrevCount > PERSONAL_AGENT_WINDOW_SIZE;
+
+  const shouldCompact =
+    forceCompact ||
+    total > PERSONAL_AGENT_COMPACT_THRESHOLD ||
+    crossedDayWithOverflow;
+
+  let nextSummarizedCount = safePrevCount;
+  let nextSummary = existingSummary.trim();
+  let didCompact = false;
+
+  if (shouldCompact && total > PERSONAL_AGENT_WINDOW_SIZE) {
+    const targetSummarizedCount = Math.max(
+      safePrevCount,
+      total - PERSONAL_AGENT_WINDOW_SIZE
+    );
+    if (targetSummarizedCount > safePrevCount) {
+      const newlyEvicted = messages.slice(safePrevCount, targetSummarizedCount);
+      nextSummary = summarizeEvictedAgentMessages(newlyEvicted, nextSummary);
+      nextSummarizedCount = targetSummarizedCount;
+      didCompact = true;
+    }
+  }
+
+  const windowSlice = messages.slice(
+    Math.max(nextSummarizedCount, total - PERSONAL_AGENT_WINDOW_SIZE)
+  );
+
+  const apiHistory: ChatMessage[] = windowSlice.map((m) => {
+    if (m.role === 'user') {
+      return { role: 'user', content: m.text };
+    }
+    const digest = buildCompactToolDigest(m.toolEvents);
+    const body = digest ? `${digest}\n${m.text}` : m.text;
+    return { role: 'assistant', content: body };
+  });
+
+  return {
+    apiHistory,
+    contextSummary: nextSummary,
+    summarizedCount: nextSummarizedCount,
+    didCompact,
+    windowCount: windowSlice.length
+  };
+}

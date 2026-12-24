@@ -145,16 +145,16 @@
 
 | 指标 | 拆包前（`ad21ee0` / `c292752~1`） | 拆包瘦身后（`d0e3d4e` / `e3da52c`） | Post-Trial v2.1 终版（当前） | 累计变化 |
 | :--- | ---: | ---: | ---: | ---: |
-| 主入口 JS 文件 | `index-BRsUdrGq.js` | `index-BlusYfE6.js` / `index-DGVbtZGu.js` | `index-BdELwd_f.js` | — |
-| 主入口原始体积 | `824.53 kB` | `628.94 kB` / `553.66 kB` | **`574.66 kB`** | **-249.87 kB (-30.3%)** |
-| 主入口 gzip 体积 | `263.71 kB` | `204.97 kB` / `180.78 kB` | **`183.28 kB`** | **-80.43 kB (-30.5%)** |
+| 主入口 JS 文件 | `index-BRsUdrGq.js` | `index-BlusYfE6.js` / `index-DGVbtZGu.js` | `index-C5sVGDcf.js` | — |
+| 主入口原始体积 | `824.53 kB` | `628.94 kB` / `553.66 kB` | **`582.88 kB`** | **-241.65 kB (-29.3%)** |
+| 主入口 gzip 体积 | `263.71 kB` | `204.97 kB` / `180.78 kB` | **`185.77 kB`** | **-77.94 kB (-29.6%)** |
 | `vendor-react`（独立缓存） | 内联在主入口 | `143.08 kB` (gzip `45.84 kB`) | `143.08 kB` (gzip `45.84 kB`) | 独立分包 |
 | `vendor-markdown`（独立缓存） | 内联在主入口 | `135.58 kB` (gzip `42.19 kB`) | `135.58 kB` (gzip `42.19 kB`) | 独立分包 |
 | `vendor-katex` | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | 持平 |
 | `vendor-dexie` | `99.87 kB` (gzip `32.64 kB`) | `99.69 kB` (gzip `32.61 kB`) | `99.69 kB` (gzip `32.61 kB`) | -0.18 kB |
-| PWA Precache 条目 / 体积 | `69 entries` (`4977.15 KiB`) | `72` / `76 entries` (`5091.39 KiB`) | **`76 entries` (`5161.27 KiB`)** | 含 Batch 1–3 全部新特性 |
+| PWA Precache 条目 / 体积 | `69 entries` (`4977.15 KiB`) | `72` / `76 entries` (`5091.39 KiB`) | **`78 entries` (`5261.51 KiB`)** | 含 Batch 1–3 与个人 Agent 全部特性 |
 
-> 注：拆包前构建通过只读临时 `git worktree` 在 `c292752~1` (`ad21ee0`) 实测；合入 `demoScript.ts`（`44.71 kB`）与 `PersonalAgentPane`（`61.20 kB` / gzip `19.05 kB`）按需懒加载后，主入口仍较拆包前净降 **30.3%**（gzip **-30.5%**），全套 `node:test` 单测增至 **`64/64`**。
+> 注：拆包前构建通过只读临时 `git worktree` 在 `c292752~1` (`ad21ee0`) 实测；合入 `demoScript.ts`（`44.71 kB`）与 `PersonalAgentPane`（`71.70 kB` / gzip `22.17 kB`，含每日简报与三层上下文管理）按需懒加载后，主入口仍较拆包前净降 **29.3%**（gzip **-29.6%**），全套 `node:test` 单测增至 **`66/66`**。
 
 ### 4.2 懒加载分包体积表（当前 `vite build` 实测，0 错误 / 0 `Circular chunk` 警告）
 

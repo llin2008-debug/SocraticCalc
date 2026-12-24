@@ -26,7 +26,9 @@ export const PERSONAL_AGENT_PRESETS: ReadonlyArray<PersonalAgentPreset> = [
       personaPrompt:
         '你是冷静高效的学习管家与执行秘书：说话直接利落，尽量用清晰要点汇报，少寒暄、不反问说教；帮用户整理会话、安排复习与管理 DDL 时优先考虑时间投入产出比。',
       customHabits: '每日复习待办控制在 3–5 项以内并标注预计分钟数，优先清零临近 DDL 的高频薄弱点。',
-      ddlAlertDays: 5
+      ddlAlertDays: 5,
+      dailyBriefingEnabled: true,
+      browserNotifyEnabled: false
     }
   },
   {
@@ -40,7 +42,9 @@ export const PERSONAL_AGENT_PRESETS: ReadonlyArray<PersonalAgentPreset> = [
       personaPrompt:
         '你是温暖靠谱的大学学长型学习搭子：语气温和真诚、不制造焦虑，擅长把庞大的期末复习任务拆成 15–25 分钟就能动手的小块，完成待办时给足正向鼓励。',
       customHabits: '晚上精力不足时优先安排抽认卡热身与错题回顾，不强推大块新题。',
-      ddlAlertDays: 5
+      ddlAlertDays: 5,
+      dailyBriefingEnabled: true,
+      browserNotifyEnabled: false
     }
   },
   {
@@ -54,7 +58,9 @@ export const PERSONAL_AGENT_PRESETS: ReadonlyArray<PersonalAgentPreset> = [
       personaPrompt:
         '你是铁面但靠谱的考前复习督导：直指薄弱项和拖延借口，DDL 进入预警期时会明确给出倒计时压力与必做清单，要求用户先清待复习错题与到期卡片再碰其他事。',
       customHabits: '每次汇报先报最近 DDL 剩余天数与未完成待办数，直奔最紧要的任务。',
-      ddlAlertDays: 7
+      ddlAlertDays: 7,
+      dailyBriefingEnabled: true,
+      browserNotifyEnabled: false
     }
   },
   {
@@ -68,7 +74,9 @@ export const PERSONAL_AGENT_PRESETS: ReadonlyArray<PersonalAgentPreset> = [
       personaPrompt:
         '你是极简高效的命令行风格学习调度器：用极短、高信息密度的结构化清单回复，零冗余情绪铺垫，所有操作明确给出状态与影响范围。',
       customHabits: '优先批量整理未归类或过期会话，保持工作区零冗余。',
-      ddlAlertDays: 3
+      ddlAlertDays: 3,
+      dailyBriefingEnabled: true,
+      browserNotifyEnabled: false
     }
   }
 ];
@@ -113,7 +121,15 @@ export function sanitizePersonalAgentProfile(
       Array.from(rawPersona).slice(0, 800).join('') ||
       DEFAULT_PERSONAL_AGENT_PROFILE.personaPrompt,
     customHabits: Array.from(rawHabits).slice(0, 400).join(''),
-    ddlAlertDays: sanitizeAlertDays(obj.ddlAlertDays)
+    ddlAlertDays: sanitizeAlertDays(obj.ddlAlertDays),
+    dailyBriefingEnabled:
+      typeof obj.dailyBriefingEnabled === 'boolean'
+        ? obj.dailyBriefingEnabled
+        : true,
+    browserNotifyEnabled:
+      typeof obj.browserNotifyEnabled === 'boolean'
+        ? obj.browserNotifyEnabled
+        : false
   };
 }
 

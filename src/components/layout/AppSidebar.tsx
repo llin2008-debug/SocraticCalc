@@ -9,6 +9,7 @@ import {
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRightOpen,
   Plus,
   Settings,
   Sparkles,
@@ -27,11 +28,15 @@ import {
   UNCLASSIFIED_SUBJECT_ID,
   UNCLASSIFIED_SUBJECT_META
 } from '../../lib/subjects/subjectStorage';
-import type { ChatSession } from '../chat/chatStorage';
+import {
+  DEFAULT_UNCLASSIFIED_TITLE,
+  type ChatSession
+} from '../chat/chatStorage';
 import { FilterSortPopover } from '../common/FilterSortPopover';
 
 export type AppSidebarTabId =
   | 'home'
+  | 'agent'
   | 'chat'
   | 'notebook'
   | 'rag'
@@ -61,15 +66,13 @@ export interface AppSidebarProps {
   examSets?: ExamSetWithStats[];
   demoMode: boolean;
   personalizationOpen: boolean;
-  personalAgentName?: string;
-  personalAgentBadge?: string;
-  personalAgentOpen?: boolean;
-  hasUrgentDdl?: boolean;
+  personalAgentDrawerOpen?: boolean;
+  personalAgentHasAlert?: boolean;
   onToggleCollapse: () => void;
   onCloseDrawer?: () => void;
   onSelectTab: (tab: AppSidebarTabId) => void;
   onCreateSession: () => void;
-  onTogglePersonalAgent?: () => void;
+  onOpenPersonalAgentDrawer?: () => void;
   onSelectSession: (sessionId: string) => void;
   onToggleArchiveSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
@@ -114,15 +117,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   subjects,
   demoMode,
   personalizationOpen,
-  personalAgentName = 'agent',
-  personalAgentBadge = '✦',
-  personalAgentOpen = false,
-  hasUrgentDdl = false,
+  personalAgentDrawerOpen = false,
+  personalAgentHasAlert = false,
   onToggleCollapse,
   onCloseDrawer,
   onSelectTab,
   onCreateSession,
-  onTogglePersonalAgent,
+  onOpenPersonalAgentDrawer,
   onSelectSession,
   onToggleArchiveSession,
   onDeleteSession,
@@ -151,6 +152,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       if (archivedOnly ? !session.archived : Boolean(session.archived)) {
         return false;
       }
+      // 自动隐藏未曾发送消息的闲置空「新对话」，避免侧栏杂乱（当前正停留在其中时保留可见）
+      const isIdleBlankSession =
+        !archivedOnly &&
+        session.messages.length === 0 &&
+        session.title === DEFAULT_UNCLASSIFIED_TITLE &&
+        !(activeTab === 'chat' && session.id === activeSessionId);
+      if (isIdleBlankSession) {
+        return false;
+      }
       if (selectedSubjectId !== 'all') {
         const meta = resolveSubjectMeta(
           subjects,
@@ -171,7 +181,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       ).getTime();
       return (Number.isNaN(bTime) ? 0 : bTime) - (Number.isNaN(aTime) ? 0 : aTime);
     });
-  }, [archivedOnly, selectedSubjectId, sessions, sortBy, subjects]);
+  }, [activeSessionId, activeTab, archivedOnly, selectedSubjectId, sessions, sortBy, subjects]);
 
   const groupedSessions = useMemo(() => {
     if (groupBy === 'none') {
@@ -381,66 +391,98 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           </div>
         )}
 
-        {/* 全局唯一「+ 新建对话」+「✦ 个人管家」同高轻双键（零增加侧栏高度） */}
-        <div
-          className={
+        {/* 全局唯一「+ 新建对话」完整按钮（恢复清爽单键，Agent 已升格为一级菜单） */}
+        <button
+          type="button"
+          data-sidebar-new-chat="true"
+          onClick={onCreateSession}
+          title="新建对话"
+          aria-label="新建对话"
+          className={`flex items-center rounded-xl border border-border bg-canvas/85 font-medium text-ink shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-accent/35 hover:bg-canvas ${
             isCollapsed
-              ? 'flex flex-col items-center gap-1.5'
-              : 'flex items-center gap-1.5'
-          }
+              ? 'mx-auto h-9 w-9 justify-center p-0'
+              : 'w-full justify-start gap-2 px-2.5 py-2 text-xs'
+          }`}
         >
-          <button
-            type="button"
-            data-sidebar-new-chat="true"
-            onClick={onCreateSession}
-            title="新建对话"
-            aria-label="新建对话"
-            className={`flex items-center rounded-xl border border-border bg-canvas/85 font-medium text-ink shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-accent/35 hover:bg-canvas ${
-              isCollapsed
-                ? 'h-9 w-9 justify-center p-0'
-                : 'min-w-0 flex-1 justify-start gap-2 px-2.5 py-2 text-xs'
-            }`}
-          >
-            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-              <Plus className="h-3.5 w-3.5" />
-            </span>
-            {!isCollapsed && <span className="truncate">新建对话</span>}
-          </button>
+          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+            <Plus className="h-3.5 w-3.5" />
+          </span>
+          {!isCollapsed && <span className="truncate">新建对话</span>}
+        </button>
 
-          {onTogglePersonalAgent && (
-            <button
-              type="button"
-              data-personal-agent-trigger="true"
-              onClick={onTogglePersonalAgent}
-              title={`呼出个人学习管家「${personalAgentName}」（Ctrl+K）`}
-              aria-label={`呼出个人学习管家 ${personalAgentName}`}
-              aria-pressed={personalAgentOpen}
-              className={`relative inline-flex shrink-0 items-center justify-center rounded-xl border text-xs font-semibold transition-all ${
-                isCollapsed ? 'h-9 w-9' : 'h-[38px] w-[38px]'
-              } ${
-                personalAgentOpen
-                  ? 'border-accent/50 bg-accent-soft text-accent shadow-sm'
-                  : 'border-border bg-canvas/85 text-accent shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-accent/35 hover:bg-canvas'
-              }`}
-            >
-              <span aria-hidden="true">{personalAgentBadge}</span>
-              {hasUrgentDdl && !personalAgentOpen && (
-                <span
-                  data-urgent-ddl-dot="true"
-                  aria-hidden="true"
-                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-rose-500"
-                />
-              )}
-            </button>
-          )}
-        </div>
-
-        {/* 主功能导航（7 个一级入口直接平铺并列，无折叠分组与中间分割线） */}
+        {/* 主功能导航（7 个一级入口平铺并列；Agent 行支持直进双栏工作台 + 悬浮右侧抽屉快捷钮） */}
         <nav aria-label="主功能导航" data-sidebar-flat-nav="true" className="space-y-0.5">
           {visibleTabs.map((tab) => {
             const Icon = tab.icon;
+            const isAgentTab = tab.id === 'agent';
             const isActive = activeTab === tab.id;
             const hasBadge = Boolean(tab.badgeCount && tab.badgeCount > 0);
+            const showAgentDot =
+              isAgentTab &&
+              personalAgentHasAlert &&
+              !isActive &&
+              !personalAgentDrawerOpen;
+            const showAgentDrawerBtn =
+              isAgentTab &&
+              !isCollapsed &&
+              !isActive &&
+              Boolean(onOpenPersonalAgentDrawer);
+
+            if (showAgentDrawerBtn) {
+              return (
+                <div key={tab.id} className="group relative flex items-center">
+                  <button
+                    type="button"
+                    data-nav-tab={tab.id}
+                    title={tab.description}
+                    aria-label={tab.label}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => onSelectTab(tab.id)}
+                    className={`relative flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs transition-all ${
+                      personalAgentDrawerOpen
+                        ? 'bg-canvas/80 pr-8 font-semibold text-ink ring-1 ring-ink/[0.06]'
+                        : 'font-medium text-ink/75 hover:bg-canvas/60 hover:text-ink group-hover:pr-8'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          personalAgentDrawerOpen ? 'text-accent' : 'text-muted'
+                        }`}
+                      />
+                      <span className="truncate">{tab.label}</span>
+                    </span>
+                    {showAgentDot && (
+                      <span
+                        data-agent-alert-dot="true"
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-500 transition-opacity group-hover:opacity-0"
+                      />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-agent-drawer-btn="true"
+                    title="右侧抽屉打开 (Ctrl+K)"
+                    aria-label="在右侧抽屉打开 Agent"
+                    aria-pressed={personalAgentDrawerOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenPersonalAgentDrawer?.();
+                    }}
+                    className={`absolute right-1 inline-flex h-6 w-6 items-center justify-center rounded-lg transition-all ${
+                      personalAgentDrawerOpen
+                        ? 'bg-accent-soft text-accent opacity-100'
+                        : 'text-muted opacity-0 hover:bg-canvas hover:text-accent focus:opacity-100 group-hover:opacity-100'
+                    }`}
+                  >
+                    <PanelRightOpen className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            }
+
             return (
               <button
                 key={tab.id}
@@ -484,6 +526,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                     >
                       {(tab.badgeCount ?? 0) > 99 ? '99+' : tab.badgeCount}
                     </span>
+                  ) : showAgentDot ? (
+                    <span
+                      data-agent-alert-dot="true"
+                      aria-hidden="true"
+                      className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-rose-500"
+                    />
                   ) : null
                 ) : (
                   <span className="flex shrink-0 items-center gap-1.5">
@@ -494,6 +542,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                       >
                         {(tab.badgeCount ?? 0) > 99 ? '99+' : tab.badgeCount}
                       </span>
+                    )}
+                    {showAgentDot && (
+                      <span
+                        data-agent-alert-dot="true"
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-rose-500"
+                      />
                     )}
                     {isActive && (
                       <span

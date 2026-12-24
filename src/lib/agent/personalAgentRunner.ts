@@ -16,9 +16,12 @@ import type { AppSettings } from '../../types/settings';
 import {
   addDaysToDateKey,
   getLocalDateKey,
-  loadStudyPlan
+  loadPersonalAgentMeta,
+  loadStudyPlan,
+  savePersonalAgentMeta
 } from '../db/studyPlanRepo';
 import { buildPersonalAgentSystemPrompt } from '../prompts/personalAgent';
+import { preparePersonalAgentContext } from './personalAgentContext';
 import {
   executePersonalAgentTool,
   PERSONAL_AGENT_TOOLS,
@@ -224,6 +227,20 @@ export async function runPersonalAgentTurn(
     onEventsUpdate
   } = params;
 
+  const meta = await loadPersonalAgentMeta();
+  const prepared = preparePersonalAgentContext({
+    messages: history,
+    existingSummary: meta.contextSummary,
+    existingSummarizedCount: meta.summarizedCount
+  });
+  if (prepared.didCompact) {
+    await savePersonalAgentMeta({
+      ...meta,
+      contextSummary: prepared.contextSummary,
+      summarizedCount: prepared.summarizedCount
+    });
+  }
+
   if (settings.modelConfig.demoMode || !settings.modelConfig.apiKey.trim()) {
     return runDemoPersonalAgentTurn(params);
   }
@@ -232,17 +249,13 @@ export async function runPersonalAgentTurn(
   const systemPrompt = buildPersonalAgentSystemPrompt({
     profile,
     pageContext: bridge.getPageContext(),
-    studyPlan
+    studyPlan,
+    contextSummary: prepared.contextSummary
   });
-
-  const recentHistory: ChatMessage[] = history.slice(-14).map((m) => ({
-    role: m.role,
-    content: m.text
-  }));
 
   let messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt },
-    ...recentHistory,
+    ...prepared.apiHistory,
     { role: 'user', content: userInput }
   ];
 

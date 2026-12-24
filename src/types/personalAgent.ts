@@ -23,6 +23,10 @@ export interface PersonalAgentProfile {
   customHabits: string;
   /** DDL 紧急提醒提前天数（3 / 5 / 7） */
   ddlAlertDays: 3 | 5 | 7;
+  /** 每日首次打开应用自动写入 0 Token 学习简报（可随时关闭） */
+  dailyBriefingEnabled: boolean;
+  /** 可选浏览器桌面通知提醒（默认关闭，需用户主动授权） */
+  browserNotifyEnabled: boolean;
 }
 
 export interface PersonalAgentPreset {
@@ -49,6 +53,7 @@ export interface StudyDeadlineItem {
 
 export type StudyTodoLinkedTab =
   | 'home'
+  | 'agent'
   | 'chat'
   | 'notebook'
   | 'rag'
@@ -167,12 +172,28 @@ export interface PersonalAgentToolEvent {
   };
 }
 
+export interface PersonalAgentBriefingMeta {
+  dateKey: string;
+  carryOverCount: number;
+  carriedOver?: boolean;
+}
+
+export interface PersonalAgentThreadMeta {
+  lastBriefingDate?: string;
+  unreadBriefing: boolean;
+  contextSummary: string;
+  summarizedCount: number;
+  updatedAt: string;
+}
+
 export interface PersonalAgentMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   agentName?: string;
   agentBadge?: string;
+  isBriefing?: boolean;
+  briefingMeta?: PersonalAgentBriefingMeta;
   toolEvents?: PersonalAgentToolEvent[];
   createdAt: string;
 }

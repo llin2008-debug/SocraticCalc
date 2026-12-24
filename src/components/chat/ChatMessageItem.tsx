@@ -12,6 +12,7 @@ import {
   Copy,
   Layers,
   Lightbulb,
+  ListTodo,
   Loader2,
   Pencil,
   Play,
@@ -224,6 +225,7 @@ export interface ChatMessageItemProps {
   onCopyMessage: (msg: StoredChatMessage) => void;
   onManualCollectMessage: (msg: StoredChatMessage) => void;
   onCreateFlashcard?: (msg: StoredChatMessage) => void;
+  onAddMessageToTodo?: (msg: StoredChatMessage) => void;
   onRegenerateAssistantMessage?: (msg: StoredChatMessage) => void;
   onContinueInterruptedMessage?: (msg: StoredChatMessage) => void;
   onUnlockFullSolution?: () => void;
@@ -268,6 +270,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     onCopyMessage,
     onManualCollectMessage,
     onCreateFlashcard,
+    onAddMessageToTodo,
     onRegenerateAssistantMessage,
     onContinueInterruptedMessage,
     onUnlockFullSolution,
@@ -837,6 +840,19 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                 </>
               )}
             </button>
+
+            {onAddMessageToTodo && (
+              <button
+                type="button"
+                data-add-msg-todo-btn="true"
+                onClick={() => onAddMessageToTodo(msg)}
+                title="将本题/要点加入今日复习待办"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+              >
+                <ListTodo className="h-3.5 w-3.5 shrink-0" />
+                <span>加待办</span>
+              </button>
+            )}
 
             {canUnlockFullSolution && onUnlockFullSolution && (
               <button

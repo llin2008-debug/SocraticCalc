@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   ArrowUp,
+  Bell,
   CalendarClock,
   Check,
   CheckCircle2,
@@ -12,12 +13,18 @@ import {
   Minimize2,
   Plus,
   RotateCcw,
+  Shrink,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Trash2,
   Undo2,
   X
 } from 'lucide-react';
+import {
+  PERSONAL_AGENT_WINDOW_SIZE,
+  preparePersonalAgentContext
+} from '../../lib/agent/personalAgentContext';
 import {
   PERSONAL_AGENT_PRESETS,
   savePersonalAgentProfile
@@ -30,11 +37,15 @@ import {
 } from '../../lib/agent/personalAgentTools';
 import {
   addDaysToDateKey,
+  carryOverUnfinishedTodos,
   clearPersonalAgentThread,
   computeDaysUntilDeadline,
   getLocalDateKey,
+  loadPersonalAgentMeta,
   loadPersonalAgentThread,
   loadStudyPlan,
+  markPersonalAgentBriefingRead,
+  savePersonalAgentMeta,
   savePersonalAgentThread,
   saveStudyPlan,
   sortActiveDeadlines
@@ -45,6 +56,7 @@ import type {
   PersonalAgentMessage,
   PersonalAgentProfile,
   PersonalAgentStyle,
+  PersonalAgentThreadMeta,
   PersonalAgentToolEvent,
   StudyDeadlineItem,
   StudyPlanData
@@ -55,11 +67,13 @@ import { MathMarkdown } from '../common/MathMarkdown';
 export interface PersonalAgentPaneProps {
   open: boolean;
   expanded: boolean;
+  isPageView?: boolean;
   profile: PersonalAgentProfile;
   settings: AppSettings;
   bridge: PersonalAgentHostBridge;
   planRevision: number;
   onProfileChange: (next: PersonalAgentProfile) => void;
+  onBriefingRead?: () => void;
   onToggleExpanded: () => void;
   onClose: () => void;
 }
@@ -120,18 +134,47 @@ function formatCountdownBadge(daysLeft: number | null): {
   };
 }
 
+function getMessageDateKey(iso: string): string {
+  const dt = new Date(iso);
+  if (!Number.isNaN(dt.getTime())) {
+    return getLocalDateKey(dt);
+  }
+  return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : getLocalDateKey();
+}
+
+function formatDateDividerLabel(dateKey: string, todayKey: string): string {
+  if (dateKey === todayKey) return '今天';
+  if (dateKey === addDaysToDateKey(todayKey, -1)) return '昨天';
+  const match = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return dateKey;
+  const [, year, month, day] = match;
+  if (todayKey.startsWith(year)) {
+    return `${Number(month)}月${Number(day)}日`;
+  }
+  return `${year}年${Number(month)}月${Number(day)}日`;
+}
+
 export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   open,
   expanded,
+  isPageView = false,
   profile,
   settings,
   bridge,
   planRevision,
   onProfileChange,
+  onBriefingRead,
   onToggleExpanded,
   onClose
 }) => {
+  const effectiveExpanded = isPageView || expanded;
   const [messages, setMessages] = useState<PersonalAgentMessage[]>([]);
+  const [threadMeta, setThreadMeta] = useState<PersonalAgentThreadMeta>({
+    unreadBriefing: false,
+    contextSummary: '',
+    summarizedCount: 0,
+    updatedAt: ''
+  });
   const [threadHydrated, setThreadHydrated] = useState(false);
   const [studyPlan, setStudyPlan] = useState<StudyPlanData>({
     deadlines: [],
@@ -145,6 +188,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileDraft, setProfileDraft] = useState<PersonalAgentProfile>(profile);
   const [profileSavedTip, setProfileSavedTip] = useState(false);
+  const [notifyHint, setNotifyHint] = useState('');
+  const [compactTip, setCompactTip] = useState('');
 
   // 全屏工作台左侧手动快捷新增 DDL / 待办表单状态
   const [newDdlOpen, setNewDdlOpen] = useState(false);
@@ -166,34 +211,57 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   }, [profile]);
 
   const refreshPlan = useCallback(async () => {
-    const loaded = await loadStudyPlan();
-    setStudyPlan(loaded);
+    const [loadedPlan, loadedMeta] = await Promise.all([
+      loadStudyPlan(),
+      loadPersonalAgentMeta()
+    ]);
+    setStudyPlan(loadedPlan);
+    setThreadMeta(loadedMeta);
   }, []);
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    void Promise.all([loadPersonalAgentThread(), loadStudyPlan()]).then(
-      ([loadedThread, loadedPlan]) => {
-        if (cancelled) return;
-        setMessages(loadedThread);
-        setStudyPlan(loadedPlan);
-        setThreadHydrated(true);
+    void Promise.all([
+      loadPersonalAgentThread(),
+      loadStudyPlan(),
+      loadPersonalAgentMeta()
+    ]).then(([loadedThread, loadedPlan, loadedMeta]) => {
+      if (cancelled) return;
+      setMessages(loadedThread);
+      setStudyPlan(loadedPlan);
+      setThreadMeta(loadedMeta);
+      setThreadHydrated(true);
+      if (loadedMeta.unreadBriefing) {
+        void markPersonalAgentBriefingRead().then(() => {
+          if (!cancelled) {
+            setThreadMeta((prev) => ({ ...prev, unreadBriefing: false }));
+            onBriefingRead?.();
+          }
+        });
       }
-    );
+    });
     window.requestAnimationFrame(() => {
       inputRef.current?.focus({ preventScroll: true });
     });
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, onBriefingRead]);
 
   useEffect(() => {
     if (open) {
-      void refreshPlan();
+      void Promise.all([
+        loadPersonalAgentThread(),
+        loadStudyPlan(),
+        loadPersonalAgentMeta()
+      ]).then(([loadedThread, loadedPlan, loadedMeta]) => {
+        setMessages(loadedThread);
+        setStudyPlan(loadedPlan);
+        setThreadMeta(loadedMeta);
+      });
     }
-  }, [open, planRevision, refreshPlan]);
+  }, [open, planRevision]);
 
   useEffect(() => {
     if (!open) return;
@@ -206,14 +274,14 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       if (e.key === 'Escape' && !e.defaultPrevented) {
         if (settingsOpen) {
           setSettingsOpen(false);
-        } else {
+        } else if (!isPageView) {
           onClose();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose, settingsOpen]);
+  }, [open, onClose, settingsOpen, isPageView]);
 
   useEffect(() => {
     return () => {
@@ -374,6 +442,90 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     if (isSending) return;
     await clearPersonalAgentThread();
     setMessages([]);
+    setThreadMeta((prev) => ({
+      ...prev,
+      unreadBriefing: false,
+      contextSummary: '',
+      summarizedCount: 0
+    }));
+  };
+
+  const handleCompactNow = async () => {
+    const prepared = preparePersonalAgentContext({
+      messages,
+      existingSummary: threadMeta.contextSummary,
+      existingSummarizedCount: threadMeta.summarizedCount,
+      forceCompact: true
+    });
+    if (!prepared.didCompact) {
+      setCompactTip('当前对话均已在最近 10 条窗口内，无需压缩');
+      window.setTimeout(() => setCompactTip(''), 2200);
+      return;
+    }
+    const saved = await savePersonalAgentMeta({
+      ...threadMeta,
+      contextSummary: prepared.contextSummary,
+      summarizedCount: prepared.summarizedCount
+    });
+    setThreadMeta(saved);
+    setCompactTip(`已将较早记录压缩为 ${prepared.contextSummary.length} 字备忘摘要`);
+    window.setTimeout(() => setCompactTip(''), 2400);
+  };
+
+  const handleCarryOverFromBriefing = async (msgId: string) => {
+    const moved = await carryOverUnfinishedTodos(todayKey);
+    const nextMsgs = messages.map((m) =>
+      m.id === msgId && m.briefingMeta
+        ? {
+            ...m,
+            briefingMeta: { ...m.briefingMeta, carriedOver: true }
+          }
+        : m
+    );
+    await persistMessages(nextMsgs);
+    await refreshPlan();
+    bridge.onDataMutated();
+    if (moved > 0) {
+      const ackMsg: PersonalAgentMessage = {
+        id: `pa_carry_${Date.now()}`,
+        role: 'assistant',
+        text: `已将 ${moved} 项昨日未完待办顺延到今天（可在左侧「今日复习待办」查看与勾选）。`,
+        agentName: profile.name,
+        agentBadge: profile.badge,
+        createdAt: new Date().toISOString()
+      };
+      await persistMessages([...nextMsgs, ackMsg]);
+    }
+  };
+
+  const handleToggleBrowserNotify = async () => {
+    setNotifyHint('');
+    if (profileDraft.browserNotifyEnabled) {
+      setProfileDraft((prev) => ({ ...prev, browserNotifyEnabled: false }));
+      return;
+    }
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotifyHint('当前浏览器不支持系统桌面通知，应用内简报仍会正常推送。');
+      return;
+    }
+    if (window.Notification.permission === 'granted') {
+      setProfileDraft((prev) => ({ ...prev, browserNotifyEnabled: true }));
+      return;
+    }
+    if (window.Notification.permission === 'denied') {
+      setNotifyHint('浏览器已拒绝通知权限，请在地址栏权限设置中开启。');
+      return;
+    }
+    try {
+      const perm = await window.Notification.requestPermission();
+      if (perm === 'granted') {
+        setProfileDraft((prev) => ({ ...prev, browserNotifyEnabled: true }));
+      } else {
+        setNotifyHint('未授予桌面通知权限，应用内简报仍会正常显示。');
+      }
+    } catch {
+      setNotifyHint('请求通知权限失败，应用内简报仍会正常显示。');
+    }
   };
 
   const handleSaveProfile = () => {
@@ -590,7 +742,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const renderPlanSidebar = () => (
     <aside
       data-personal-agent-plan-column="true"
-      className="flex min-h-0 flex-col gap-5 overflow-y-auto border-b border-ink/[0.06] bg-surface/25 p-4 lg:w-[340px] lg:shrink-0 lg:border-b-0 lg:border-r"
+      className="flex max-h-[38%] min-h-0 flex-col gap-5 overflow-y-auto border-b border-ink/[0.06] bg-surface/25 p-4 lg:max-h-none lg:w-[340px] lg:shrink-0 lg:border-b-0 lg:border-r"
     >
       {/* DDL 倒计时板块 */}
       <section className="space-y-2.5">
@@ -1000,6 +1152,116 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         />
       </label>
 
+      {/* 每日推送设置（0 Token 简报 + 可选桌面通知） */}
+      <div className="space-y-2 border-t border-ink/[0.06] pt-3">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink">
+          <Bell className="h-3.5 w-3.5 text-accent" />
+          <span>每日推送提醒</span>
+        </div>
+
+        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl bg-surface/50 px-3 py-2">
+          <div className="min-w-0">
+            <p className="font-medium text-ink">每日首次打开自动推送简报</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
+              纯本地 0 Token 生成，汇总临近 DDL、到期抽认卡与昨日未完待办
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            data-agent-daily-briefing-toggle="true"
+            checked={profileDraft.dailyBriefingEnabled}
+            onChange={(e) =>
+              setProfileDraft((prev) => ({
+                ...prev,
+                dailyBriefingEnabled: e.target.checked
+              }))
+            }
+            className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-accent"
+          />
+        </label>
+
+        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl bg-surface/50 px-3 py-2">
+          <div className="min-w-0">
+            <p className="font-medium text-ink">同步发送浏览器桌面通知</p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
+              默认关闭；开启后仅在当日首次打开有提醒内容时轻弹一次
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            data-agent-browser-notify-toggle="true"
+            checked={profileDraft.browserNotifyEnabled}
+            onChange={() => void handleToggleBrowserNotify()}
+            className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-accent"
+          />
+        </label>
+        {notifyHint && (
+          <p className="px-1 text-[10px] text-amber-700 dark:text-amber-300">
+            {notifyHint}
+          </p>
+        )}
+      </div>
+
+      {/* 三层上下文长度透明管理 */}
+      <div
+        data-agent-context-section="true"
+        className="space-y-2 border-t border-ink/[0.06] pt-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold text-ink">
+            上下文管理（三层防膨胀）
+          </span>
+          <span className="tabular-nums text-[10px] text-muted">
+            窗口 {Math.min(Math.max(0, messages.length - threadMeta.summarizedCount), PERSONAL_AGENT_WINDOW_SIZE)}/{PERSONAL_AGENT_WINDOW_SIZE} 条
+            {threadMeta.contextSummary
+              ? ` · 摘要 ${threadMeta.contextSummary.length} 字`
+              : ''}
+          </span>
+        </div>
+
+        <p className="text-[10px] leading-relaxed text-muted">
+          每轮自动注入实时 DDL/待办/会话快照，仅携带最近 {PERSONAL_AGENT_WINDOW_SIZE} 条瘦身对话；超 16 条或跨天会自动把早期对话压缩为备忘摘要，不丢上下文也不烧 Token。
+        </p>
+
+        {threadMeta.contextSummary && (
+          <div className="rounded-xl bg-surface/55 px-2.5 py-2 text-[10px] leading-relaxed text-muted">
+            <span className="font-medium text-ink">当前早期备忘摘要：</span>
+            {threadMeta.contextSummary}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-agent-compact-now-btn="true"
+            onClick={() => void handleCompactNow()}
+            disabled={messages.length <= PERSONAL_AGENT_WINDOW_SIZE}
+            className="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <Shrink className="h-3 w-3 text-accent" />
+            <span>立即压缩早期记录</span>
+          </button>
+          <button
+            type="button"
+            data-agent-new-day-btn="true"
+            onClick={() => void handleClearThread()}
+            disabled={messages.length === 0 || isSending}
+            className="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:border-rose-500/35 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span>开启新一天（清空对话）</span>
+          </button>
+        </div>
+        <p className="text-[10px] text-muted/80">
+          「开启新一天」仅清空本栏聊天上下文，DDL、今日待办、人格与长期记忆全部保留。
+        </p>
+        {compactTip && (
+          <p className="text-[10px] font-medium text-[var(--success)]">
+            {compactTip}
+          </p>
+        )}
+      </div>
+
       <div className="flex items-center justify-between border-t border-ink/[0.06] pt-3">
         <span className="text-[11px] text-muted">
           L3 删数据确认与密钥隔离恒生效
@@ -1019,7 +1281,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const innerChatColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {/* 抽屉模式下的紧凑 DDL/待办单行摘要条 */}
-      {!expanded && (activeDeadlines.length > 0 || todayTodos.length > 0) && (
+      {!effectiveExpanded && (activeDeadlines.length > 0 || todayTodos.length > 0) && (
         <button
           type="button"
           onClick={onToggleExpanded}
@@ -1080,31 +1342,99 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               </div>
             ) : (
               <>
-                {messages.map((msg) =>
-                  msg.role === 'user' ? (
-                    <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[85%] rounded-2xl bg-surface/90 px-3.5 py-2.5 text-xs leading-relaxed text-ink sm:text-[13px]">
-                        {msg.text}
-                      </div>
-                    </div>
-                  ) : (
-                    <div key={msg.id} className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
-                        <span className="text-accent">
-                          {msg.agentBadge || profile.badge}
-                        </span>
-                        <span>{msg.agentName || profile.name}</span>
-                      </div>
-                      {msg.toolEvents &&
-                        msg.toolEvents.length > 0 &&
-                        renderToolEvents(msg.toolEvents, msg.id)}
-                      <MathMarkdown
-                        content={msg.text}
-                        className="text-[13px] leading-relaxed text-ink sm:text-sm"
-                      />
-                    </div>
-                  )
-                )}
+                {messages.map((msg, idx) => {
+                  const dateKey = getMessageDateKey(msg.createdAt);
+                  const prevDateKey =
+                    idx > 0 ? getMessageDateKey(messages[idx - 1].createdAt) : '';
+                  const showDateDivider = idx === 0 || dateKey !== prevDateKey;
+
+                  return (
+                    <React.Fragment key={msg.id}>
+                      {showDateDivider && (
+                        <div
+                          data-agent-date-divider={dateKey}
+                          className="flex items-center gap-3 py-1"
+                        >
+                          <div className="h-px flex-1 bg-ink/[0.06]" />
+                          <span className="tabular-nums text-[10px] font-medium text-muted/75">
+                            {formatDateDividerLabel(dateKey, todayKey)}
+                          </span>
+                          <div className="h-px flex-1 bg-ink/[0.06]" />
+                        </div>
+                      )}
+
+                      {msg.role === 'user' ? (
+                        <div className="flex justify-end">
+                          <div className="max-w-[85%] rounded-2xl bg-surface/90 px-3.5 py-2.5 text-xs leading-relaxed text-ink sm:text-[13px]">
+                            {msg.text}
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          data-agent-briefing-msg={msg.isBriefing ? 'true' : undefined}
+                          className={`min-w-0 space-y-1.5 ${
+                            msg.isBriefing
+                              ? 'rounded-2xl border border-ink/[0.07] bg-surface/40 px-3.5 py-3'
+                              : ''
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
+                            <span className="text-accent">
+                              {msg.agentBadge || profile.badge}
+                            </span>
+                            <span>{msg.agentName || profile.name}</span>
+                            {msg.isBriefing && (
+                              <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                                每日简报 · 0 Token
+                              </span>
+                            )}
+                          </div>
+                          {msg.toolEvents &&
+                            msg.toolEvents.length > 0 &&
+                            renderToolEvents(msg.toolEvents, msg.id)}
+                          <MathMarkdown
+                            content={msg.text}
+                            className="text-[13px] leading-relaxed text-ink sm:text-sm"
+                          />
+                          {msg.isBriefing && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              {msg.briefingMeta &&
+                                msg.briefingMeta.carryOverCount > 0 &&
+                                !msg.briefingMeta.carriedOver && (
+                                  <button
+                                    type="button"
+                                    data-briefing-carry-over="true"
+                                    onClick={() =>
+                                      void handleCarryOverFromBriefing(msg.id)
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent-soft px-2.5 py-1 text-[11px] font-medium text-accent transition-colors hover:bg-accent/15"
+                                  >
+                                    <span>
+                                      顺延昨日未完待办（{msg.briefingMeta.carryOverCount}）
+                                    </span>
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                data-briefing-detail-plan="true"
+                                disabled={isSending}
+                                onClick={() =>
+                                  void handleSend(
+                                    '请结合今天的简报和 DDL 倒计时，帮我细化一份今日复习待办计划。'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-full bg-canvas px-2.5 py-1 text-[11px] font-medium text-ink/80 shadow-xs ring-1 ring-ink/10 transition-colors hover:text-accent disabled:opacity-50"
+                              >
+                                <Sparkles className="h-3 w-3 text-accent" />
+                                <span>让 {profile.name} 细化今日计划</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
 
                 {isSending && (
                   <div className="min-w-0 space-y-1">
@@ -1177,7 +1507,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const shellContent = (
     <div
       data-personal-agent-pane="true"
-      data-personal-agent-expanded={expanded ? 'true' : 'false'}
+      data-personal-agent-expanded={effectiveExpanded ? 'true' : 'false'}
+      data-personal-agent-page-view={isPageView ? 'true' : 'false'}
       className="flex h-full min-h-0 flex-col bg-canvas text-ink"
     >
       {/* 极简顶栏（同源 CanvasSplitPane 风格） */}
@@ -1201,7 +1532,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               )}
             </div>
             <p className="truncate text-[11px] text-muted">
-              个人学习管家 · Ctrl+K
+              个人学习管家 · Ctrl+K 随时呼出抽屉
             </p>
           </div>
         </div>
@@ -1210,8 +1541,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           <button
             type="button"
             data-personal-agent-settings-btn="true"
-            title="自定义助理名字与人格"
-            aria-label="自定义助理名字与人格"
+            title="人格、每日推送与上下文设置"
+            aria-label="人格、每日推送与上下文设置"
             onClick={() => setSettingsOpen((prev) => !prev)}
             className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
               settingsOpen
@@ -1225,8 +1556,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           {messages.length > 0 && !settingsOpen && (
             <button
               type="button"
-              title="开启新一天（清空当前管家对话上下文）"
-              aria-label="清空管家对话上下文"
+              title="开启新一天（仅清空对话，保留 DDL、待办、人格与长期记忆）"
+              aria-label="开启新一天"
               onClick={() => void handleClearThread()}
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink"
             >
@@ -1237,45 +1568,47 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           <button
             type="button"
             data-personal-agent-expand-btn="true"
-            title={expanded ? '收起为右侧抽屉' : '展开为全屏双栏工作台'}
-            aria-label={expanded ? '收起为右侧抽屉' : '展开为全屏双栏工作台'}
+            title={effectiveExpanded ? '收起为右侧抽屉' : '展开为全屏双栏工作台'}
+            aria-label={effectiveExpanded ? '收起为右侧抽屉' : '展开为全屏双栏工作台'}
             onClick={onToggleExpanded}
             className="hidden h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink lg:inline-flex"
           >
-            {expanded ? (
+            {effectiveExpanded ? (
               <Minimize2 className="h-4 w-4" />
             ) : (
               <Maximize2 className="h-4 w-4" />
             )}
           </button>
 
-          <button
-            type="button"
-            data-personal-agent-close-btn="true"
-            title="关闭个人管家"
-            aria-label="关闭个人管家"
-            onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          {!isPageView && (
+            <button
+              type="button"
+              data-personal-agent-close-btn="true"
+              title="关闭个人管家抽屉"
+              aria-label="关闭个人管家抽屉"
+              onClick={onClose}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
 
       {/* 主体：抽屉单列 或 全屏双栏（左 DDL/待办 + 右对话） */}
       <div
         className={`flex min-h-0 flex-1 overflow-hidden ${
-          expanded ? 'flex-col lg:flex-row' : 'flex-col'
+          effectiveExpanded ? 'flex-col lg:flex-row' : 'flex-col'
         }`}
       >
-        {expanded && renderPlanSidebar()}
+        {effectiveExpanded && renderPlanSidebar()}
         {innerChatColumn}
       </div>
     </div>
   );
 
-  // 全屏展开态：占满整个 Inset Canvas 区域
-  if (expanded) {
+  // 全屏展开态或独立 Agent 页面视图：占满整个 Inset Canvas 区域
+  if (effectiveExpanded) {
     return (
       <div
         role="region"

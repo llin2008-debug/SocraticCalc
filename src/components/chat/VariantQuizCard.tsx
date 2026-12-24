@@ -104,28 +104,26 @@ const VariantQuizCardInner: React.FC<VariantQuizCardProps> = ({
   return (
     <section
       aria-label="变式单选题交互卡片"
-      className="min-w-0 w-full rounded-2xl border border-ink/10 bg-surface/60 p-3.5 shadow-sm sm:p-4"
+      className="min-w-0 w-full rounded-2xl border border-border/80 bg-surface/35 p-4 sm:p-5"
     >
       {/* 顶部标题与考点标签 */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-            <ClipboardCheck className="h-4 w-4" />
+          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+            <ClipboardCheck className="h-3.5 w-3.5" />
           </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent ring-1 ring-inset ring-accent/25">
-                变式检测
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+              变式检测
+            </span>
+            {isDemo && (
+              <span className="rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success)]">
+                演示题
               </span>
-              {isDemo && (
-                <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                  演示题
-                </span>
-              )}
-              <h3 className="text-xs font-semibold text-ink sm:text-sm">
-                {quiz.topic}
-              </h3>
-            </div>
+            )}
+            <h3 className="text-xs font-semibold text-ink sm:text-sm">
+              {quiz.topic}
+            </h3>
           </div>
         </div>
 
@@ -134,50 +132,50 @@ const VariantQuizCardInner: React.FC<VariantQuizCardProps> = ({
             {quiz.tags.map((tag) => (
               <span
                 key={tag}
-                className="rounded-lg bg-canvas px-2 py-0.5 text-[11px] font-medium text-muted ring-1 ring-inset ring-ink/10"
+                className="rounded-md bg-canvas/85 px-2 py-0.5 text-[11px] font-medium text-muted"
               >
-                {tag}
+                #{tag}
               </span>
             ))}
           </div>
         )}
       </div>
 
-      {/* 题干区（支持行内公式与宽矩阵横向滚动） */}
-      <div className="mt-3 min-w-0 max-w-full rounded-xl border border-ink/10 bg-canvas/85 px-3 py-2.5">
+      {/* 题干区（去多余嵌套边框，直接落于卡片画布） */}
+      <div className="mt-3 min-w-0 max-w-full rounded-xl bg-canvas/90 px-3.5 py-2.5">
         <MathMarkdown
           content={quiz.question}
           className="leading-7 text-ink"
         />
       </div>
 
-      {/* A/B/C/D 选项列表（使用 role="button" 兼容块级公式滚动且立即锁定防连点） */}
+      {/* A/B/C/D 选项列表 */}
       <div className="mt-3 space-y-2" role="group" aria-label="单选题选项">
         {QUIZ_OPTION_KEYS.map((key) => {
           const isChosen = selectedOption === key;
           const isRightOption = key === quiz.correctOption;
 
           let cardClass =
-            'border-ink/15 bg-canvas hover:border-accent/45 hover:bg-accent-soft/35 cursor-pointer';
+            'border-border/80 bg-canvas hover:border-accent/45 hover:bg-accent-soft/25 cursor-pointer';
           let badgeClass = 'bg-surface text-ink/80';
 
           if (isAnswered) {
             if (isRightOption) {
               cardClass =
-                'border-emerald-500/60 bg-emerald-500/10 ring-1 ring-emerald-500/25 cursor-default';
-              badgeClass = 'bg-emerald-600 text-white';
+                'border-[var(--success-border)] bg-[var(--success-soft)] cursor-default';
+              badgeClass = 'bg-[var(--success)] text-white';
             } else if (isChosen) {
               cardClass =
-                'border-rose-500/60 bg-rose-500/10 ring-1 ring-rose-500/25 cursor-default';
-              badgeClass = 'bg-rose-600 text-white';
+                'border-rose-500/35 bg-rose-500/[0.08] cursor-default';
+              badgeClass = 'bg-rose-600/85 text-white';
             } else {
               cardClass =
-                'border-ink/10 bg-surface/50 opacity-75 cursor-default';
+                'border-transparent bg-surface/45 opacity-75 cursor-default';
               badgeClass = 'bg-ink/10 text-muted';
             }
           } else if (disabled) {
             cardClass =
-              'border-ink/10 bg-surface/60 opacity-70 cursor-not-allowed';
+              'border-border/60 bg-surface/50 opacity-70 cursor-not-allowed';
           }
 
           return (
@@ -194,10 +192,10 @@ const VariantQuizCardInner: React.FC<VariantQuizCardProps> = ({
                   handleOptionActivate(key);
                 }
               }}
-              className={`flex min-w-0 max-w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 transition-all focus:outline-none focus:ring-2 focus:ring-accent/20 ${cardClass}`}
+              className={`flex min-w-0 max-w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 transition-all focus:outline-none focus:ring-2 focus:ring-accent/15 ${cardClass}`}
             >
               <span
-                className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${badgeClass}`}
+                className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-xs font-semibold ${badgeClass}`}
               >
                 {key}
               </span>
@@ -210,10 +208,10 @@ const VariantQuizCardInner: React.FC<VariantQuizCardProps> = ({
               </div>
 
               {isAnswered && isRightOption && (
-                <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-[var(--success)]" />
               )}
               {isAnswered && isChosen && !isRightOption && (
-                <XCircle className="mt-1 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <XCircle className="mt-1 h-4 w-4 shrink-0 text-rose-600/85 dark:text-rose-400" />
               )}
             </div>
           );
@@ -226,34 +224,34 @@ const VariantQuizCardInner: React.FC<VariantQuizCardProps> = ({
         </p>
       )}
 
-      {/* 判题结果与逐项解析区 */}
+      {/* 判题结果与逐项解析区（减薄嵌套边框，对齐低饱和松绿/柔和玫红） */}
       {isAnswered && (
-        <div className="mt-3.5 space-y-2.5 border-t border-ink/10 pt-3">
+        <div className="mt-4 space-y-3 border-t border-border/75 pt-3.5">
           {isCorrect && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-900 dark:text-emerald-200">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--success-soft)] px-3.5 py-2.5 text-xs text-[var(--success)]">
+              <div className="flex items-center gap-1.5 font-medium">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
                 <span>回答正确 · 已掌握本考点</span>
               </div>
               <button
                 type="button"
                 disabled={Boolean(manualCollected)}
                 onClick={onManualCollect}
-                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                   manualCollected
-                    ? 'cursor-default border-emerald-500/30 bg-canvas/90 text-emerald-700 dark:text-emerald-300'
-                    : 'border-accent/30 bg-canvas text-accent hover:bg-accent-soft'
+                    ? 'cursor-default bg-canvas/85 text-[var(--success)]'
+                    : 'bg-canvas text-ink hover:bg-accent-soft hover:text-accent'
                 }`}
               >
                 {manualCollected ? (
                   <>
-                    <BookmarkCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <BookmarkCheck className="h-3.5 w-3.5 shrink-0" />
                     <span>已收藏</span>
                   </>
                 ) : (
                   <>
                     <BookmarkPlus className="h-3.5 w-3.5 shrink-0 text-accent" />
-                    <span>手动收藏这道好题</span>
+                    <span>收藏好题</span>
                   </>
                 )}
               </button>
@@ -261,29 +259,29 @@ const VariantQuizCardInner: React.FC<VariantQuizCardProps> = ({
           )}
 
           {isWrong && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs text-rose-900 dark:text-rose-200">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <XCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-500/[0.08] px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200">
+              <div className="flex items-center gap-1.5 font-medium">
+                <XCircle className="h-4 w-4 shrink-0 text-rose-600/85 dark:text-rose-400" />
                 <span>
                   你选了 {selectedOption}，正确答案是 {quiz.correctOption}
                 </span>
               </div>
-              <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+              <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300">
                 已自动收录至错题本
               </span>
             </div>
           )}
 
-          {/* 核心正确思路与易错提醒 */}
+          {/* 核心正确思路与易错提醒（左侧细色条替代外框套框） */}
           <div
-            className={`min-w-0 rounded-xl border px-3 py-2.5 ${
+            className={`min-w-0 rounded-r-xl border-l-2 px-3.5 py-2.5 ${
               isWrong
-                ? 'border-amber-500/30 bg-amber-500/10 text-ink'
-                : 'border-ink/10 bg-canvas/85 text-ink'
+                ? 'border-amber-500/60 bg-amber-500/[0.07] text-ink'
+                : 'border-accent/55 bg-canvas/90 text-ink'
             }`}
           >
             <div
-              className={`mb-1 flex items-center gap-1.5 text-xs font-semibold ${
+              className={`mb-1 flex items-center gap-1.5 text-xs font-medium ${
                 isWrong ? 'text-amber-800 dark:text-amber-300' : 'text-ink'
               }`}
             >
@@ -300,9 +298,9 @@ const VariantQuizCardInner: React.FC<VariantQuizCardProps> = ({
             />
           </div>
 
-          {/* 逐项解析对照 */}
-          <div className="min-w-0 space-y-1.5 rounded-xl border border-ink/10 bg-canvas/90 p-3">
-            <p className="text-xs font-semibold text-ink/85">逐项解析</p>
+          {/* 逐项解析对照（去外层盒框，清爽色阶呈现） */}
+          <div className="min-w-0 space-y-2 pt-0.5">
+            <p className="text-xs font-medium text-muted">逐项解析</p>
             <div className="space-y-1.5">
               {QUIZ_OPTION_KEYS.map((key) => {
                 const isRightOption = key === quiz.correctOption;
@@ -311,21 +309,21 @@ const VariantQuizCardInner: React.FC<VariantQuizCardProps> = ({
                 return (
                   <div
                     key={key}
-                    className={`flex min-w-0 items-start gap-2 rounded-lg px-2 py-1.5 ${
+                    className={`flex min-w-0 items-start gap-2.5 rounded-xl px-3 py-2 ${
                       isWrongChosen
-                        ? 'bg-rose-500/10'
+                        ? 'bg-rose-500/[0.08]'
                         : isRightOption
-                          ? 'bg-emerald-500/10'
-                          : 'bg-surface/65'
+                          ? 'bg-[var(--success-soft)]'
+                          : 'bg-canvas/75'
                     }`}
                   >
                     <span
-                      className={`mt-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-bold ${
+                      className={`mt-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold ${
                         isWrongChosen
-                          ? 'bg-rose-600 text-white'
+                          ? 'bg-rose-600/80 text-white'
                           : isRightOption
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-ink/15 text-ink'
+                            ? 'bg-[var(--success)] text-white'
+                            : 'bg-ink/10 text-muted'
                       }`}
                     >
                       {key}
