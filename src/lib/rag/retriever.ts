@@ -271,9 +271,19 @@ export function retrieveExamChunks(
     return [];
   }
 
-  const { normalizedQuery } = normalizeMathQuerySynonyms(trimmedQuery);
-  const queryTokens = tokenizeForRag(normalizedQuery);
-  const queryTokenSet = new Set(queryTokens);
+  const { primaryQuery, expansionTerms, normalizedQuery } =
+    normalizeMathQuerySynonyms(trimmedQuery);
+  const primaryQueryTokens = tokenizeForRag(primaryQuery);
+  const primaryTokenSet = new Set(primaryQueryTokens);
+  const expansionTokenSet = new Set<string>();
+  if (expansionTerms.length > 0) {
+    for (const tok of tokenizeForRag(expansionTerms.join(' '))) {
+      if (!primaryTokenSet.has(tok)) {
+        expansionTokenSet.add(tok);
+      }
+    }
+  }
+  const queryTokenSet = new Set<string>([...primaryTokenSet, ...expansionTokenSet]);
   const queryOps = extractMathOperators(normalizedQuery);
   const queryInferredTags = new Set(inferTagsFromText(normalizedQuery, options.subject));
 
@@ -318,14 +328,22 @@ export function retrieveExamChunks(
   const k1 = 1.5;
   const b = 0.75;
 
-  const queryWeightsMap = new Map<string, number>();
+  const SYNONYM_EXPANSION_WEIGHT = 0.35;
+  const queryWeightsMap = new Map<string, { weight: number; isExpansion: boolean }>();
   let totalQueryIdfWeight = 0;
-  for (const token of queryTokenSet) {
+  for (const token of primaryTokenSet) {
     const df = docFreq.get(token) ?? 0;
     const idf = Math.log(1 + (corpusSize - df + 0.5) / (df + 0.5)) + 0.5;
     const boosted = idf * getTermBoost(token);
-    queryWeightsMap.set(token, boosted);
+    queryWeightsMap.set(token, { weight: boosted, isExpansion: false });
     totalQueryIdfWeight += boosted;
+  }
+  for (const token of expansionTokenSet) {
+    const df = docFreq.get(token) ?? 0;
+    const idf = Math.log(1 + (corpusSize - df + 0.5) / (df + 0.5)) + 0.5;
+    const boosted = idf * getTermBoost(token) * SYNONYM_EXPANSION_WEIGHT;
+    queryWeightsMap.set(token, { weight: boosted, isExpansion: true });
+    // 同义扩展词不计入原查询词的 totalQueryIdfWeight 分母，避免稀释精准命中分
   }
 
   const weights = getEffectiveWeights(options, normalizedQuery);
@@ -343,21 +361,27 @@ export function retrieveExamChunks(
     let matchedIdfWeight = 0;
     const matchedTermSet = new Set<string>();
 
-    for (const [token, idfWeight] of queryWeightsMap.entries()) {
+    for (const [token, meta] of queryWeightsMap.entries()) {
       const freq = tf.get(token) ?? 0;
       if (freq <= 0) continue;
 
       matchedTermSet.add(token);
-      matchedIdfWeight += idfWeight;
+      if (!meta.isExpansion) {
+        matchedIdfWeight += meta.weight;
+      } else {
+        matchedIdfWeight += meta.weight * 0.5;
+      }
 
       const numerator = freq * (k1 + 1);
       const denominator = freq + k1 * (1 - b + b * (length / avgDocLen));
-      bm25Raw += idfWeight * (numerator / denominator);
+      bm25Raw += meta.weight * (numerator / denominator);
     }
 
     const normBm25 = bm25Raw > 0 ? bm25Raw / (bm25Raw + 2.8) : 0;
     let idfCoverage =
-      totalQueryIdfWeight > 0 ? matchedIdfWeight / totalQueryIdfWeight : 0;
+      totalQueryIdfWeight > 0
+        ? Math.min(1, matchedIdfWeight / totalQueryIdfWeight)
+        : 0;
 
     // 单一非领域泛词偶发命中时衰减覆盖率，防止短闲聊句子拉高词法分误挂真题
     if (matchedTermSet.size === 1) {

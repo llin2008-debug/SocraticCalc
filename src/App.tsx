@@ -798,6 +798,40 @@ export default function App() {
                   demoMode={demoMode}
                   storageRevision={combinedAuxRevision}
                   onStartChatWithGem={handleStartChatWithGem}
+                  onSelectGem={(gemId) =>
+                    setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
+                  }
+                  onSubmitPrompt={(text, gemId) => {
+                    setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
+                    setPendingExamProblem({
+                      id: `home_prompt_${Date.now()}`,
+                      subject: 'calculus',
+                      subjectId: UNCLASSIFIED_SUBJECT_ID,
+                      title: text.slice(0, 18),
+                      questionText: text,
+                      sourceDocTitle: '今日主页'
+                    });
+                    setActiveTab('chat');
+                    setMobileSidebarOpen(false);
+                  }}
+                  onOpenFormulaInChat={(gemId) => {
+                    setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
+                    handleCreateSession();
+                    window.requestAnimationFrame(() => {
+                      chatControlRef.current?.openFormulaKeyboard();
+                    });
+                  }}
+                  onUploadMedia={(file, gemId) => {
+                    setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
+                    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+                      handleOpenPdfInCropWorkbench(file);
+                      return;
+                    }
+                    handleCreateSession();
+                    window.requestAnimationFrame(() => {
+                      chatControlRef.current?.attachImageFile(file);
+                    });
+                  }}
                   onNewChat={() => handleCreateSession()}
                   onSelectSession={handleSelectSession}
                   onNavigateTab={(tab) => {
@@ -882,6 +916,9 @@ export default function App() {
                       });
                       setActiveTab('chat');
                     }}
+                    onFlashcardsMutated={() =>
+                      setAuxDataRevision((prev) => prev + 1)
+                    }
                   />
                 </React.Suspense>
               )}

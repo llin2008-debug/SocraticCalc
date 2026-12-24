@@ -15,6 +15,7 @@ import {
 export interface MathLivePopoverProps {
   open: boolean;
   disabled?: boolean;
+  defaultTab?: 'calculus' | 'linalg' | 'general';
   extraGroups?: MathSymbolGroup[];
   onInsertLatex: (wrappedLatex: string) => void;
   onFallbackInsertTemplate: (template: MathSymbolTemplate) => void;
@@ -215,6 +216,7 @@ function formatWrappedLatex(rawLatex: string, mode: 'inline' | 'block'): string 
 export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
   open,
   disabled = false,
+  defaultTab = 'calculus',
   extraGroups = [],
   onInsertLatex,
   onFallbackInsertTemplate,
@@ -228,7 +230,13 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
   const [latexValue, setLatexValue] = useState('');
   const [wrapMode, setWrapMode] = useState<'inline' | 'block'>('inline');
   const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [activeSymbolTab, setActiveSymbolTab] = useState<string>('calculus');
+  const [activeSymbolTab, setActiveSymbolTab] = useState<string>(defaultTab);
+
+  useEffect(() => {
+    if (open) {
+      setActiveSymbolTab(defaultTab);
+    }
+  }, [defaultTab, open]);
 
   const validExtraGroups = useMemo(
     () => extraGroups.filter((group) => group.items.length > 0),

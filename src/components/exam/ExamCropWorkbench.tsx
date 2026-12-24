@@ -312,6 +312,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
       setMode('crop');
       setStatusError(null);
       setStatusTip(null);
+      setMdPreviewModal(null);
       return;
     }
 

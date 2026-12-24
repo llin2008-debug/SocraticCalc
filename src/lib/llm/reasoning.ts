@@ -50,18 +50,57 @@ export interface SplitThinkResult {
   isThinking: boolean;
 }
 
-const THINK_OPEN_TAG = '<think>';
-const THINK_CLOSE_TAG = '</think>';
-const THINK_PREFIXES = ['<think', '<thin', '<thi', '<th', '<t', '<'];
+const THINK_TAG_PAIRS: ReadonlyArray<{ open: string; close: string }> = [
+  { open: '<think>', close: '</think>' },
+  { open: '<thought>', close: '</thought>' },
+  { open: '<reasoning>', close: '</reasoning>' }
+];
+
+// 流式末尾仅在匹配至少 2 字符开标签前缀时暂隐，彻底消除 `x < y` 不等式断帧闪烁
+const THINK_OPEN_PREFIXES: ReadonlyArray<string> = [
+  '<reasoning',
+  '<reasonin',
+  '<reasoni',
+  '<reason',
+  '<reaso',
+  '<reas',
+  '<rea',
+  '<re',
+  '<thought',
+  '<though',
+  '<thoug',
+  '<thou',
+  '<tho',
+  '<think',
+  '<thin',
+  '<thi',
+  '<th',
+  '<t',
+  '<r'
+];
+
+function findEarliestOpenTag(
+  lower: string,
+  from: number
+): { index: number; open: string; close: string } | null {
+  let best: { index: number; open: string; close: string } | null = null;
+  for (const pair of THINK_TAG_PAIRS) {
+    const idx = lower.indexOf(pair.open, from);
+    if (idx !== -1 && (best === null || idx < best.index)) {
+      best = { index: idx, open: pair.open, close: pair.close };
+    }
+  }
+  return best;
+}
 
 /**
- * 将正文中夹带的 <think>...</think> 标签与外部 reasoning_content / reasoning 字段
+ * 将正文中夹带的 <think>/<thought>/<reasoning> 标签与外部 reasoning_content / reasoning 字段
  * 统一拆分提取为独立推理文本，避免混入正文与 KaTeX 公式渲染。
  *
  * 支持：
- * - 多个完整 <think>...</think>（大小写不敏感、跨行）
- * - 流式未闭合 <think>... 尾部实时归入 reasoning 并标记 isThinking = true
- * - 流式末尾不完整开标签碎片（如 `<`、`<t`、`<thi`、`<think`）暂隐防闪烁
+ * - 多个完整 <think>...</think>、<thought>...</thought>、<reasoning>...</reasoning>（大小写不敏感、跨行）
+ * - 流式未闭合思考标签尾部实时归入 reasoning 并标记 isThinking = true
+ * - 流式末尾不完整开标签前缀（至少 2 字符 `<t`/`<r`..`<reasoning`，不拦截孤立 `<` 防 `x < y` 闪烁）
  */
 export function splitThinkBlocks(
   rawContent: string,
@@ -76,18 +115,18 @@ export function splitThinkBlocks(
   let cursor = 0;
 
   while (cursor < input.length) {
-    const openIdx = lower.indexOf(THINK_OPEN_TAG, cursor);
-    if (openIdx === -1) {
+    const match = findEarliestOpenTag(lower, cursor);
+    if (!match) {
       visible += input.slice(cursor);
       break;
     }
 
-    visible += input.slice(cursor, openIdx);
-    const bodyStart = openIdx + THINK_OPEN_TAG.length;
-    const closeIdx = lower.indexOf(THINK_CLOSE_TAG, bodyStart);
+    visible += input.slice(cursor, match.index);
+    const bodyStart = match.index + match.open.length;
+    const closeIdx = lower.indexOf(match.close, bodyStart);
 
     if (closeIdx === -1) {
-      // 流式未闭合 <think> 块：尾部全部归入推理内容
+      // 流式未闭合思考块：尾部全部归入推理内容
       const partialReasoning = input.slice(bodyStart).trim();
       if (partialReasoning) {
         extractedParts.push(partialReasoning);
@@ -101,23 +140,17 @@ export function splitThinkBlocks(
     if (blockText) {
       extractedParts.push(blockText);
     }
-    cursor = closeIdx + THINK_CLOSE_TAG.length;
+    cursor = closeIdx + match.close.length;
   }
 
-  // 流式末尾不完整开标签碎片暂隐，防止 `<thi` 闪烁进气泡正文
+  // 流式末尾不完整开标签碎片暂隐（仅匹配 >= 2 字符且位于行首/空白/> 之后）
   if (!isThinking && visible.length > 0) {
     const tailLower = visible.toLowerCase();
-    for (const prefix of THINK_PREFIXES) {
+    for (const prefix of THINK_OPEN_PREFIXES) {
       if (tailLower.endsWith(prefix)) {
-        // 确保不是正常数学小于号，例如 `x < t`（前面紧跟空格或字母数字且为单字符 `<`）
-        // 只有位于行首/空白/结尾的 `<t`..`<think` 或单独末尾 `<` 才暂隐
         const startPos = visible.length - prefix.length;
         const prevChar = startPos > 0 ? visible[startPos - 1] : '';
-        if (
-          prefix === '<'
-            ? startPos === 0 || /[\s\n]/.test(prevChar)
-            : startPos === 0 || /[\s\n>]/.test(prevChar)
-        ) {
+        if (startPos === 0 || /[\s\n>]/.test(prevChar)) {
           visible = visible.slice(0, startPos);
           break;
         }
@@ -142,7 +175,7 @@ export function splitThinkBlocks(
   }
 
   const cleanContent = visible
-    .replace(/<\/think>/gi, '')
+    .replace(/<\/(?:think|thought|reasoning)>/gi, '')
     .replace(/^\s+/, '')
     .replace(/\n{3,}/g, '\n\n')
     .trimEnd();

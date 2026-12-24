@@ -35,6 +35,7 @@ export interface FlashcardViewProps {
   extraSymbolGroups?: MathSymbolGroup[];
   storageRevision?: number;
   onJumpToSession?: (sessionId: string) => void;
+  onFlashcardsMutated?: () => void;
 }
 
 export const FlashcardView: React.FC<FlashcardViewProps> = ({
@@ -42,7 +43,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
   subjects: subjectsProp,
   extraSymbolGroups = [],
   storageRevision = 0,
-  onJumpToSession
+  onJumpToSession,
+  onFlashcardsMutated
 }) => {
   const subjects = useMemo(
     () => subjectsProp ?? loadSubjects(),
@@ -138,6 +140,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
         const rest = prev.filter((id) => id !== cardId);
         return rating === 'again' ? [...rest, cardId] : rest;
       });
+      onFlashcardsMutated?.();
     } finally {
       setBusyRating(false);
     }
@@ -147,6 +150,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
     await deleteFlashcard(id);
     setCards((prev) => prev.filter((c) => c.id !== id));
     setReviewQueueIds((prev) => prev.filter((qId) => qId !== id));
+    onFlashcardsMutated?.();
   };
 
   const handleExportMd = async () => {
@@ -511,6 +515,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
           setCards((prev) => [...prev, ...created]);
           setReviewQueueIds((prev) => [...prev, ...created.map((c) => c.id)]);
           setNotice(`已新增 ${created.length} 张抽认卡。`);
+          onFlashcardsMutated?.();
         }}
         onClose={() => setCreateOpen(false)}
       />

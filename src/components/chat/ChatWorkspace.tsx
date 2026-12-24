@@ -131,16 +131,11 @@ import {
   type StoredVariantQuizState
 } from './chatStorage';
 import {
-  generateDemoRemedialReply,
-  generateDemoSocraticReply,
-  generateDemoVariantQuiz,
-  matchDemoAgentScenario,
-  runDemoAgentTurn,
   WELCOME_AGENT_DEMOS,
   WELCOME_SAMPLE_PROBLEMS,
   type WelcomeAgentDemoItem,
   type WelcomeSampleProblem
-} from './demoScript';
+} from './demoWelcomeData';
 import { ImageLightbox } from './ImageLightbox';
 import { PostSolveReviewCard } from './PostSolveReviewCard';
 import { FlashcardCreateModal } from '../plugins/FlashcardCreateModal';
@@ -215,6 +210,8 @@ export interface ChatWorkspaceControlHandle {
   getSendingSessionId: () => string | null;
   clearDeletedSessionState: (sessionId: string) => void;
   focusComposer: () => void;
+  openFormulaKeyboard: () => void;
+  attachImageFile: (file: File) => void;
 }
 
 export interface ChatWorkspaceProps {
@@ -297,6 +294,7 @@ interface StreamingDraftState {
   reasoningText?: string;
   isDemo: boolean;
   isRemedial?: boolean;
+  continuingMessageId?: string;
   ragCitations?: StoredRagCitation[];
   toolTrace?: AgentToolTraceEntry[];
   relatedExamTitle?: string;
@@ -923,6 +921,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const sendingSessionIdRef = useRef<string | null>(null);
   const prevActiveSessionIdRef = useRef<string>(activeSessionId);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const handleImageFileRef = useRef<
+    ((file: File, source?: 'upload' | 'paste' | 'drop') => Promise<void>) | null
+  >(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -1218,6 +1219,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       },
       focusComposer: () => {
         textareaRef.current?.focus({ preventScroll: true });
+      },
+      openFormulaKeyboard: () => {
+        setSymbolBarOpen(true);
+      },
+      attachImageFile: (file: File) => {
+        void handleImageFileRef.current?.(file, 'upload');
       }
     };
     return () => {
@@ -1707,13 +1714,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             );
           }
 
+          const demoMod = await import('./demoScript');
           const matchedScenario =
             searchConfig.agentToolsEnabled || forceAgentDemo
-              ? matchDemoAgentScenario(latestUserText)
+              ? demoMod.matchDemoAgentScenario(latestUserText)
               : null;
           if (matchedScenario) {
             const targetSessionObj = sessions.find((s) => s.id === targetSessionId);
-            const demoAgentRes = await runDemoAgentTurn({
+            const demoAgentRes = await demoMod.runDemoAgentTurn({
               scenario: matchedScenario,
               sessionId: targetSessionId,
               sessionTitle: targetSessionObj?.title || SUBJECT_LABELS[subject].defaultTitle,
@@ -1730,7 +1738,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             finalToolTrace = demoAgentRes.toolTrace;
             onStorageMutated?.();
           } else {
-            rawContent = await generateDemoSocraticReply({
+            rawContent = await demoMod.generateDemoSocraticReply({
               subject,
               toneConfig: settings.toneConfig,
               activeGemId: activeGem?.id,
@@ -2246,6 +2254,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         let isDemoReply = false;
 
         if (settings.modelConfig.demoMode) {
+          const { generateDemoRemedialReply } = await import('./demoScript');
           remedialText = await generateDemoRemedialReply({
             subject,
             toneConfig: settings.toneConfig,
@@ -2445,6 +2454,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       let isDemoQuiz = false;
 
       if (settings.modelConfig.demoMode) {
+        const { generateDemoVariantQuiz } = await import('./demoScript');
         quiz = await generateDemoVariantQuiz({
           subject: targetSession.subject,
           messages: targetSession.messages,
@@ -2817,6 +2827,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     [showToast]
   );
 
+  handleImageFileRef.current = handleImageFile;
+
   const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -2960,10 +2972,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       trimmedText &&
       targetSession.sessionKind !== 'creator'
     ) {
-      const demoHit = matchDemoAgentScenario(trimmedText);
-      if (demoHit === 'canvas-taylor') {
+      if (trimmedText.includes('泰勒展开') && trimmedText.includes('Canvas')) {
         autoClassified = { subject: 'calculus', subjectId: 'calculus' };
-      } else if (demoHit === 'canvas-quadratic') {
+      } else if (trimmedText.includes('正交变换法') && trimmedText.includes('配方法')) {
         autoClassified = { subject: 'linalg', subjectId: 'linalg' };
       }
     }
@@ -3111,9 +3122,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         prev?.sessionId === targetSession.id ? null : prev
       );
 
-      // 暂时标记为生成中（通过流式更新写回原消息）
+      // P0-1：续写流式期间走 streamingDraftRef + requestAnimationFrame 节流渲染，仅结束/中止/失败时单次写回 sessions
       let latestAppended = '';
       let latestReasoning = baseReasoning;
+      const draftId = `cont_draft_${targetMsg.id}`;
 
       const applyPatch = (patch: Partial<StoredChatMessage>) => {
         setSessions((prev) =>
@@ -3130,11 +3142,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         );
       };
 
-      applyPatch({
-        stopped: undefined,
-        interrupted: undefined,
-        interruptedMessage: undefined
-      });
+      const initialDraft: StreamingDraftState = {
+        id: draftId,
+        sessionId: targetSession.id,
+        rawText: baseText,
+        reasoningText: baseReasoning || undefined,
+        isDemo: settings.modelConfig.demoMode,
+        continuingMessageId: targetMsg.id
+      };
+      streamingDraftRef.current = initialDraft;
+      setStreamingDraft(initialDraft);
 
       try {
         if (settings.modelConfig.demoMode) {
@@ -3178,15 +3195,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           flashcardEnabled,
           signal: controller.signal,
           onDelta: (_d, accumulated) => {
+            if (controller.signal.aborted) return;
             latestAppended = accumulated;
-            const merged = sanitizeStreamingAssistantText(`${baseText}${accumulated}`);
-            applyPatch({ text: merged });
+            if (streamingDraftRef.current?.id !== draftId) return;
+            streamingDraftRef.current = {
+              ...streamingDraftRef.current,
+              rawText: `${baseText}${accumulated}`
+            };
+            scheduleStreamingDraftFlush();
           },
           onReasoningDelta: (_d, accumulated) => {
+            if (controller.signal.aborted) return;
             latestReasoning = baseReasoning
               ? `${baseReasoning}\n\n${accumulated}`
               : accumulated;
-            applyPatch({ reasoning: latestReasoning });
+            if (streamingDraftRef.current?.id !== draftId) return;
+            streamingDraftRef.current = {
+              ...streamingDraftRef.current,
+              reasoningText: latestReasoning
+            };
+            scheduleStreamingDraftFlush();
           }
         });
 
@@ -3217,6 +3245,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               : '续写时连接中断，已保留当前内容。'
         });
       } finally {
+        clearStreamingDraft();
         if (requestAbortRef.current === controller) {
           requestAbortRef.current = null;
           abortReasonRef.current = null;
@@ -4601,6 +4630,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               return (
                 <>
                   {activeSession.messages.map((msg) => {
+                    if (activeStreamingDraft?.continuingMessageId === msg.id) {
+                      return null;
+                    }
                     const shouldRenderQuizAfter =
                       anchorMatched &&
                       activeQuizState?.anchorMessageId === msg.id;
@@ -5178,6 +5210,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <LazyMathLivePopover
                 open={symbolBarOpen}
                 disabled={isSendingAny}
+                defaultTab={activeSession?.subject === 'linalg' ? 'linalg' : 'calculus'}
                 extraGroups={extraSymbolGroups}
                 onInsertLatex={handleInsertLatexFromWidget}
                 onFallbackInsertTemplate={handleInsertSymbolTemplate}
@@ -5399,6 +5432,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         extraSymbolGroups={extraSymbolGroups}
         onCreated={(created) => {
           if (created.length > 0) {
+            onStorageMutated?.();
             showToast(`已制成 ${created.length} 张抽认卡，可在「抽认卡」页复习`, 'emerald');
           }
         }}

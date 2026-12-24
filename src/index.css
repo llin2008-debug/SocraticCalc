@@ -4,16 +4,23 @@
 
 :root,
 :root[data-theme='parchment-light'] {
-  /* TaskSpec 语义令牌 */
-  --bg: #FAF7F2;
-  --surface: #FFFFFF;
-  --surface-muted: #F3EDE3;
-  --border: #E5DACB;
+  /* TaskSpec v2.1.1 语义令牌（去黄象牙白 + 低饱和品牌色主按钮） */
+  --bg: #FCFBF9;
+  --sidebar: #F4F2ED;
+  --surface: #FCFBF9;
+  --surface-muted: #F0ECE4;
+  --border: #EAE6DE;
   --text: #1C1917;
   --text-muted: #635B52;
-  --accent: #A65D37;
-  --accent-hover: #8D4D2C;
-  --accent-soft: #F4E8DE;
+  --accent: #B85A34;
+  --accent-hover: #8E472A;
+  --accent-soft: #F4E9DF;
+  --btn-primary-bg: #A65635;
+  --btn-primary-hover: #8E472A;
+  --btn-primary-text: #FFFFFF;
+  --success: #3A7257;
+  --success-soft: rgba(58, 114, 87, 0.12);
+  --success-border: rgba(58, 114, 87, 0.28);
 
   /* 圆角体系（书院温润 · 柔和纸感） */
   --radius-sm: 8px;
@@ -23,20 +30,20 @@
 
   /* BrandLogo 专用四色 */
   --brand-bg: #F9F6F0;
-  --brand-ring: #E8D5C4;
-  --brand-integral: #AD5E38;
+  --brand-ring: #D2B093;
+  --brand-integral: #A65635;
   --brand-star: #332A21;
 
   /* Tailwind 三层 RGB 变量双轨映射 */
-  --color-frame: 250 247 242;
-  --color-canvas: 255 255 255;
-  --color-surface: 243 237 227;
-  --color-border: 229 218 203;
+  --color-frame: 244 242 237;
+  --color-canvas: 252 251 249;
+  --color-surface: 240 236 228;
+  --color-border: 234 230 222;
   --color-ink: 28 25 23;
   --color-muted: 99 91 82;
-  --color-accent: 166 93 55;
-  --color-accent-hover: 141 77 44;
-  --color-accent-soft: 244 232 222;
+  --color-accent: 184 90 52;
+  --color-accent-hover: 142 71 42;
+  --color-accent-soft: 244 233 223;
 
   --prose-font-size: 16px;
   --prose-font-weight: 400;
@@ -49,48 +56,62 @@
 }
 
 :root[data-theme='parchment-dark'] {
-  --bg: #181512;
-  --surface: #221E1A;
-  --surface-muted: #2B2520;
-  --border: #352D26;
+  --bg: #141210;
+  --sidebar: #1A1714;
+  --surface: #141210;
+  --surface-muted: #211D19;
+  --border: #2C2722;
   --text: #EDE7DE;
   --text-muted: #A89E92;
-  --accent: #D98A5C;
-  --accent-hover: #E59C72;
-  --accent-soft: #382920;
+  --accent: #D98555;
+  --accent-hover: #E09366;
+  --accent-soft: #33251D;
+  --btn-primary-bg: #C47145;
+  --btn-primary-hover: #D48053;
+  --btn-primary-text: #141210;
+  --success: #4CA37E;
+  --success-soft: rgba(76, 163, 126, 0.16);
+  --success-border: rgba(76, 163, 126, 0.34);
 
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
   --radius-canvas: 22px;
 
-  --brand-bg: #26211C;
-  --brand-ring: #5C4738;
-  --brand-integral: #D98A5C;
+  --brand-bg: #221E1A;
+  --brand-ring: #8D6B53;
+  --brand-integral: #D98555;
   --brand-star: #F5EFE6;
 
-  --color-frame: 24 21 18;
-  --color-canvas: 34 30 26;
-  --color-surface: 43 37 32;
-  --color-border: 53 45 38;
+  --color-frame: 26 23 20;
+  --color-canvas: 20 18 16;
+  --color-surface: 33 29 25;
+  --color-border: 44 39 34;
   --color-ink: 237 231 222;
   --color-muted: 168 158 146;
-  --color-accent: 217 138 92;
-  --color-accent-hover: 229 156 114;
-  --color-accent-soft: 56 41 32;
+  --color-accent: 217 133 85;
+  --color-accent-hover: 224 147 102;
+  --color-accent-soft: 51 37 29;
   --hue: 22;
 }
 
 :root[data-theme='crisp-light'] {
-  --bg: #F8FAFC;
+  --bg: #FFFFFF;
+  --sidebar: #F7F8FA;
   --surface: #FFFFFF;
-  --surface-muted: #F1F5F9;
-  --border: #E2E8F0;
+  --surface-muted: #F1F3F6;
+  --border: #E8EBF0;
   --text: #0F172A;
   --text-muted: #526075;
   --accent: #2563EB;
   --accent-hover: #1D4ED8;
-  --accent-soft: #EFF6FF;
+  --accent-soft: #EEF4FF;
+  --btn-primary-bg: #2563EB;
+  --btn-primary-hover: #1D4ED8;
+  --btn-primary-text: #FFFFFF;
+  --success: #3A7257;
+  --success-soft: rgba(58, 114, 87, 0.12);
+  --success-border: rgba(58, 114, 87, 0.28);
 
   /* 圆角体系（清爽锐利 · 现代锐利） */
   --radius-sm: 6px;
@@ -99,52 +120,59 @@
   --radius-canvas: 12px;
 
   --brand-bg: #EFF6FF;
-  --brand-ring: #BFDBFE;
+  --brand-ring: #8AB8FA;
   --brand-integral: #2563EB;
   --brand-star: #0F172A;
 
-  --color-frame: 248 250 252;
+  --color-frame: 247 248 250;
   --color-canvas: 255 255 255;
-  --color-surface: 241 245 249;
-  --color-border: 226 232 240;
+  --color-surface: 241 243 246;
+  --color-border: 232 235 240;
   --color-ink: 15 23 42;
   --color-muted: 82 96 117;
   --color-accent: 37 99 235;
   --color-accent-hover: 29 78 216;
-  --color-accent-soft: 239 246 255;
+  --color-accent-soft: 238 244 255;
   --hue: 217;
 }
 
 :root[data-theme='crisp-dark'] {
-  --bg: #0F1115;
-  --surface: #161A22;
-  --surface-muted: #1E2430;
-  --border: #262C38;
+  --bg: #0B0D11;
+  --sidebar: #101319;
+  --surface: #0B0D11;
+  --surface-muted: #161B24;
+  --border: #202634;
   --text: #F1F5F9;
   --text-muted: #94A3B8;
-  --accent: #60A5FA;
-  --accent-hover: #93C5FD;
-  --accent-soft: #1B2840;
+  --accent: #5B8DEF;
+  --accent-hover: #4C7EE3;
+  --accent-soft: #172236;
+  --btn-primary-bg: #3B6FD8;
+  --btn-primary-hover: #4C7EE3;
+  --btn-primary-text: #FFFFFF;
+  --success: #4CA37E;
+  --success-soft: rgba(76, 163, 126, 0.16);
+  --success-border: rgba(76, 163, 126, 0.34);
 
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 10px;
   --radius-canvas: 12px;
 
-  --brand-bg: #172033;
-  --brand-ring: #334155;
-  --brand-integral: #60A5FA;
+  --brand-bg: #151C29;
+  --brand-ring: #526D96;
+  --brand-integral: #5B8DEF;
   --brand-star: #F8FAFC;
 
-  --color-frame: 15 17 21;
-  --color-canvas: 22 26 34;
-  --color-surface: 30 36 48;
-  --color-border: 38 44 56;
+  --color-frame: 16 19 25;
+  --color-canvas: 11 13 17;
+  --color-surface: 22 27 36;
+  --color-border: 32 38 52;
   --color-ink: 241 245 249;
   --color-muted: 148 163 184;
-  --color-accent: 96 165 250;
-  --color-accent-hover: 147 197 253;
-  --color-accent-soft: 27 40 64;
+  --color-accent: 91 141 239;
+  --color-accent-hover: 76 126 227;
+  --color-accent-soft: 23 34 54;
   --hue: 217;
 }
 
@@ -190,6 +218,36 @@
 .katex-display > .katex {
   max-width: none;
   text-align: left;
+}
+
+.sc-btn-primary {
+  background-color: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease;
+}
+
+.sc-btn-primary:hover:not(:disabled) {
+  background-color: var(--btn-primary-hover);
+}
+
+.sc-success-badge {
+  color: var(--success);
+  background-color: var(--success-soft);
+  border-color: var(--success-border);
+}
+
+.sc-success-btn {
+  background-color: var(--success);
+  color: #ffffff;
+  transition: opacity 150ms ease, filter 150ms ease;
+}
+
+.sc-success-btn:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* 移动端底部固定输入栏适配全面屏安全区 */

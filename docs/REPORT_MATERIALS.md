@@ -145,16 +145,16 @@
 
 | 指标 | 拆包前（`ad21ee0` / `c292752~1`） | 拆包瘦身后（`d0e3d4e` / `e3da52c`） | Post-Trial v2.1 终版（当前） | 累计变化 |
 | :--- | ---: | ---: | ---: | ---: |
-| 主入口 JS 文件 | `index-BRsUdrGq.js` | `index-BlusYfE6.js` / `index-DGVbtZGu.js` | `index-CQzcy5KM.js` | — |
-| 主入口原始体积 | `824.53 kB` | `628.94 kB` / `553.66 kB` | **`609.45 kB`** | **-215.08 kB (-26.1%)** |
-| 主入口 gzip 体积 | `263.71 kB` | `204.97 kB` / `180.78 kB` | **`195.92 kB`** | **-67.79 kB (-25.7%)** |
+| 主入口 JS 文件 | `index-BRsUdrGq.js` | `index-BlusYfE6.js` / `index-DGVbtZGu.js` | `index-BBGTMWoO.js` | — |
+| 主入口原始体积 | `824.53 kB` | `628.94 kB` / `553.66 kB` | **`565.01 kB`** | **-259.52 kB (-31.5%)** |
+| 主入口 gzip 体积 | `263.71 kB` | `204.97 kB` / `180.78 kB` | **`179.25 kB`** | **-84.46 kB (-32.0%)** |
 | `vendor-react`（独立缓存） | 内联在主入口 | `143.08 kB` (gzip `45.84 kB`) | `143.08 kB` (gzip `45.84 kB`) | 独立分包 |
 | `vendor-markdown`（独立缓存） | 内联在主入口 | `135.58 kB` (gzip `42.19 kB`) | `135.58 kB` (gzip `42.19 kB`) | 独立分包 |
 | `vendor-katex` | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | 持平 |
 | `vendor-dexie` | `99.87 kB` (gzip `32.64 kB`) | `99.69 kB` (gzip `32.61 kB`) | `99.69 kB` (gzip `32.61 kB`) | -0.18 kB |
 | PWA Precache 条目 / 体积 | `69 entries` (`4977.15 KiB`) | `72` / `76 entries` (`5091.39 KiB`) | **`76 entries` (`5161.27 KiB`)** | 含 Batch 1–3 全部新特性 |
 
-> 注：拆包前构建通过只读临时 `git worktree` 在 `c292752~1` (`ad21ee0`) 实测；Post-Trial v2.1 合入今日主页、双风格 4 主题、推理面板、AI 试卷切题与行列式验算后，主入口仍较拆包前净降 **26.1%**（gzip **-25.7%**）。
+> 注：拆包前构建通过只读临时 `git worktree` 在 `c292752~1` (`ad21ee0`) 实测；`v2.1.1` 终极收口将 `demoScript.ts` 按需动态 `import()` 懒加载（独立 `44.71 kB` / gzip `18.07 kB` 分包）后，主入口较拆包前净降 **31.5%**（gzip **-32.0%**），全套 `node:test` 单测增至 **`61/61`**。
 
 ### 4.2 懒加载分包体积表（当前 `vite build` 实测，0 错误 / 0 `Circular chunk` 警告）
 

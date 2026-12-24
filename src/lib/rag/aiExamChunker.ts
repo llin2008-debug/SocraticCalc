@@ -5,10 +5,11 @@
  */
 
 import { sendChatCompletion } from '../../services/llm';
+import { repairJsonLatexEscapes } from '../../services/studyGuide';
 import type { SubjectType } from '../../types/rag';
 import type { ModelConfig } from '../../types/settings';
 import { splitThinkBlocks } from '../llm/reasoning';
-import { extractExamTitle } from './chunker';
+import { chunkExamMarkdown, extractExamTitle } from './chunker';
 
 export interface AiChunkedProblem {
   title: string;
@@ -128,7 +129,11 @@ export function parseAiExamChunkJson(rawResponse: string): ParseAiExamChunkResul
   try {
     parsed = JSON.parse(jsonCandidate);
   } catch {
-    return { ok: false, error: '模型返回的拆题 JSON 格式异常，已自动回退本地切分。' };
+    try {
+      parsed = JSON.parse(repairJsonLatexEscapes(jsonCandidate));
+    } catch {
+      return { ok: false, error: '模型返回的拆题 JSON 格式异常，已自动回退本地切分。' };
+    }
   }
 
   const rawItems = Array.isArray(parsed)
@@ -284,10 +289,43 @@ export async function chunkExamWithAiOrFallback(params: {
         : '高等数学/线性代数（自动识别）';
 
   const aggregated: AiChunkedProblem[] = [];
+  let aiSuccessSegments = 0;
+  let fallbackSegments = 0;
+  let lastFallbackReason: string | undefined;
 
-  try {
-    for (let i = 0; i < segments.length; i += 1) {
-      const seg = segments[i];
+  const fallbackSegmentToProblems = (
+    segText: string,
+    segIdx: number
+  ): AiChunkedProblem[] => {
+    const localChunks = chunkExamMarkdown({
+      docId: `fallback_${segIdx}`,
+      fileName,
+      rawContent: segText,
+      subject: subjectMode === 'auto' ? 'calculus' : subjectMode
+    });
+    if (localChunks.length === 0) {
+      return [
+        {
+          title: `片段 ${segIdx + 1}`,
+          questionText: segText.trim(),
+          knowledgePoints: [],
+          difficulty: '中档',
+          hintKeywords: []
+        }
+      ];
+    }
+    return localChunks.map((c) => ({
+      title: c.title,
+      questionText: c.questionText,
+      knowledgePoints: c.tags.slice(0, 6),
+      difficulty: '中档',
+      hintKeywords: []
+    }));
+  };
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    try {
       const res = await sendChatCompletion(
         modelConfig,
         [
@@ -322,42 +360,44 @@ export async function chunkExamWithAiOrFallback(params: {
 
       const parsed = parseAiExamChunkJson(res.content);
       if (!parsed.ok) {
-        return {
-          markdown: rawContent,
-          usedAi: false,
-          problemCount: 0,
-          fallbackReason: parsed.error
-        };
+        fallbackSegments += 1;
+        lastFallbackReason = parsed.error;
+        aggregated.push(...fallbackSegmentToProblems(seg, i));
+        continue;
       }
+      aiSuccessSegments += 1;
       aggregated.push(...parsed.problems);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
+      fallbackSegments += 1;
+      lastFallbackReason =
+        err instanceof Error
+          ? `第 ${i + 1} 段 AI 拆题异常（${err.message}），该段已回退本地切分。`
+          : `第 ${i + 1} 段 AI 拆题失败，该段已回退本地切分。`;
+      aggregated.push(...fallbackSegmentToProblems(seg, i));
     }
+  }
 
-    if (aggregated.length === 0) {
-      return {
-        markdown: rawContent,
-        usedAi: false,
-        problemCount: 0,
-        fallbackReason: 'AI 未拆分出有效题目，已自动回退本地切分。'
-      };
-    }
-
-    return {
-      markdown: formatAiProblemsToMarkdown(docTitle, aggregated),
-      usedAi: true,
-      problemCount: aggregated.length
-    };
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw err;
-    }
+  if (aiSuccessSegments === 0 || aggregated.length === 0) {
     return {
       markdown: rawContent,
       usedAi: false,
       problemCount: 0,
       fallbackReason:
-        err instanceof Error
-          ? `AI 智能拆题不可用（${err.message}），已自动回退本地切分。`
-          : 'AI 智能拆题失败，已自动回退本地切分。'
+        lastFallbackReason ?? 'AI 未拆分出有效题目，已自动回退本地切分。'
     };
   }
+
+  return {
+    markdown: formatAiProblemsToMarkdown(docTitle, aggregated),
+    usedAi: true,
+    problemCount: aggregated.length,
+    ...(fallbackSegments > 0
+      ? {
+          fallbackReason: `已完成 ${aiSuccessSegments}/${segments.length} 段 AI 拆题，${fallbackSegments} 段回退本地切分。`
+        }
+      : {})
+  };
 }

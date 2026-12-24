@@ -195,7 +195,18 @@ export async function runAgentTurn(
   const allTraces: AgentToolTraceEntry[] = [];
   let toolsDegraded = false;
   let finalContent = '';
-  let finalReasoning = '';
+  const reasoningParts: string[] = [];
+  const formatReasoningParts = (currentStepText?: string): string => {
+    const parts = [...reasoningParts];
+    const trimmedCurr = currentStepText?.trim();
+    if (trimmedCurr) {
+      parts.push(trimmedCurr);
+    }
+    if (parts.length <= 1) return parts[0] ?? '';
+    return parts
+      .map((part, idx) => `【第 ${idx + 1} 步思考】\n${part}`)
+      .join('\n\n');
+  };
   let isDemo = false;
   // 跨轮防绕过：只要当前会话历史或本轮工具链调用过 web_search，即持续标记 usedWebSearch
   let usedWebSearch = historySnapshot.some((m) =>
@@ -217,7 +228,11 @@ export async function runAgentTurn(
         tools: [...AGENT_TOOL_DEFINITIONS],
         toolChoice: 'auto',
         onDelta,
-        onReasoningDelta
+        onReasoningDelta: onReasoningDelta
+          ? (delta, stepAccumulated) => {
+              onReasoningDelta(delta, formatReasoningParts(stepAccumulated));
+            }
+          : undefined
       }
     );
 
@@ -227,8 +242,8 @@ export async function runAgentTurn(
     if (response.isDemo) {
       isDemo = true;
     }
-    if (response.reasoning) {
-      finalReasoning = response.reasoning;
+    if (response.reasoning?.trim()) {
+      reasoningParts.push(response.reasoning.trim());
     }
 
     const toolCalls = response.toolCalls ?? [];
@@ -324,12 +339,16 @@ export async function runAgentTurn(
           temperature: 0.45,
           signal,
           onDelta,
-          onReasoningDelta
+          onReasoningDelta: onReasoningDelta
+            ? (delta, stepAccumulated) => {
+                onReasoningDelta(delta, formatReasoningParts(stepAccumulated));
+              }
+            : undefined
         }
       );
       finalContent = closingRes.content;
-      if (closingRes.reasoning) {
-        finalReasoning = closingRes.reasoning;
+      if (closingRes.reasoning?.trim()) {
+        reasoningParts.push(closingRes.reasoning.trim());
       }
     } else {
       // 清空下一轮流式输出前的占位文本
@@ -337,6 +356,7 @@ export async function runAgentTurn(
     }
   }
 
+  const finalReasoning = formatReasoningParts();
   return {
     content: finalContent,
     ...(finalReasoning ? { reasoning: finalReasoning } : {}),

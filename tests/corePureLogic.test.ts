@@ -11,8 +11,11 @@ import {
 } from '../src/lib/rag/chunker.ts';
 import {
   formatLlmErrorMessage,
-  LlmServiceError
+  LlmServiceError,
+  sendChatCompletionStream
 } from '../src/services/llm.ts';
+import { retrieveExamChunks } from '../src/lib/rag/retriever.ts';
+import { chunkExamMarkdown } from '../src/lib/rag/chunker.ts';
 import {
   buildDemoStudyGuide,
   parseStudyGuideJson
@@ -603,5 +606,133 @@ describe('studyGuide responsive tables, pipe guard and offline safety (Batch 3)'
     assert.ok(rendered.includes('data-label="公式"'));
     assert.ok(rendered.includes('data-label="提醒"'));
     assert.ok(rendered.includes('katex'));
+  });
+});
+
+describe('v2.1.1 regression guards: RAG recall, 400 fallback priority, LaTeX JSON repair & thinking tags', () => {
+  it('retrieves relevant chunks for typo query without synonym dilution and blocks casual chat', () => {
+    const sampleMd = [
+      '# 2024 高等数学模拟卷',
+      '',
+      '## 第1题 反三角分部积分',
+      '- 考点标签：分部积分、不定积分',
+      '求不定积分 $\\int x \\arctan x \\, dx$。',
+      '### 核心思路提示',
+      '按反对幂指三选 $u = \\arctan x$，并用凑微分 $dv = \\frac{1}{2} d(x^2+1)$。',
+      '',
+      '## 第2题 泰勒展开极限',
+      '- 考点标签：泰勒展开、等价无穷小、未定式',
+      '求极限 $\\lim_{x \\to 0} \\frac{x - \\sin x}{x^3}$。',
+      '### 核心思路提示',
+      '加减相消处应把 $\\sin x$ 泰勒展开到三阶。'
+    ].join('\n');
+
+    const chunks = chunkExamMarkdown({
+      docId: 'doc_reg_1',
+      fileName: 'mock.md',
+      rawContent: sampleMd,
+      subject: 'calculus'
+    });
+
+    const hit = retrieveExamChunks('分布积分怎么做', chunks, {
+      subject: 'calculus'
+    });
+    assert.ok(hit.length >= 1, 'Expected typo query 分布积分怎么做 to hit 分部积分 chunk');
+    assert.ok(hit[0].chunk.title.includes('分部积分'));
+
+    const casual = retrieveExamChunks('你好，直接给答案', chunks);
+    assert.equal(casual.length, 0, 'Expected casual chat to return zero RAG hits');
+
+    const taylorHit = retrieveExamChunks('泰勒公式展开到几阶', chunks, {
+      subject: 'calculus'
+    });
+    assert.ok(taylorHit.length >= 1);
+    assert.ok(taylorHit[0].chunk.title.includes('泰勒'));
+  });
+
+  it('prioritizes stripping reasoning_effort while keeping tools when upstream returns HTTP 400', async () => {
+    const originalFetch = globalThis.fetch;
+    const sentBodies: Array<Record<string, unknown>> = [];
+
+    try {
+      globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        sentBodies.push(body);
+
+        if ('reasoning_effort' in body) {
+          return new Response(
+            JSON.stringify({
+              error: { message: 'Unknown parameter: reasoning_effort' }
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        const sse =
+          'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+        return new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' }
+        });
+      }) as typeof fetch;
+
+      const res = await sendChatCompletionStream(
+        {
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'sk-test-dummy-key',
+          model: 'test-model',
+          demoMode: false
+        },
+        [{ role: 'user', content: 'hi' }],
+        {
+          reasoningEffort: 'high',
+          tools: [
+            {
+              type: 'function',
+              function: {
+                name: 'verify_math_numerically',
+                description: 'verify',
+                parameters: { type: 'object', properties: {} }
+              }
+            }
+          ]
+        }
+      );
+
+      assert.equal(res.content, 'OK');
+      assert.ok(!res.toolsDegraded);
+      assert.equal(sentBodies.length, 2);
+      assert.equal(sentBodies[0].reasoning_effort, 'high');
+      assert.ok(Array.isArray(sentBodies[0].tools));
+      assert.equal('reasoning_effort' in sentBodies[1], false);
+      assert.ok(Array.isArray(sentBodies[1].tools), 'Expected tools to be kept on first 400 retry');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('repairs single-backslash LaTeX JSON in aiExamChunker and prevents x < y flicker in splitThinkBlocks', () => {
+    const rawUnescaped =
+      '```json\n{"problems":[{"title":"第1题 分式根式","questionText":"求 $\\frac{1}{\\sqrt{x}}$ 的积分","knowledgePoints":["积分"],"difficulty":"基础","hintKeywords":["幂函数"]}]}\n```';
+    const parsed = parseAiExamChunkJson(rawUnescaped);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.problems.length, 1);
+      assert.ok(parsed.problems[0].questionText.includes('\\frac'));
+      assert.ok(parsed.problems[0].questionText.includes('\\sqrt'));
+    }
+
+    const ineq = splitThinkBlocks('已知 x <');
+    assert.equal(ineq.content, '已知 x <');
+    assert.equal(ineq.isThinking, false);
+
+    const thought = splitThinkBlocks('<thought>先检查定义域</thought>\n\n第一步看分子');
+    assert.equal(thought.reasoning, '先检查定义域');
+    assert.equal(thought.content, '第一步看分子');
+    assert.equal(thought.isThinking, false);
+
+    const reasoning = splitThinkBlocks('<reasoning>展开泰勒</reasoning>保留三阶');
+    assert.equal(reasoning.reasoning, '展开泰勒');
+    assert.equal(reasoning.content, '保留三阶');
   });
 });

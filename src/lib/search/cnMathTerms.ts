@@ -264,15 +264,24 @@ export const MATH_QUERY_SYNONYM_RULES: ReadonlyArray<MathQuerySynonymRule> = [
 
 /**
  * 面向本地 RAG 检索的轻量同义词与错别字归一化。
- * 对非数学闲聊短句（未命中任何规则）原样返回，appliedAliases 为空。
+ * - 错别字纠偏（replaceInPlace）直接替换原查询，返回在 primaryQuery 中。
+ * - 同义扩展词单独返回在 expansionTerms 中，供检索引擎施加低权重且不稀释原词 IDF 分母。
+ * - 对非数学闲聊短句（未命中任何规则）原样返回，appliedAliases 与 expansionTerms 为空。
  */
 export function normalizeMathQuerySynonyms(query: string): {
+  primaryQuery: string;
+  expansionTerms: string[];
   normalizedQuery: string;
   appliedAliases: string[];
 } {
   const trimmed = (query || '').trim();
   if (!trimmed) {
-    return { normalizedQuery: '', appliedAliases: [] };
+    return {
+      primaryQuery: '',
+      expansionTerms: [],
+      normalizedQuery: '',
+      appliedAliases: []
+    };
   }
 
   let working = trimmed;
@@ -286,7 +295,7 @@ export function normalizeMathQuerySynonyms(query: string): {
 
     if (rule.replaceInPlace) {
       working = working.replace(rule.pattern, rule.canonical);
-    } else if (!working.includes(rule.canonical)) {
+    } else if (!working.includes(rule.canonical) && !expansions.includes(rule.canonical)) {
       expansions.push(rule.canonical);
     }
     if (!appliedAliases.includes(rule.label)) {
@@ -294,12 +303,29 @@ export function normalizeMathQuerySynonyms(query: string): {
     }
   }
 
-  if (expansions.length === 0) {
-    return { normalizedQuery: working, appliedAliases };
+  const expansionTerms = Array.from(
+    new Set(
+      expansions
+        .join(' ')
+        .split(/\s+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0 && !working.includes(t))
+    )
+  );
+
+  if (expansionTerms.length === 0) {
+    return {
+      primaryQuery: working,
+      expansionTerms: [],
+      normalizedQuery: working,
+      appliedAliases
+    };
   }
 
   return {
-    normalizedQuery: `${working} ${expansions.join(' ')}`.trim(),
+    primaryQuery: working,
+    expansionTerms,
+    normalizedQuery: `${working} ${expansionTerms.join(' ')}`.trim(),
     appliedAliases
   };
 }

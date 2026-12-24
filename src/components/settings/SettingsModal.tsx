@@ -112,6 +112,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (open) {
       setSelectedPreset(detectProviderPresetId(settings.modelConfig.baseUrl));
       setProxyBaseUrlDraft(getConfiguredApiBaseUrl());
+      setReasoningEffort(loadReasoningEffort());
       setProxyBaseSavedTip(null);
       return;
     }

@@ -21,71 +21,71 @@ export const BUILTIN_THEME_PRESETS: ReadonlyArray<ThemePresetDefinition> = [
   {
     id: 'parchment-light',
     name: '书院温润 · 浅',
-    description: '柔和纸感 · 12/16px 圆角',
+    description: '去黄象牙白 · 低饱和赭石',
     mode: 'light',
     styleGroup: 'parchment',
     colors: {
-      frame: '#FAF7F2',
-      canvas: '#FFFFFF',
-      surface: '#F3EDE3',
-      border: '#E5DACB',
+      frame: '#F4F2ED',
+      canvas: '#FCFBF9',
+      surface: '#F0ECE4',
+      border: '#EAE6DE',
       ink: '#1C1917',
       muted: '#635B52',
-      accent: '#A65D37',
-      accentHover: '#8D4D2C',
-      accentSoft: '#F4E8DE'
+      accent: '#B85A34',
+      accentHover: '#8E472A',
+      accentSoft: '#F4E9DF'
     },
     brandColors: {
       bg: '#F9F6F0',
-      ring: '#E8D5C4',
-      integral: '#AD5E38',
+      ring: '#D2B093',
+      integral: '#A65635',
       star: '#332A21'
     }
   },
   {
     id: 'parchment-dark',
     name: '书院温润 · 深',
-    description: '柔和纸感 · 暖炭夜读',
+    description: '暖炭夜读 · 柔和赤陶',
     mode: 'dark',
     styleGroup: 'parchment',
     colors: {
-      frame: '#181512',
-      canvas: '#221E1A',
-      surface: '#2B2520',
-      border: '#352D26',
+      frame: '#1A1714',
+      canvas: '#141210',
+      surface: '#211D19',
+      border: '#2C2722',
       ink: '#EDE7DE',
       muted: '#A89E92',
-      accent: '#D98A5C',
-      accentHover: '#E59C72',
-      accentSoft: '#382920'
+      accent: '#D98555',
+      accentHover: '#E09366',
+      accentSoft: '#33251D'
     },
     brandColors: {
-      bg: '#26211C',
-      ring: '#5C4738',
-      integral: '#D98A5C',
+      bg: '#221E1A',
+      ring: '#8D6B53',
+      integral: '#D98555',
       star: '#F5EFE6'
     }
   },
   {
     id: 'crisp-light',
     name: '清爽锐利 · 浅',
-    description: '现代锐利 · 8/10px 圆角',
+    description: '纯白画布 · 现代锐利',
     mode: 'light',
     styleGroup: 'crisp',
     colors: {
-      frame: '#F8FAFC',
+      frame: '#F7F8FA',
       canvas: '#FFFFFF',
-      surface: '#F1F5F9',
-      border: '#E2E8F0',
+      surface: '#F1F3F6',
+      border: '#E8EBF0',
       ink: '#0F172A',
       muted: '#526075',
       accent: '#2563EB',
       accentHover: '#1D4ED8',
-      accentSoft: '#EFF6FF'
+      accentSoft: '#EEF4FF'
     },
     brandColors: {
       bg: '#EFF6FF',
-      ring: '#BFDBFE',
+      ring: '#8AB8FA',
       integral: '#2563EB',
       star: '#0F172A'
     }
@@ -93,24 +93,24 @@ export const BUILTIN_THEME_PRESETS: ReadonlyArray<ThemePresetDefinition> = [
   {
     id: 'crisp-dark',
     name: '清爽锐利 · 深',
-    description: '现代锐利 · 清蓝深色',
+    description: '深曜蓝灰 · 克制品牌蓝',
     mode: 'dark',
     styleGroup: 'crisp',
     colors: {
-      frame: '#0F1115',
-      canvas: '#161A22',
-      surface: '#1E2430',
-      border: '#262C38',
+      frame: '#101319',
+      canvas: '#0B0D11',
+      surface: '#161B24',
+      border: '#202634',
       ink: '#F1F5F9',
       muted: '#94A3B8',
-      accent: '#60A5FA',
-      accentHover: '#93C5FD',
-      accentSoft: '#1B2840'
+      accent: '#5B8DEF',
+      accentHover: '#4C7EE3',
+      accentSoft: '#172236'
     },
     brandColors: {
-      bg: '#172033',
-      ring: '#334155',
-      integral: '#60A5FA',
+      bg: '#151C29',
+      ring: '#526D96',
+      integral: '#5B8DEF',
       star: '#F8FAFC'
     }
   }
@@ -443,7 +443,8 @@ export function applyAppearanceToDocument(
       '--color-accent-soft',
       hexToRgbTriplet(colors.accentSoft)
     );
-    root.style.setProperty('--bg', colors.frame);
+    root.style.setProperty('--sidebar', colors.frame);
+    root.style.setProperty('--bg', colors.canvas);
     root.style.setProperty('--surface', colors.canvas);
     root.style.setProperty('--surface-muted', colors.surface);
     root.style.setProperty('--border', borderHex);

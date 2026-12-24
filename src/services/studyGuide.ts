@@ -164,7 +164,7 @@ function extractJsonCandidate(raw: string): string | null {
 /**
  * 修复 JSON 字符串内漏双写的 LaTeX 单反斜杠与未转义控制字符，并清理尾逗号
  */
-function repairJsonLatexEscapes(input: string): string {
+export function repairJsonLatexEscapes(input: string): string {
   let out = '';
   let inString = false;
   let i = 0;

@@ -130,24 +130,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
     {}
   );
-  const [secondaryOpen, setSecondaryOpen] = useState<boolean>(() =>
-    visibleTabs.some((t) => t.group === 'secondary' && t.id === activeTab)
-  );
-
-  const primaryTabs = useMemo(
-    () => visibleTabs.filter((t) => t.group === 'primary'),
-    [visibleTabs]
-  );
-  const secondaryTabs = useMemo(
-    () => visibleTabs.filter((t) => t.group === 'secondary'),
-    [visibleTabs]
-  );
-  const secondaryBadgeTotal = useMemo(
-    () => secondaryTabs.reduce((sum, t) => sum + (t.badgeCount ?? 0), 0),
-    [secondaryTabs]
-  );
-  const activeInSecondary = secondaryTabs.some((t) => t.id === activeTab);
-  const isSecondaryExpanded = secondaryOpen || activeInSecondary;
 
   const archivedCount = useMemo(
     () => sessions.filter((s) => s.archived).length,
@@ -396,7 +378,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           onClick={onCreateSession}
           title="新建对话"
           aria-label="新建对话"
-          className={`flex items-center justify-center gap-1.5 rounded-xl bg-accent font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover ${
+          className={`sc-btn-primary flex items-center justify-center gap-1.5 rounded-xl font-semibold shadow-sm ${
             isCollapsed ? 'mx-auto h-9 w-9 p-0' : 'w-full px-3 py-2 text-xs'
           }`}
         >
@@ -404,150 +386,77 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           {!isCollapsed && <span>新建对话</span>}
         </button>
 
-        {/* 主功能导航（两级分组：主工作区 + 可折叠次级区） */}
-        <nav aria-label="主功能导航" className="space-y-1.5">
-          <div data-sidebar-group="primary" className="space-y-0.5">
-            {primaryTabs.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  data-nav-tab={tab.id}
-                  title={tab.description || (isCollapsed ? tab.label : undefined)}
-                  aria-label={tab.label}
-                  aria-current={isActive ? 'page' : undefined}
-                  onClick={() => onSelectTab(tab.id)}
-                  className={`flex items-center rounded-xl text-xs transition-all ${
-                    isCollapsed
-                      ? 'mx-auto h-9 w-9 justify-center p-0'
-                      : 'w-full gap-2.5 px-2.5 py-2'
-                  } ${
-                    isActive
-                      ? 'bg-canvas/95 font-semibold text-accent shadow-sm ring-1 ring-ink/10'
-                      : 'font-medium text-ink/75 hover:bg-canvas/60 hover:text-ink'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
+        {/* 主功能导航（7 个一级入口直接平铺并列，无折叠分组与中间分割线） */}
+        <nav aria-label="主功能导航" data-sidebar-flat-nav="true" className="space-y-0.5">
+          {visibleTabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            const hasBadge = Boolean(tab.badgeCount && tab.badgeCount > 0);
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                data-nav-tab={tab.id}
+                title={
+                  tab.description
+                    ? isCollapsed
+                      ? `${tab.label}：${tab.description}`
+                      : tab.description
+                    : isCollapsed
+                      ? tab.label
+                      : undefined
+                }
+                aria-label={tab.label}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => onSelectTab(tab.id)}
+                className={`relative flex items-center rounded-xl text-xs transition-all ${
+                  isCollapsed
+                    ? 'mx-auto h-9 w-9 justify-center p-0'
+                    : 'w-full justify-between gap-2 px-2.5 py-1.5'
+                } ${
+                  isActive
+                    ? 'bg-canvas font-semibold text-ink shadow-sm ring-1 ring-ink/[0.07]'
+                    : 'font-medium text-ink/75 hover:bg-canvas/60 hover:text-ink'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      isActive ? 'text-accent' : 'text-muted'
+                    }`}
+                  />
                   {!isCollapsed && <span className="truncate">{tab.label}</span>}
-                </button>
-              );
-            })}
-          </div>
-
-          {secondaryTabs.length > 0 && (
-            <div
-              data-sidebar-group="secondary"
-              className="border-t border-ink/10 pt-1.5"
-            >
-              {isCollapsed ? (
-                <div className="space-y-0.5">
-                  {secondaryTabs.map((tab) => {
-                    const Icon = tab.icon;
-                    const isActive = activeTab === tab.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        data-nav-tab={tab.id}
-                        title={tab.description ? `${tab.label}：${tab.description}` : tab.label}
-                        aria-label={tab.label}
-                        aria-current={isActive ? 'page' : undefined}
-                        onClick={() => onSelectTab(tab.id)}
-                        className={`relative mx-auto flex h-9 w-9 items-center justify-center rounded-xl transition-all ${
-                          isActive
-                            ? 'bg-canvas/95 font-semibold text-accent shadow-sm ring-1 ring-ink/10'
-                            : 'text-ink/70 hover:bg-canvas/60 hover:text-ink'
-                        }`}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        {tab.badgeCount && tab.badgeCount > 0 ? (
-                          <span
-                            data-due-flashcard-badge="true"
-                            className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 font-mono text-[9px] font-bold text-white"
-                          >
-                            {tab.badgeCount > 99 ? '99+' : tab.badgeCount}
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    data-sidebar-secondary-toggle="true"
-                    aria-expanded={isSecondaryExpanded}
-                    onClick={() => setSecondaryOpen((prev) => !prev)}
-                    className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold text-muted transition-colors hover:bg-canvas/55 hover:text-ink"
-                  >
-                    <span className="truncate">Agent 记忆与工坊</span>
-                    <span className="flex shrink-0 items-center gap-1">
-                      {!isSecondaryExpanded && secondaryBadgeTotal > 0 && (
-                        <span
-                          data-due-flashcard-badge="true"
-                          className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 font-mono text-[9px] font-bold text-white"
-                        >
-                          {secondaryBadgeTotal > 99 ? '99+' : secondaryBadgeTotal}
-                        </span>
-                      )}
-                      <ChevronDown
-                        className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
-                          isSecondaryExpanded ? 'rotate-0' : '-rotate-90'
-                        }`}
-                      />
+                </span>
+                {isCollapsed ? (
+                  hasBadge ? (
+                    <span
+                      data-due-flashcard-badge="true"
+                      className="tabular-nums absolute right-0.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 font-mono text-[9px] font-bold text-white"
+                    >
+                      {(tab.badgeCount ?? 0) > 99 ? '99+' : tab.badgeCount}
                     </span>
-                  </button>
-
-                  <div
-                    className="sc-collapse"
-                    data-open={isSecondaryExpanded ? 'true' : 'false'}
-                    aria-hidden={!isSecondaryExpanded}
-                  >
-                    <div className="sc-collapse-inner">
-                      <div className="space-y-0.5 pt-1">
-                        {secondaryTabs.map((tab) => {
-                          const Icon = tab.icon;
-                          const isActive = activeTab === tab.id;
-                          return (
-                            <button
-                              key={tab.id}
-                              type="button"
-                              data-nav-tab={tab.id}
-                              title={tab.description || tab.label}
-                              aria-label={tab.label}
-                              aria-current={isActive ? 'page' : undefined}
-                              onClick={() => onSelectTab(tab.id)}
-                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs transition-all ${
-                                isActive
-                                  ? 'bg-canvas/95 font-semibold text-accent shadow-sm ring-1 ring-ink/10'
-                                  : 'font-medium text-ink/75 hover:bg-canvas/60 hover:text-ink'
-                              }`}
-                            >
-                              <span className="flex min-w-0 items-center gap-2.5">
-                                <Icon className="h-4 w-4 shrink-0" />
-                                <span className="truncate">{tab.label}</span>
-                              </span>
-                              {tab.badgeCount && tab.badgeCount > 0 ? (
-                                <span
-                                  data-due-flashcard-badge="true"
-                                  className="inline-flex h-4 min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-1.5 font-mono text-[10px] font-bold text-white"
-                                >
-                                  {tab.badgeCount > 99 ? '99+' : tab.badgeCount}
-                                </span>
-                              ) : null}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+                  ) : null
+                ) : (
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {hasBadge && (
+                      <span
+                        data-due-flashcard-badge="true"
+                        className="tabular-nums inline-flex h-4 min-w-[18px] items-center justify-center rounded-full bg-accent-soft px-1.5 font-mono text-[10px] font-semibold text-accent"
+                      >
+                        {(tab.badgeCount ?? 0) > 99 ? '99+' : tab.badgeCount}
+                      </span>
+                    )}
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-accent"
+                      />
+                    )}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
       </div>
 
@@ -631,7 +540,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                           )}
                           <span className="truncate">{group.label}</span>
                         </span>
-                        <span className="font-mono text-[10px] opacity-75">
+                        <span className="tabular-nums font-mono text-[10px] opacity-75">
                           {group.items.length}
                         </span>
                       </button>
@@ -673,7 +582,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               onClick={onToggleDemoMode}
               className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
                 demoMode
-                  ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  ? 'sc-success-badge'
                   : 'border-ink/10 bg-canvas/70 text-muted hover:text-ink'
               }`}
             >
@@ -714,7 +623,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               onClick={onToggleDemoMode}
               className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 demoMode
-                  ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  ? 'sc-success-badge'
                   : 'border-ink/10 bg-canvas/70 text-muted hover:text-ink'
               }`}
               title="切换免 API Key 演示模式"
@@ -727,7 +636,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 aria-hidden="true"
                 className={`inline-flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${
                   demoMode
-                    ? 'justify-end bg-emerald-500'
+                    ? 'justify-end bg-[var(--success)]'
                     : 'justify-start bg-ink/25'
                 }`}
               >

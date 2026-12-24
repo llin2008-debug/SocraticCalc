@@ -41,7 +41,7 @@ npm run dev
 ### 自动化单测、类型检查与生产构建
 
 ```bash
-npm test                                    # 57/57 零依赖 node:test 单测
+npm test                                    # 61/61 零依赖 node:test 单测
 npm run typecheck && npm run build && npm run preview
 ```
 
@@ -94,7 +94,7 @@ SocraticCalc/
 │   ├── screenshots/             # 6 张 1440×900 @2x 实机界面截图
 │   ├── REPORT_MATERIALS.md      # 课程报告与答辩 PPT 量化素材包
 │   └── DEMO_SCRIPT.md           # ≤2 分钟录屏分镜、5 分钟答辩路径与 Q&A 口径
-├── tests/                       # 零依赖 node:test 单测（57/57）与 ts-loader.mjs（支持 ?raw）
+├── tests/                       # 零依赖 node:test 单测（61/61）与 ts-loader.mjs（支持 ?raw）
 ├── public/
 │   └── sample-exams/            # 预置高数、线代 Markdown 示例真题
 ├── src/

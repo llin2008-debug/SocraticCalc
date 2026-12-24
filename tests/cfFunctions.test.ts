@@ -156,6 +156,61 @@ test('chat onRequestPost streams SSE and forwards tools, and preserves upstream 
   }
 });
 
+test('chat onRequestPost forwards valid reasoning_effort and silently drops invalid values', async () => {
+  const originalFetch = globalThis.fetch;
+  const bodies: Array<Record<string, unknown>> = [];
+
+  try {
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+      return new Response(
+        JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ok' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const validRes = await chatPost({
+      request: makeJsonRequest('https://socraticcalc.xyz/api/chat', {
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-4o-mini',
+        stream: false,
+        reasoning_effort: 'high',
+        messages: [{ role: 'user', content: 'hi' }]
+      })
+    });
+    assert.equal(validRes.status, 200);
+
+    const invalidStrRes = await chatPost({
+      request: makeJsonRequest('https://socraticcalc.xyz/api/chat', {
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-4o-mini',
+        stream: false,
+        reasoning_effort: 'max',
+        messages: [{ role: 'user', content: 'hi' }]
+      })
+    });
+    assert.equal(invalidStrRes.status, 200);
+
+    const invalidObjRes = await chatPost({
+      request: makeJsonRequest('https://socraticcalc.xyz/api/chat', {
+        baseUrl: 'https://api.example.com/v1',
+        model: 'gpt-4o-mini',
+        stream: false,
+        reasoning_effort: { level: 'high' },
+        messages: [{ role: 'user', content: 'hi' }]
+      })
+    });
+    assert.equal(invalidObjRes.status, 200);
+
+    assert.equal(bodies.length, 3);
+    assert.equal(bodies[0].reasoning_effort, 'high');
+    assert.equal('reasoning_effort' in bodies[1], false);
+    assert.equal('reasoning_effort' in bodies[2], false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('search onRequestPost returns 400 on empty query and degrades to 200 local_only on network failure', async () => {
   const emptyRes = await searchPost({
     request: makeJsonRequest('https://socraticcalc.xyz/api/search', {
