@@ -173,3 +173,117 @@ export async function getSavedStudyGuide(
   if (!trimmed) return list[0];
   return list.find((item) => item.id === trimmed) ?? null;
 }
+
+/**
+ * 按 ID 批量删除本地历史学案记录（同步更新 localStorage 镜像与 Dexie pluginData）。
+ */
+export async function deleteSavedStudyGuides(ids: string[]): Promise<number> {
+  const uniqueIds = Array.from(
+    new Set(
+      ids
+        .filter((id): id is string => typeof id === 'string')
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  );
+  if (uniqueIds.length === 0) return 0;
+
+  const existing = await listSavedStudyGuides();
+  const idSet = new Set(uniqueIds);
+  const nextItems = existing.filter((item) => !idSet.has(item.id));
+  const deletedCount = existing.length - nextItems.length;
+  if (deletedCount === 0) return 0;
+
+  const nowIso = new Date().toISOString();
+  writeLocalEnvelope({ items: nextItems, updatedAt: nowIso });
+
+  const ready = await ensureDexieReady();
+  if (ready.ok && !ready.fallbackToLocalStorage) {
+    try {
+      await db.pluginData.put({
+        pluginId: STUDY_GUIDE_PLUGIN_ID,
+        key: STUDY_GUIDE_HISTORY_KEY,
+        value: nextItems,
+        updatedAt: nowIso
+      });
+    } catch {
+      // 已有 localStorage 镜像兜底
+    }
+  }
+  return deletedCount;
+}
+
+/**
+ * 将结构化复习学案转为标准 Markdown：
+ * - includeSolutions=false（默认，用于按需归档进 RAG 知识库）：保留知识点、公式表、错因诊断及巩固题题干+起手提示，
+ *   严禁写入完整解答 solution，守住 AC-2 防剧透红线；
+ * - includeSolutions=true（用于导出独立 .md 学案文件）：包含可折叠的完整解析与答案。
+ */
+export function formatStudyGuideToMarkdown(
+  payload: StudyGuidePayload,
+  options?: { includeSolutions?: boolean }
+): string {
+  const includeSolutions = Boolean(options?.includeSolutions);
+  const lines: string[] = [];
+
+  lines.push(`# ${payload.title}`);
+  lines.push('');
+  if (payload.knowledgePoints.length > 0) {
+    lines.push(`- 考点标签：${payload.knowledgePoints.join('、')}`);
+    lines.push('');
+  }
+  if (payload.summary.trim()) {
+    lines.push(`> ${payload.summary.trim()}`);
+    lines.push('');
+  }
+
+  if (payload.formulaCheatSheet.length > 0) {
+    lines.push('## 核心公式速查与使用时机');
+    lines.push('');
+    for (const f of payload.formulaCheatSheet) {
+      lines.push(`- **${f.name}**：${f.expression}`);
+      if (f.usageTip.trim()) {
+        lines.push(`  - 提示：${f.usageTip.trim()}`);
+      }
+    }
+    lines.push('');
+  }
+
+  if (payload.mistakeReviews.length > 0) {
+    lines.push('## 高频错题诊断与关键方法');
+    lines.push('');
+    payload.mistakeReviews.forEach((rev, idx) => {
+      lines.push(`### 错题复盘 ${idx + 1}`);
+      lines.push(`- 原题：${rev.originalQuestion}`);
+      lines.push(`- 误区诊断：${rev.errorDiagnosis}`);
+      lines.push(`- 核心思路提示：${rev.keyMethod}`);
+      if (rev.checkpointTip.trim()) {
+        lines.push(`- 收尾核验：${rev.checkpointTip.trim()}`);
+      }
+      lines.push('');
+    });
+  }
+
+  if (payload.practiceProblems.length > 0) {
+    payload.practiceProblems.forEach((prob, idx) => {
+      lines.push(`## 巩固练习 ${idx + 1}（${prob.difficulty}）`);
+      lines.push('');
+      lines.push(prob.question);
+      lines.push('');
+      lines.push('### 核心思路提示');
+      lines.push(prob.hint);
+      lines.push('');
+      if (includeSolutions && prob.solution.trim()) {
+        lines.push('<details>');
+        lines.push('<summary>展开完整解答</summary>');
+        lines.push('');
+        lines.push(prob.solution);
+        lines.push('');
+        lines.push('</details>');
+        lines.push('');
+      }
+    });
+  }
+
+  return lines.join('\n').trim() + '\n';
+}

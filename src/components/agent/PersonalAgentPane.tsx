@@ -837,6 +837,15 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                       ))}
                     </ul>
                   )}
+                  {ev.confirm.kind === 'delete_study_guides' && (
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-ink/85">
+                      {ev.confirm.guideTitles.slice(0, 5).map((t, i) => (
+                        <li key={i} className="truncate">
+                          {t}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   <div className="flex flex-wrap items-center gap-2 pt-1.5">
                     <button
                       type="button"

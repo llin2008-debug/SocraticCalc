@@ -384,29 +384,122 @@ export async function updateFlashcardSubject(
   subject: SubjectType,
   subjectId?: string
 ): Promise<FlashcardItem | null> {
+  const res = await updateFlashcard(id, {
+    subject,
+    subjectId: subjectId?.trim() || subject
+  });
+  return res?.updated ?? null;
+}
+
+export interface FlashcardUpdatePatch {
+  front?: string;
+  back?: string;
+  deck?: string;
+  subject?: SubjectType;
+  subjectId?: string;
+  tags?: string[];
+}
+
+/**
+ * 编辑指定抽认卡的内容/卡组/学科/标签，返回修改前后快照以支持一键撤销。
+ */
+export async function updateFlashcard(
+  id: string,
+  patch: FlashcardUpdatePatch
+): Promise<{ previous: FlashcardItem; updated: FlashcardItem } | null> {
   const all = await listFlashcards();
   const target = all.find((c) => c.id === id);
   if (!target) return null;
+
+  const previous: FlashcardItem = { ...target, tags: [...target.tags] };
+  const nextFront =
+    typeof patch.front === 'string' && patch.front.trim()
+      ? patch.front.trim()
+      : target.front;
+  const nextBack =
+    typeof patch.back === 'string' && patch.back.trim()
+      ? patch.back.trim()
+      : target.back;
+  const nextDeck =
+    typeof patch.deck === 'string' && patch.deck.trim()
+      ? patch.deck.trim().slice(0, 40)
+      : target.deck;
+  const nextSubject: SubjectType =
+    patch.subject === 'calculus' || patch.subject === 'linalg'
+      ? patch.subject
+      : target.subject;
+  const nextSubjectId =
+    typeof patch.subjectId === 'string' && patch.subjectId.trim()
+      ? patch.subjectId.trim()
+      : patch.subject
+        ? nextSubject
+        : target.subjectId;
+  const nextTags = Array.isArray(patch.tags)
+    ? patch.tags
+        .filter((t): t is string => typeof t === 'string' && t.trim().length > 0)
+        .map((t) => t.trim())
+        .slice(0, 6)
+    : target.tags;
+
   const nowIso = new Date().toISOString();
   const updated: FlashcardItem = {
     ...target,
-    subject,
-    subjectId: subjectId?.trim() || subject,
+    front: nextFront,
+    back: nextBack,
+    deck: nextDeck,
+    subject: nextSubject,
+    subjectId: nextSubjectId,
+    tags: nextTags,
     updatedAt: nowIso
   };
+
   const ready = await ensureDexieReady();
   if (!ready.ok || ready.fallbackToLocalStorage) {
     const nextList = all.map((c) => (c.id === id ? updated : c));
     writeFallbackCards(nextList);
-    return updated;
+    return { previous, updated };
   }
+
   await db.pluginData.put({
     pluginId: FLASHCARD_PLUGIN_ID,
     key: `${FLASHCARD_KEY_PREFIX}${updated.id}`,
     value: updated,
     updatedAt: nowIso
   });
-  return updated;
+  return { previous, updated };
+}
+
+/**
+ * 精确恢复抽认卡快照（供 Personal Agent 一键撤销评级或编辑操作）。
+ */
+export async function restoreFlashcardSnapshot(
+  snapshot: FlashcardItem
+): Promise<void> {
+  if (!snapshot?.id) return;
+  const nowIso = new Date().toISOString();
+  const restored: FlashcardItem = {
+    ...snapshot,
+    tags: [...(snapshot.tags ?? [])],
+    updatedAt: nowIso
+  };
+
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    const existing = readFallbackCards();
+    const hasExisting = existing.some((c) => c.id === restored.id);
+    const nextList = hasExisting
+      ? existing.map((c) => (c.id === restored.id ? restored : c))
+      : [...existing, restored];
+    writeFallbackCards(nextList);
+    return;
+  }
+
+  await db.pluginData.put({
+    pluginId: FLASHCARD_PLUGIN_ID,
+    key: `${FLASHCARD_KEY_PREFIX}${restored.id}`,
+    value: restored,
+    updatedAt: nowIso
+  });
 }
 
 const DEMO_SAMPLE_CARDS: ReadonlyArray<FlashcardCreateInput> = [

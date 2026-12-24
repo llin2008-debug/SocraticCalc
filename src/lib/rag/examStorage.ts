@@ -658,3 +658,139 @@ export async function deleteStudyDocByIdAsync(docId: string): Promise<boolean> {
   const saved = await saveExamDocumentsAsync(nextDocs);
   return saved.ok;
 }
+
+export type MutateExamDocResult =
+  | {
+      ok: true;
+      doc: StoredExamDocument;
+      previous: { title: string; fileName: string; rawContent: string };
+      chunkCount: number;
+    }
+  | { ok: false; error: string };
+
+/**
+ * 重命名用户/Agent 知识库文档（保护内置预置样卷不可改）。
+ */
+export async function renameExamDocumentAsync(
+  docId: string,
+  nextTitle: string
+): Promise<MutateExamDocResult> {
+  const cleanTitle = nextTitle.trim().slice(0, 60);
+  if (!cleanTitle) {
+    return { ok: false, error: '文档新标题不能为空。' };
+  }
+  const docs = await loadExamDocumentsAsync();
+  const target = docs.find((d) => d.id === docId);
+  if (!target) {
+    return { ok: false, error: '未找到指定知识库文档。' };
+  }
+  if (target.isPreset) {
+    return { ok: false, error: '内置预置真题样卷不支持重命名。' };
+  }
+
+  const previous = {
+    title: target.title,
+    fileName: target.fileName,
+    rawContent: target.rawContent
+  };
+  const safeBase = cleanTitle
+    .replace(/[\\/:*?"<>|\s]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 48);
+  const nextFileName = `${safeBase || 'study-note'}.md`;
+
+  // 若正文首行是 # 标题，同步更新首行标题保持一致
+  const nextRawContent = /^#\s+.+/m.test(target.rawContent)
+    ? target.rawContent.replace(/^#\s+.+/m, `# ${cleanTitle}`)
+    : target.rawContent;
+
+  const chunks = chunkExamMarkdown({
+    docId: target.id,
+    fileName: nextFileName,
+    rawContent: nextRawContent,
+    subject: target.subject
+  });
+
+  const updatedDoc: StoredExamDocument = {
+    ...target,
+    title: cleanTitle,
+    fileName: nextFileName,
+    rawContent: nextRawContent,
+    chunkCount: chunks.length
+  };
+  const nextDocs = docs.map((d) => (d.id === docId ? updatedDoc : d));
+  chunkCache.delete(docId);
+  await saveExamDocumentsAsync(nextDocs);
+
+  return {
+    ok: true,
+    doc: updatedDoc,
+    previous,
+    chunkCount: chunks.length
+  };
+}
+
+/**
+ * 编辑或追加用户/Agent 知识库文档正文（保护内置预置样卷不可改），并同步重算题块与清理缓存。
+ */
+export async function updateExamDocumentContentAsync(params: {
+  docId: string;
+  markdown: string;
+  mode?: 'replace' | 'append';
+  titleOverride?: string;
+  fileNameOverride?: string;
+}): Promise<MutateExamDocResult> {
+  const { docId, markdown, mode = 'replace', titleOverride, fileNameOverride } = params;
+  const cleanBody = markdown.replace(/\r\n/g, '\n').trim();
+  if (!cleanBody) {
+    return { ok: false, error: '更新的文档正文不能为空。' };
+  }
+
+  const docs = await loadExamDocumentsAsync();
+  const target = docs.find((d) => d.id === docId);
+  if (!target) {
+    return { ok: false, error: '未找到指定知识库文档。' };
+  }
+  if (target.isPreset) {
+    return { ok: false, error: '内置预置真题样卷不支持修改正文。' };
+  }
+
+  const previous = {
+    title: target.title,
+    fileName: target.fileName,
+    rawContent: target.rawContent
+  };
+
+  const nextRawContent =
+    mode === 'append'
+      ? `${target.rawContent.trimEnd()}\n\n${cleanBody}`
+      : cleanBody;
+  const nextTitle = titleOverride?.trim() || target.title;
+  const nextFileName = fileNameOverride?.trim() || target.fileName;
+
+  const chunks = chunkExamMarkdown({
+    docId: target.id,
+    fileName: nextFileName,
+    rawContent: nextRawContent,
+    subject: target.subject
+  });
+
+  const updatedDoc: StoredExamDocument = {
+    ...target,
+    title: nextTitle,
+    fileName: nextFileName,
+    rawContent: nextRawContent,
+    chunkCount: chunks.length
+  };
+  const nextDocs = docs.map((d) => (d.id === docId ? updatedDoc : d));
+  chunkCache.delete(docId);
+  await saveExamDocumentsAsync(nextDocs);
+
+  return {
+    ok: true,
+    doc: updatedDoc,
+    previous,
+    chunkCount: chunks.length
+  };
+}

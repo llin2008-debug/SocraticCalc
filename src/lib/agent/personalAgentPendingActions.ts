@@ -69,6 +69,9 @@ export function formatConfirmActionShortLabel(
   if (confirm.kind === 'delete_plugins') {
     return `删除 ${confirm.pluginIds.length} 个插件/Gem`;
   }
+  if (confirm.kind === 'delete_study_guides') {
+    return `删除 ${confirm.guideIds.length} 份历史学案`;
+  }
   return `生成「${getStudyGuideSizeLabel(confirm.size)}」学案`;
 }
 
@@ -86,6 +89,7 @@ export function buildPendingActionsSummary(
   let ragDocCount = 0;
   const subjectNames: string[] = [];
   let pluginCount = 0;
+  let studyGuideDeleteCount = 0;
   const guideLabels: string[] = [];
 
   for (const entry of entries) {
@@ -102,6 +106,8 @@ export function buildPendingActionsSummary(
       subjectNames.push(c.subjectName);
     } else if (c.kind === 'delete_plugins') {
       pluginCount += c.pluginIds.length;
+    } else if (c.kind === 'delete_study_guides') {
+      studyGuideDeleteCount += c.guideIds.length;
     } else if (c.kind === 'trigger_study_guide') {
       guideLabels.push(`生成「${getStudyGuideSizeLabel(c.size)}」学案`);
     }
@@ -116,6 +122,9 @@ export function buildPendingActionsSummary(
     parts.push(`删除学科「${name}」`);
   }
   if (pluginCount > 0) parts.push(`删除 ${pluginCount} 个插件/Gem`);
+  if (studyGuideDeleteCount > 0) {
+    parts.push(`删除 ${studyGuideDeleteCount} 份历史学案`);
+  }
   for (const g of guideLabels) {
     parts.push(g);
   }

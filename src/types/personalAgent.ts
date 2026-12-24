@@ -2,6 +2,7 @@
  * 个人学习管家 Agent 独立类型定义（不改动任何共享冻结契约与 Dexie SCHEMA_VERSION）
  */
 
+import type { FlashcardItem } from './flashcard';
 import type { MistakeItem, StudyGuideSize } from './mistake';
 import type { SubjectType } from './rag';
 import type { ThemePresetId } from './personalization';
@@ -140,6 +141,11 @@ export type PersonalAgentUndoAction =
       ids: string[];
     }
   | {
+      kind: 'restore_flashcard';
+      label: string;
+      snapshot: FlashcardItem;
+    }
+  | {
       kind: 'delete_memory';
       label: string;
       id: string;
@@ -151,6 +157,14 @@ export type PersonalAgentUndoAction =
       prevEnabled?: boolean;
       prevSubject?: SubjectType;
       prevSubjectId?: string;
+    }
+  | {
+      kind: 'restore_rag_doc_content';
+      label: string;
+      docId: string;
+      prevTitle: string;
+      prevFileName: string;
+      prevRawContent: string;
     }
   | {
       kind: 'delete_rag_doc_undo';
@@ -211,6 +225,12 @@ export type PersonalAgentConfirmAction =
       summary: string;
       pluginIds: string[];
       pluginNames: string[];
+    }
+  | {
+      kind: 'delete_study_guides';
+      summary: string;
+      guideIds: string[];
+      guideTitles: string[];
     }
   | {
       kind: 'trigger_study_guide';

@@ -33,12 +33,15 @@ import type { SubjectType } from '../../types/rag';
 import type { SubjectDefinition } from '../../types/subject';
 import { createMemory, deleteMemory, listMemories } from '../db/memoryRepo';
 import {
+  deleteSavedStudyGuides,
+  formatStudyGuideToMarkdown,
   getSavedStudyGuide,
   listSavedStudyGuides
 } from '../db/studyGuideRepo';
 import {
   addDaysToDateKey,
   computeDaysUntilDeadline,
+  formatLocalDateTimeSnapshot,
   getLocalDateKey,
   loadStudyPlan,
   saveStudyPlan,
@@ -49,7 +52,10 @@ import {
   deleteFlashcards,
   exportDeckToMarkdown,
   listDueFlashcards,
-  listFlashcards
+  listFlashcards,
+  restoreFlashcardSnapshot,
+  reviewFlashcard,
+  updateFlashcard
 } from '../plugins/flashcardService';
 import {
   deleteDeclarativePlugin,
@@ -63,7 +69,9 @@ import {
   getAllExamChunks,
   getChunksForDocument,
   loadExamDocumentsAsync,
+  renameExamDocumentAsync,
   toggleExamDocumentEnabledAsync,
+  updateExamDocumentContentAsync,
   updateExamDocumentSubjectAsync
 } from '../rag/examStorage';
 import { retrieveExamChunks } from '../rag/retriever';
@@ -236,7 +244,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'manage_mistakes_and_guide',
       description:
-        'L1/L2/L3 错题本与学案管理：查询错题列表与详情(list，可传 includeDetail=true 读取题干/错因/思路)、新增错题(add，可撤销)、修改错题笔记(update，可撤销)、标记已掌握/待复习(set_mastered，可撤销)、列出已生成学案历史(list_study_guides)、读取学案全文内容(read_study_guide，含知识点/公式表/错题复盘/练习题与解析)；删除错题(delete)和生成三档 HTML 学案(trigger_study_guide)为 L3 操作。',
+        'L1/L2/L3 错题本与学案管理：查询错题列表与详情(list，可传 includeDetail=true)、新增错题(add，可撤销)、修改错题笔记(update，可撤销)、标记已掌握/待复习(set_mastered，可撤销)、列出已生成学案历史(list_study_guides)、读取学案全文内容(read_study_guide)、按需将学案清洗为防剧透版方法讲义归档入 RAG 知识库(archive_study_guide_to_rag，可撤销)；删除错题(delete)、删除历史学案(delete_study_guide)和生成三档 HTML 学案(trigger_study_guide)为 L3 操作。',
       parameters: {
         type: 'object',
         properties: {
@@ -250,6 +258,8 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
               'delete',
               'list_study_guides',
               'read_study_guide',
+              'archive_study_guide_to_rag',
+              'delete_study_guide',
               'trigger_study_guide'
             ]
           },
@@ -276,7 +286,12 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
           mastered: { type: 'boolean' },
           guideId: {
             type: 'string',
-            description: '仅 read_study_guide 使用：要读取的学案 ID，省略时默认读取最新一份学案'
+            description: '目标学案 ID（read_study_guide / archive_study_guide_to_rag / delete_study_guide 使用，读取与归档省略时默认取最新一份）'
+          },
+          guideIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'delete_study_guide 批量删除的学案 ID 列表'
           },
           guideSize: { type: 'string', enum: ['compact', 'standard', 'intensive'] }
         },
@@ -289,7 +304,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'manage_flashcards_and_memory',
       description:
-        'L1/L2 抽认卡与长期记忆：查询全部抽认卡明细(list_flashcards，返回 id、正面题干、状态、到期时间)、查询到期抽认卡(list_due_flashcards)、新建复习抽认卡(create_flashcards，支持撤销)、查询或记录长期学情记忆(list_memories / save_memory，支持撤销)。',
+        'L1/L2 抽认卡与长期记忆：查询全部抽认卡明细(list_flashcards)、查询到期抽认卡(list_due_flashcards)、新建复习抽认卡(create_flashcards，可撤销)、对指定抽认卡执行 SM-2 复习评级(review_flashcard：again 重来 / hard 模糊 / good 掌握，可撤销)、编辑抽认卡正反面/卡组/学科/标签(update_flashcard，可撤销)、查询或记录长期学情记忆(list_memories / save_memory，可撤销)。',
       parameters: {
         type: 'object',
         properties: {
@@ -299,6 +314,8 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
               'list_flashcards',
               'list_due_flashcards',
               'create_flashcards',
+              'review_flashcard',
+              'update_flashcard',
               'list_memories',
               'save_memory'
             ]
@@ -312,6 +329,26 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
             type: 'string',
             enum: ['all', 'calculus', 'linalg'],
             description: '仅 list_flashcards 使用：按学科筛选，默认 all'
+          },
+          flashcardId: {
+            type: 'string',
+            description: '目标抽认卡 ID（review_flashcard / update_flashcard 使用）'
+          },
+          rating: {
+            type: 'string',
+            enum: ['again', 'hard', 'good'],
+            description: '仅 review_flashcard 使用：SM-2 熟练度评级（again=重来，hard=模糊/1天后，good=掌握/递进）'
+          },
+          card: {
+            type: 'object',
+            description: '仅 update_flashcard 使用的编辑字段',
+            properties: {
+              front: { type: 'string' },
+              back: { type: 'string' },
+              deck: { type: 'string' },
+              subject: { type: 'string', enum: ['calculus', 'linalg'] },
+              tags: { type: 'array', items: { type: 'string' } }
+            }
           },
           cards: {
             type: 'array',
@@ -389,7 +426,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'manage_rag_docs',
       description:
-        'L1/L2/L3 RAG 知识库与真题讲义文档管理：列出文档(list)、读取文档正文与切分题纲(read_doc)、伪向量检索片段(search)、启用/停用文档(toggle_enabled，可撤销)、改文档学科(set_subject，可撤销)、新建 Markdown 学习讲义入库(create_study_doc，可撤销)；删除用户文档(delete)为 L3 高危操作（内置示例卷不可删）。',
+        'L1/L2/L3 RAG 知识库与真题讲义文档管理：列出文档(list)、读取文档正文与切分题纲(read_doc)、伪向量检索片段(search)、启用/停用文档(toggle_enabled，可撤销)、改文档学科(set_subject，可撤销)、新建 Markdown 学习讲义入库(create_study_doc，可撤销)、重命名用户文档(rename，可撤销)、编辑或追加用户文档正文(update_content，可撤销)；删除用户文档(delete)为 L3 高危操作（内置示例卷不可改删）。',
       parameters: {
         type: 'object',
         properties: {
@@ -402,6 +439,8 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
               'toggle_enabled',
               'set_subject',
               'create_study_doc',
+              'rename',
+              'update_content',
               'delete'
             ]
           },
@@ -424,8 +463,13 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
             description: 'read_doc 最多返回的字符数（默认 6000，上限 16000）'
           },
           topK: { type: 'number', description: 'search 返回条数（默认 4，上限 8）' },
-          title: { type: 'string', description: 'create_study_doc 讲义标题' },
-          markdown: { type: 'string', description: 'create_study_doc 的 Markdown 正文' },
+          title: { type: 'string', description: 'create_study_doc 讲义标题或 rename 的新标题' },
+          markdown: { type: 'string', description: 'create_study_doc 或 update_content 的 Markdown 正文' },
+          mode: {
+            type: 'string',
+            enum: ['replace', 'append'],
+            description: '仅 update_content 使用：replace 整体替换（默认）或 append 末尾追加'
+          },
           tags: {
             type: 'array',
             items: { type: 'string' },
@@ -512,17 +556,27 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'export_data',
       description:
-        'L2 安全导出数据：一键导出脱敏全量备份 JSON（full_backup，自动剥离全部 API Key）、导出指定会话为 Markdown（session_markdown）或导出抽认卡组为 Markdown（flashcards_markdown）。注：导入恢复涉及文件选择器与覆盖风险，请引导用户在设置页手动操作。',
+        'L2 安全导出数据：一键导出脱敏全量备份 JSON（full_backup，自动剥离全部 API Key）、导出指定会话为 Markdown（session_markdown）、导出抽认卡组为 Markdown（flashcards_markdown）、导出历史学案为离线可打印 HTML（study_guide_html）或导出历史学案为 Markdown（study_guide_markdown）。注：导入恢复涉及文件选择器与覆盖风险，请引导用户在设置页手动操作。',
       parameters: {
         type: 'object',
         properties: {
           target: {
             type: 'string',
-            enum: ['full_backup', 'session_markdown', 'flashcards_markdown']
+            enum: [
+              'full_backup',
+              'session_markdown',
+              'flashcards_markdown',
+              'study_guide_html',
+              'study_guide_markdown'
+            ]
           },
           sessionId: { type: 'string', description: 'session_markdown 目标会话 ID' },
           titleQuery: { type: 'string', description: 'session_markdown 按标题模糊匹配会话' },
-          deck: { type: 'string', description: 'flashcards_markdown 指定卡组名（省略则导出全部）' }
+          deck: { type: 'string', description: 'flashcards_markdown 指定卡组名（省略则导出全部）' },
+          guideId: {
+            type: 'string',
+            description: 'study_guide_html / study_guide_markdown 目标学案 ID（省略默认导出最新一份）'
+          }
         },
         required: ['target']
       }
@@ -749,8 +803,10 @@ export async function executePersonalAgentTool(
           linkedTab: t.linkedTab
         }));
 
+      const dateTime = formatLocalDateTimeSnapshot();
       const payload = {
         today: todayKey,
+        currentDateTime: dateTime,
         pageContext: bridge.getPageContext(),
         sessions: visibleSessions.slice(0, 30),
         deadlines: activeDeadlines,
@@ -1493,6 +1549,105 @@ export async function executePersonalAgentTool(
         };
       }
 
+      if (action === 'archive_study_guide_to_rag') {
+        const requestedId =
+          typeof args.guideId === 'string' && args.guideId.trim()
+            ? args.guideId.trim()
+            : undefined;
+        const found = await getSavedStudyGuide(requestedId);
+        let payload: StudyGuidePayload | null = found?.payload ?? null;
+        if (!payload && !requestedId && bridge.getPageContext().demoMode) {
+          const { buildDemoStudyGuide } = await import('../../services/studyGuide');
+          payload = buildDemoStudyGuide(mistakes, 'standard');
+        }
+        if (!payload) {
+          throw new Error(
+            requestedId
+              ? `未找到 ID 为 ${requestedId} 的历史学案，请先调用 list_study_guides 核对`
+              : '当前本地尚无已生成的学案，请先在学案工坊生成一份后再归档。'
+          );
+        }
+        // 防剧透清洗：仅归档知识点、公式表、错因诊断及巩固题起手提示，严禁把完整解答 solution 塞进 RAG
+        const cleanMarkdown = formatStudyGuideToMarkdown(payload, {
+          includeSolutions: false
+        });
+        const subjectMode: 'auto' | SubjectType =
+          payload.subject === 'calculus' || payload.subject === 'linalg'
+            ? payload.subject
+            : 'auto';
+        const archived = await createStudyDocAsync({
+          title: `学案方法笔记 · ${payload.title}`,
+          markdown: cleanMarkdown,
+          tags: payload.knowledgePoints.slice(0, 6),
+          subjectMode
+        });
+        if (!archived.ok) {
+          throw new Error(archived.error);
+        }
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            docId: archived.doc.id,
+            title: archived.doc.title,
+            chunkCount: archived.chunks.length,
+            antiSpoilerStrippedSolutions: true
+          }),
+          event: {
+            id: makeEventId('sg_rag'),
+            toolName,
+            level: 'L2',
+            label: '学案防剧透归档入知识库',
+            status: 'done',
+            summary: `已将《${payload.title}》核心公式与思路归档为知识库文档（${archived.chunks.length} 个分块，已剥离练习题完整答案）`,
+            undo: {
+              kind: 'delete_rag_doc_undo',
+              label: '撤销归档',
+              docId: archived.doc.id
+            },
+            navigateTo: { tab: 'rag', label: '去真题库查看' }
+          }
+        };
+      }
+
+      if (action === 'delete_study_guide') {
+        const idSet = new Set<string>();
+        if (typeof args.guideId === 'string' && args.guideId.trim()) {
+          idSet.add(args.guideId.trim());
+        }
+        if (Array.isArray(args.guideIds)) {
+          for (const id of args.guideIds) {
+            if (typeof id === 'string' && id.trim()) idSet.add(id.trim());
+          }
+        }
+        const savedList = await listSavedStudyGuides();
+        const targets =
+          idSet.size > 0 ? savedList.filter((g) => idSet.has(g.id)) : [];
+        if (targets.length === 0) {
+          throw new Error('未匹配到指定历史学案 ID，请先调用 list_study_guides 查询核对');
+        }
+        const guideIds = targets.map((g) => g.id);
+        const guideTitles = targets.map((g) => g.payload.title);
+        const summary = `待确认删除 ${targets.length} 份历史学案：${guideTitles.slice(0, 2).join('、')}${targets.length > 2 ? '…' : ''}`;
+        return finalizeL3ToolAction({
+          eventIdPrefix: 'sg_del',
+          toolName,
+          confirmLabel: `确认删除 ${targets.length} 份历史学案`,
+          autoLabel: `删除 ${targets.length} 份历史学案`,
+          confirm: {
+            kind: 'delete_study_guides',
+            summary,
+            guideIds,
+            guideTitles
+          },
+          bridge,
+          fullAutoMode,
+          awaitingMessage:
+            '已向用户展示历史学案删除确认操作，请提示用户点击确认后生效。',
+          extraToolPayload: { guideCount: targets.length, guideIds }
+        });
+      }
+
       if (action === 'trigger_study_guide') {
         const size: StudyGuideSize =
           args.guideSize === 'compact' || args.guideSize === 'intensive'
@@ -1680,6 +1835,106 @@ export async function executePersonalAgentTool(
               kind: 'delete_flashcards',
               label: '撤销制卡',
               ids: created.map((c) => c.id)
+            },
+            navigateTo: { tab: 'flashcards', label: '去抽认卡页' }
+          }
+        };
+      }
+
+      if (action === 'review_flashcard') {
+        const cardId =
+          typeof args.flashcardId === 'string' ? args.flashcardId.trim() : '';
+        const rating =
+          args.rating === 'again' || args.rating === 'hard' || args.rating === 'good'
+            ? args.rating
+            : null;
+        if (!cardId || !rating) {
+          throw new Error('review_flashcard 必须提供 flashcardId 与 rating（again / hard / good）');
+        }
+        const allCards = await listFlashcards();
+        const prev = allCards.find((c) => c.id === cardId);
+        if (!prev) {
+          throw new Error('未找到指定抽认卡 ID，请先调用 list_flashcards 核对');
+        }
+        const prevSnapshot = { ...prev, tags: [...prev.tags] };
+        const updated = await reviewFlashcard(cardId, rating);
+        if (!updated) {
+          throw new Error('更新抽认卡复习状态失败');
+        }
+        bridge.onDataMutated();
+        const ratingLabel =
+          rating === 'again' ? '重来' : rating === 'hard' ? '模糊' : '掌握';
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            id: updated.id,
+            rating,
+            intervalDays: updated.intervalDays,
+            dueAt: updated.dueAt,
+            repetitions: updated.repetitions,
+            easeFactor: updated.easeFactor
+          }),
+          event: {
+            id: makeEventId('fc_rev'),
+            toolName,
+            level: 'L2',
+            label: `抽认卡评级「${ratingLabel}」`,
+            status: 'done',
+            summary: `已按 SM-2 标为「${ratingLabel}」，下次复习间隔 ${updated.intervalDays} 天`,
+            undo: {
+              kind: 'restore_flashcard',
+              label: '撤销评级',
+              snapshot: prevSnapshot
+            },
+            navigateTo: { tab: 'flashcards', label: '查看抽认卡' }
+          }
+        };
+      }
+
+      if (action === 'update_flashcard') {
+        const cardId =
+          typeof args.flashcardId === 'string' ? args.flashcardId.trim() : '';
+        if (!cardId) {
+          throw new Error('update_flashcard 必须提供 flashcardId');
+        }
+        const rawCard =
+          args.card && typeof args.card === 'object'
+            ? (args.card as Record<string, unknown>)
+            : {};
+        const res = await updateFlashcard(cardId, {
+          front: typeof rawCard.front === 'string' ? rawCard.front : undefined,
+          back: typeof rawCard.back === 'string' ? rawCard.back : undefined,
+          deck: typeof rawCard.deck === 'string' ? rawCard.deck : undefined,
+          subject:
+            rawCard.subject === 'calculus' || rawCard.subject === 'linalg'
+              ? rawCard.subject
+              : undefined,
+          tags: Array.isArray(rawCard.tags)
+            ? rawCard.tags.filter((t): t is string => typeof t === 'string')
+            : undefined
+        });
+        if (!res) {
+          throw new Error('未找到指定抽认卡 ID，请先调用 list_flashcards 核对');
+        }
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            id: res.updated.id,
+            deck: res.updated.deck,
+            front: res.updated.front.slice(0, 120)
+          }),
+          event: {
+            id: makeEventId('fc_upd'),
+            toolName,
+            level: 'L2',
+            label: '编辑抽认卡内容',
+            status: 'done',
+            summary: `已更新卡片（卡组：${res.updated.deck}）`,
+            undo: {
+              kind: 'restore_flashcard',
+              label: '撤销卡片修改',
+              snapshot: res.previous
             },
             navigateTo: { tab: 'flashcards', label: '去抽认卡页' }
           }
@@ -2147,6 +2402,96 @@ export async function executePersonalAgentTool(
         };
       }
 
+      if (action === 'rename') {
+        const target = findDocByArgs();
+        if (!target) {
+          throw new Error('未匹配到指定知识库文档，请先调用 list 确认 docId');
+        }
+        const nextTitle = typeof args.title === 'string' ? args.title.trim() : '';
+        if (!nextTitle) {
+          throw new Error('重命名文档必须提供新的 title');
+        }
+        const res = await renameExamDocumentAsync(target.id, nextTitle);
+        if (!res.ok) {
+          throw new Error(res.error);
+        }
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            docId: res.doc.id,
+            title: res.doc.title,
+            fileName: res.doc.fileName,
+            chunkCount: res.chunkCount
+          }),
+          event: {
+            id: makeEventId('rag_ren'),
+            toolName,
+            level: 'L2',
+            label: '重命名知识库文档',
+            status: 'done',
+            summary: `《${res.previous.title}》→《${res.doc.title}》`,
+            undo: {
+              kind: 'restore_rag_doc_content',
+              label: '撤销重命名',
+              docId: res.doc.id,
+              prevTitle: res.previous.title,
+              prevFileName: res.previous.fileName,
+              prevRawContent: res.previous.rawContent
+            }
+          }
+        };
+      }
+
+      if (action === 'update_content') {
+        const target = findDocByArgs();
+        if (!target) {
+          throw new Error('未匹配到指定知识库文档，请先调用 list 确认 docId');
+        }
+        const markdown =
+          typeof args.markdown === 'string' ? args.markdown.trim() : '';
+        if (!markdown) {
+          throw new Error('编辑文档必须提供 markdown 正文');
+        }
+        const mode = args.mode === 'append' ? 'append' : 'replace';
+        const res = await updateExamDocumentContentAsync({
+          docId: target.id,
+          markdown,
+          mode
+        });
+        if (!res.ok) {
+          throw new Error(res.error);
+        }
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            docId: res.doc.id,
+            title: res.doc.title,
+            mode,
+            chunkCount: res.chunkCount,
+            totalChars: res.doc.rawContent.length
+          }),
+          event: {
+            id: makeEventId('rag_upd'),
+            toolName,
+            level: 'L2',
+            label: mode === 'append' ? '追加知识库文档内容' : '更新知识库文档正文',
+            status: 'done',
+            summary: `已${mode === 'append' ? '追加更新' : '改写'}《${res.doc.title}》（${res.chunkCount} 个题块）`,
+            undo: {
+              kind: 'restore_rag_doc_content',
+              label: '撤销正文修改',
+              docId: res.doc.id,
+              prevTitle: res.previous.title,
+              prevFileName: res.previous.fileName,
+              prevRawContent: res.previous.rawContent
+            },
+            navigateTo: { tab: 'rag', label: '查看真题库' }
+          }
+        };
+      }
+
       if (action === 'delete') {
         const idSet = new Set<string>();
         if (typeof args.docId === 'string' && args.docId.trim()) {
@@ -2536,6 +2881,88 @@ export async function executePersonalAgentTool(
         };
       }
 
+      if (target === 'study_guide_html' || target === 'study_guide_markdown') {
+        const requestedId =
+          typeof args.guideId === 'string' && args.guideId.trim()
+            ? args.guideId.trim()
+            : undefined;
+        const found = await getSavedStudyGuide(requestedId);
+        let payload: StudyGuidePayload | null = found?.payload ?? null;
+        if (!payload && !requestedId && bridge.getPageContext().demoMode) {
+          const mistakes = await loadMistakesWithSync();
+          const { buildDemoStudyGuide } = await import('../../services/studyGuide');
+          payload = buildDemoStudyGuide(mistakes, 'standard');
+        }
+        if (!payload) {
+          throw new Error(
+            requestedId
+              ? `未找到 ID 为 ${requestedId} 的学案，请先调用 list_study_guides 核对`
+              : '当前尚无已生成的历史学案可导出，请先到学案工坊生成一份。'
+          );
+        }
+
+        if (target === 'study_guide_html') {
+          const [{ renderStudyGuideHtml }, { exportStudyGuideHtml }] =
+            await Promise.all([
+              import('../html-template/renderStudyGuide'),
+              import('../../services/exportHtml')
+            ]);
+          const html = renderStudyGuideHtml(payload);
+          const exported = await exportStudyGuideHtml(html, payload.title, {
+            subject: payload.subject,
+            shareTitle: payload.title
+          });
+          return {
+            toolMessageContent: JSON.stringify({
+              ok: true,
+              target,
+              title: payload.title,
+              fileName: exported.fileName,
+              bytes: exported.bytes
+            }),
+            event: {
+              id: makeEventId('exp_sgh'),
+              toolName,
+              level: 'L2',
+              label: '导出离线 HTML 学案',
+              status: 'done',
+              summary: `已导出离线可打印学案 → ${exported.fileName}`
+            }
+          };
+        }
+
+        const { exportFile, sanitizeExportFilename } = await import(
+          '../../services/fileExport'
+        );
+        const markdown = formatStudyGuideToMarkdown(payload, {
+          includeSolutions: true
+        });
+        const fileName = sanitizeExportFilename(payload.title, '.md');
+        const exported = await exportFile({
+          content: markdown,
+          fileName,
+          mimeType: 'text/markdown;charset=utf-8',
+          shareTitle: payload.title
+        });
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            target,
+            title: payload.title,
+            fileName: exported.fileName,
+            bytes: exported.bytes
+          }),
+          event: {
+            id: makeEventId('exp_sgm'),
+            toolName,
+            level: 'L2',
+            label: '导出 Markdown 学案',
+            status: 'done',
+            summary: `已导出 Markdown 学案 → ${exported.fileName}`
+          }
+        };
+      }
+
       throw new Error(`不支持的导出目标：${target}`);
     }
 
@@ -2635,6 +3062,12 @@ export async function executePersonalAgentUndo(
     return;
   }
 
+  if (undo.kind === 'restore_flashcard') {
+    await restoreFlashcardSnapshot(undo.snapshot);
+    bridge.onDataMutated();
+    return;
+  }
+
   if (undo.kind === 'delete_memory') {
     await deleteMemory(undo.id);
     bridge.onDataMutated();
@@ -2656,6 +3089,18 @@ export async function executePersonalAgentUndo(
         undo.prevSubjectId
       );
     }
+    bridge.onDataMutated();
+    return;
+  }
+
+  if (undo.kind === 'restore_rag_doc_content') {
+    await updateExamDocumentContentAsync({
+      docId: undo.docId,
+      markdown: undo.prevRawContent,
+      mode: 'replace',
+      titleOverride: undo.prevTitle,
+      fileNameOverride: undo.prevFileName
+    });
     bridge.onDataMutated();
     return;
   }
@@ -2735,6 +3180,12 @@ export async function executePersonalAgentConfirm(
     bridge.onPluginsMutated?.();
     bridge.onDataMutated();
     return `已删除 ${confirm.pluginIds.length} 个自定义插件/Gem。`;
+  }
+
+  if (confirm.kind === 'delete_study_guides') {
+    const deleted = await deleteSavedStudyGuides(confirm.guideIds);
+    bridge.onDataMutated();
+    return `已删除 ${deleted || confirm.guideIds.length} 份历史学案。`;
   }
 
   if (confirm.kind === 'trigger_study_guide') {

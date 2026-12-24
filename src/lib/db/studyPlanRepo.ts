@@ -122,6 +122,65 @@ export function getLocalDateKey(baseDate = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export interface LocalDateTimeSnapshot {
+  dateKey: string;
+  timeText: string;
+  weekdayLabel: string;
+  periodLabel: string;
+  timezoneOffsetMinutes: number;
+  display: string;
+}
+
+const WEEKDAY_LABELS = [
+  '星期日',
+  '星期一',
+  '星期二',
+  '星期三',
+  '星期四',
+  '星期五',
+  '星期六'
+] as const;
+
+/**
+ * 格式化当前本地精确日期时间快照（供 Personal Agent L0 提示词与 get_app_context 感知时段排程）。
+ */
+export function formatLocalDateTimeSnapshot(
+  baseDate = new Date()
+): LocalDateTimeSnapshot {
+  const dateKey = getLocalDateKey(baseDate);
+  const hour = baseDate.getHours();
+  const minute = baseDate.getMinutes();
+  const timeText = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  const weekdayLabel = WEEKDAY_LABELS[baseDate.getDay()] ?? '星期一';
+  const periodLabel =
+    hour < 5
+      ? '深夜'
+      : hour < 8
+        ? '清晨'
+        : hour < 12
+          ? '上午'
+          : hour < 14
+            ? '中午'
+            : hour < 18
+              ? '下午'
+              : hour < 20
+                ? '傍晚'
+                : hour < 23
+                  ? '夜间'
+                  : '深夜';
+  const timezoneOffsetMinutes = -baseDate.getTimezoneOffset();
+  const display = `${dateKey}（${weekdayLabel}）${timeText} · ${periodLabel}`;
+
+  return {
+    dateKey,
+    timeText,
+    weekdayLabel,
+    periodLabel,
+    timezoneOffsetMinutes,
+    display
+  };
+}
+
 export function addDaysToDateKey(dateKey: string, deltaDays: number): string {
   const match = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return getLocalDateKey();

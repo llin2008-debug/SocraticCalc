@@ -62,6 +62,7 @@ import {
   buildDailyBriefingContent,
   clearPersonalAgentThread,
   computeDaysUntilDeadline,
+  formatLocalDateTimeSnapshot,
   getUrgentDeadlines,
   loadPersonalAgentMeta,
   loadPersonalAgentThread,
@@ -79,7 +80,11 @@ import {
   PERSONAL_AGENT_TOOLS,
   type PersonalAgentHostBridge
 } from '../src/lib/agent/personalAgentTools.ts';
-import { saveGeneratedStudyGuide } from '../src/lib/db/studyGuideRepo.ts';
+import {
+  formatStudyGuideToMarkdown,
+  listSavedStudyGuides,
+  saveGeneratedStudyGuide
+} from '../src/lib/db/studyGuideRepo.ts';
 import { resetDexieReadyForReload } from '../src/lib/db/migration.ts';
 import {
   createFlashcards,
@@ -2104,6 +2109,255 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
       assert.match(prompt, /manage_rag_docs/);
       assert.match(prompt, /manage_subjects_and_gems/);
       assert.match(prompt, /export_data/);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      (globalThis as { document?: unknown }).document = prevDocument;
+      resetDexieReadyForReload();
+    }
+  });
+
+  it('supports exact local time snapshot, flashcard review/edit with undo, RAG rename/edit, anti-spoiler guide RAG archive, guide L3 delete & HTML/MD export', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevDocument = (globalThis as { document?: unknown }).document;
+    const mockWindow = {
+      ...createMockWindowForAgentTests(),
+      setTimeout: () => 0
+    };
+    const downloadedFiles: string[] = [];
+    const mockDocument = {
+      createElement: () => ({
+        href: '',
+        download: '',
+        style: {},
+        click() {
+          downloadedFiles.push(this.download);
+        }
+      }),
+      body: {
+        appendChild() {},
+        removeChild() {}
+      }
+    };
+    (globalThis as { window?: unknown }).window = mockWindow;
+    (globalThis as { document?: unknown }).document = mockDocument;
+    resetDexieReadyForReload();
+
+    try {
+      // 1. Exact local time snapshot (date + weekday + HH:mm + period)
+      const nightDate = new Date(2026, 11, 25, 22, 35, 0); // 2026-12-25 22:35 Friday
+      const snap = formatLocalDateTimeSnapshot(nightDate);
+      assert.equal(snap.dateKey, '2026-12-25');
+      assert.equal(snap.timeText, '22:35');
+      assert.equal(snap.weekdayLabel, '星期五');
+      assert.equal(snap.periodLabel, '夜间');
+      assert.match(snap.display, /2026-12-25（星期五）22:35 · 夜间/);
+
+      let mutatedCount = 0;
+      const bridge: PersonalAgentHostBridge = {
+        getSessions: () => [],
+        getSubjects: () => [],
+        getEnabledGems: () => [],
+        getCurrentThemeId: () => 'parchment-light',
+        getActiveGemId: () => 'builtin-gem-socratic',
+        getPageContext: () => ({
+          activeTab: 'agent',
+          currentThemeId: 'parchment-light',
+          activeGemName: '严格苏格拉底导师',
+          sessionCount: 0,
+          archivedSessionCount: 0,
+          dueFlashcardCount: 1,
+          pendingMistakeCount: 0,
+          demoMode: true
+        }),
+        onNavigateTab: () => {},
+        onSelectSession: () => {},
+        onCreateSession: () => ({
+          id: 's_new',
+          title: '新对话',
+          subject: 'calculus',
+          messages: [],
+          createdAt: '',
+          updatedAt: ''
+        }),
+        onMutateSessions: () => {},
+        onDeleteSessions: () => {},
+        onSelectTheme: () => {},
+        onSelectGem: () => {},
+        onTriggerStudyGuide: () => {},
+        onDataMutated: () => {
+          mutatedCount += 1;
+        }
+      };
+
+      const promptWithTime = buildPersonalAgentSystemPrompt({
+        profile: sanitizePersonalAgentProfile({ name: 'agent' }),
+        pageContext: bridge.getPageContext(),
+        studyPlan: { deadlines: [], todos: [], updatedAt: '' },
+        now: nightDate
+      });
+      assert.match(promptWithTime, /2026-12-25（星期五）22:35 · 夜间/);
+      assert.match(promptWithTime, /review_flashcard/);
+      assert.match(promptWithTime, /archive_study_guide_to_rag/);
+
+      const ctxRes = await executePersonalAgentTool('get_app_context', '{}', bridge);
+      const parsedCtx = JSON.parse(ctxRes.toolMessageContent) as {
+        currentDateTime?: { timeText?: string; weekdayLabel?: string; periodLabel?: string };
+      };
+      assert.ok(parsedCtx.currentDateTime?.timeText);
+      assert.ok(parsedCtx.currentDateTime?.weekdayLabel);
+      assert.ok(parsedCtx.currentDateTime?.periodLabel);
+
+      // Tool count remains strictly 10
+      assert.equal(PERSONAL_AGENT_TOOLS.length, 10);
+
+      // 2. Flashcard SM-2 review + undo, and flashcard edit + undo
+      const [card] = await createFlashcards([
+        { front: '旧正面问题', back: '旧背面要点', deck: '高数卡组', subject: 'calculus' }
+      ]);
+      const revRes = await executePersonalAgentTool(
+        'manage_flashcards_and_memory',
+        JSON.stringify({ action: 'review_flashcard', flashcardId: card.id, rating: 'good' }),
+        bridge
+      );
+      assert.equal(revRes.event.status, 'done');
+      assert.equal((await listFlashcards())[0].intervalDays, 3);
+      assert.ok(revRes.event.undo);
+      await executePersonalAgentUndo(revRes.event.undo!, bridge);
+      assert.equal((await listFlashcards())[0].intervalDays, 0);
+
+      const updCard = await executePersonalAgentTool(
+        'manage_flashcards_and_memory',
+        JSON.stringify({
+          action: 'update_flashcard',
+          flashcardId: card.id,
+          card: { front: '新正面问题', deck: '考前冲刺卡组', tags: ['泰勒'] }
+        }),
+        bridge
+      );
+      assert.equal(updCard.event.status, 'done');
+      assert.equal((await listFlashcards())[0].front, '新正面问题');
+      assert.equal((await listFlashcards())[0].deck, '考前冲刺卡组');
+      await executePersonalAgentUndo(updCard.event.undo!, bridge);
+      assert.equal((await listFlashcards())[0].front, '旧正面问题');
+      assert.equal((await listFlashcards())[0].deck, '高数卡组');
+
+      // 3. RAG doc rename & update_content (append + replace + undo)
+      const docCreated = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({
+          action: 'create_study_doc',
+          title: '极限方法笔记',
+          markdown: '## 题型1\n泰勒展开基本式。',
+          subject: 'calculus'
+        }),
+        bridge
+      );
+      const docId = (JSON.parse(docCreated.toolMessageContent) as { docId: string }).docId;
+
+      const renamed = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({ action: 'rename', docId, title: '高数期中极限专题' }),
+        bridge
+      );
+      assert.equal(renamed.event.status, 'done');
+      assert.equal((JSON.parse(renamed.toolMessageContent) as { title: string }).title, '高数期中极限专题');
+
+      const appended = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({
+          action: 'update_content',
+          docId,
+          mode: 'append',
+          markdown: '## 题型2\n洛必达使用前提检查。'
+        }),
+        bridge
+      );
+      assert.equal(appended.event.status, 'done');
+      const readAfterAppend = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({ action: 'read_doc', docId }),
+        bridge
+      );
+      assert.ok(readAfterAppend.toolMessageContent.includes('洛必达使用前提检查'));
+
+      // Undo append restores content before append
+      await executePersonalAgentUndo(appended.event.undo!, bridge);
+      const readAfterUndo = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({ action: 'read_doc', docId }),
+        bridge
+      );
+      assert.equal(readAfterUndo.toolMessageContent.includes('洛必达使用前提检查'), false);
+
+      // 4. Study guide anti-spoiler archive to RAG + HTML/MD export + L3 delete
+      const customGuide = buildDemoStudyGuide([], 'compact');
+      customGuide.practiceProblems[0].solution = 'UNIQUE_SECRET_FINAL_SOLUTION_424242';
+      const savedGuide = await saveGeneratedStudyGuide(customGuide);
+
+      // Verify anti-spoiler markdown strips solution while full export includes solution
+      const ragMd = formatStudyGuideToMarkdown(customGuide, { includeSolutions: false });
+      assert.equal(ragMd.includes('UNIQUE_SECRET_FINAL_SOLUTION_424242'), false);
+      const fullMd = formatStudyGuideToMarkdown(customGuide, { includeSolutions: true });
+      assert.equal(fullMd.includes('UNIQUE_SECRET_FINAL_SOLUTION_424242'), true);
+
+      const archivedRes = await executePersonalAgentTool(
+        'manage_mistakes_and_guide',
+        JSON.stringify({ action: 'archive_study_guide_to_rag', guideId: savedGuide.id }),
+        bridge
+      );
+      assert.equal(archivedRes.event.status, 'done');
+      const archivedDocId = (JSON.parse(archivedRes.toolMessageContent) as { docId: string }).docId;
+      const readArchived = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({ action: 'read_doc', docId: archivedDocId }),
+        bridge
+      );
+      assert.equal(readArchived.toolMessageContent.includes('UNIQUE_SECRET_FINAL_SOLUTION_424242'), false);
+      assert.ok(readArchived.toolMessageContent.includes('核心公式速查'));
+
+      // Export study guide as HTML & Markdown
+      const expHtml = await executePersonalAgentTool(
+        'export_data',
+        JSON.stringify({ target: 'study_guide_html', guideId: savedGuide.id }),
+        bridge
+      );
+      assert.equal(expHtml.event.status, 'done');
+      const expMd = await executePersonalAgentTool(
+        'export_data',
+        JSON.stringify({ target: 'study_guide_markdown', guideId: savedGuide.id }),
+        bridge
+      );
+      assert.equal(expMd.event.status, 'done');
+      assert.equal(downloadedFiles.length, 2);
+      assert.ok(downloadedFiles[0].endsWith('.html'));
+      assert.ok(downloadedFiles[1].endsWith('.md'));
+
+      // Delete study guide via L3 confirmation gate + Pending Action Bar summary
+      const delGuidePending = await executePersonalAgentTool(
+        'manage_mistakes_and_guide',
+        JSON.stringify({ action: 'delete_study_guide', guideId: savedGuide.id }),
+        bridge,
+        { fullAutoMode: false }
+      );
+      assert.equal(delGuidePending.event.level, 'L3');
+      assert.equal(delGuidePending.event.status, 'awaiting_confirm');
+      assert.equal(delGuidePending.event.confirm?.kind, 'delete_study_guides');
+      assert.equal(
+        buildPendingActionsSummary([
+          {
+            msgId: 'm_sg',
+            eventId: delGuidePending.event.id,
+            event: delGuidePending.event,
+            confirm: delGuidePending.event.confirm!
+          }
+        ]),
+        '待确认：删除 1 份历史学案'
+      );
+      assert.equal((await listSavedStudyGuides()).length, 1);
+
+      await executePersonalAgentConfirm(delGuidePending.event.confirm!, bridge);
+      assert.equal((await listSavedStudyGuides()).length, 0);
+      assert.ok(mutatedCount >= 6);
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
       (globalThis as { document?: unknown }).document = prevDocument;
