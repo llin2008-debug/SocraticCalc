@@ -1,0 +1,1110 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  repairGluedGfmTables,
+  splitMarkdownTableBlocks
+} from '../src/lib/markdown/gfmTable.ts';
+import {
+  extractMathOperators,
+  inferSubjectFromContent,
+  scoreBuiltinSubjects
+} from '../src/lib/rag/chunker.ts';
+import {
+  formatLlmErrorMessage,
+  LlmServiceError,
+  sendChatCompletionStream
+} from '../src/services/llm.ts';
+import { retrieveExamChunks } from '../src/lib/rag/retriever.ts';
+import { chunkExamMarkdown } from '../src/lib/rag/chunker.ts';
+import {
+  buildDemoStudyGuide,
+  parseStudyGuideJson
+} from '../src/services/studyGuide.ts';
+import {
+  renderRichText,
+  renderStudyGuideHtml
+} from '../src/lib/html-template/renderStudyGuide.ts';
+import {
+  dedupeEmptySessionsOnStartup,
+  findReusableEmptySession,
+  isEmptyDefaultSession,
+  type EmptySessionLike
+} from '../src/lib/session/emptySession.ts';
+import { migrateLegacyThemeId } from '../src/lib/theme/appearanceStorage.ts';
+import { normalizeMathQuerySynonyms } from '../src/lib/search/cnMathTerms.ts';
+import { splitThinkBlocks } from '../src/lib/llm/reasoning.ts';
+import { verifyMathNumerically } from '../src/lib/agent/mathVerifier.ts';
+import {
+  formatAiProblemsToMarkdown,
+  parseAiExamChunkJson,
+  splitExamTextIntoSegments,
+  chunkExamWithAiOrFallback
+} from '../src/lib/rag/aiExamChunker.ts';
+import { buildPersonalAgentSystemPrompt } from '../src/lib/prompts/personalAgent.ts';
+import { sanitizePersonalAgentProfile } from '../src/lib/agent/personalAgentProfile.ts';
+import {
+  buildCompactToolDigest,
+  PERSONAL_AGENT_WINDOW_SIZE,
+  preparePersonalAgentContext
+} from '../src/lib/agent/personalAgentContext.ts';
+import {
+  buildDailyBriefingContent,
+  computeDaysUntilDeadline,
+  getUrgentDeadlines,
+  sortActiveDeadlines
+} from '../src/lib/db/studyPlanRepo.ts';
+import {
+  executePersonalAgentConfirm,
+  executePersonalAgentTool,
+  executePersonalAgentUndo,
+  type PersonalAgentHostBridge
+} from '../src/lib/agent/personalAgentTools.ts';
+import {
+  MOBILE_BACK_EXIT_WINDOW_MS,
+  resolveMobileBackAction
+} from '../src/hooks/useMobileBackGuard.ts';
+import type { MistakeItem } from '../src/types/mistake';
+
+describe('chunker subject guards and operator extraction', () => {
+  it('guards probability/statistics terms from misclassifying as calculus', () => {
+    const samples = [
+      '请说明中心极限定理的适用条件与标准化公式。',
+      '利用贝叶斯公式计算后验概率分布。',
+      '已知随机变量服从正态分布，求其数学期望与方差。'
+    ];
+
+    for (const sample of samples) {
+      const scores = scoreBuiltinSubjects(sample);
+      assert.equal(
+        scores.calcScore,
+        0,
+        `Probability sample should not score as calculus: ${sample}`
+      );
+      assert.equal(scores.linalgScore, 0);
+    }
+  });
+
+  it('strongly matches calculus and linalg topics accurately', () => {
+    const calcText = '求不定积分 $\\int \\frac{dx}{x\\sqrt{x^2-1}}$ 并用泰勒展开检查极限。';
+    const linalgText =
+      '设实对称矩阵 $A = \\begin{pmatrix} 2 & -1 \\\\ -1 & 2 \\end{pmatrix}$，求特征值并对二次型做正交变换。';
+
+    const calcScores = scoreBuiltinSubjects(calcText);
+    assert.ok(calcScores.calcScore > calcScores.linalgScore);
+    assert.equal(inferSubjectFromContent(calcText), 'calculus');
+
+    const linalgScores = scoreBuiltinSubjects(linalgText);
+    assert.ok(linalgScores.linalgScore > linalgScores.calcScore);
+    assert.equal(inferSubjectFromContent(linalgText), 'linalg');
+  });
+
+  it('preserves limit operator extraction in extractMathOperators', () => {
+    const opsFromZh = extractMathOperators('求函数在 x 趋于 0 时的极限');
+    assert.ok(opsFromZh.includes('\\lim'));
+
+    const opsFromLatex = extractMathOperators('$\\lim_{x \\to 0} \\frac{\\sin x}{x}$');
+    assert.ok(opsFromLatex.includes('\\lim'));
+
+    // 概率保护词不应破坏算子表对「极限」规则的提取
+    const opsFromClt = extractMathOperators('中心极限定理中的极限分布');
+    assert.ok(opsFromClt.includes('\\lim'));
+  });
+});
+
+describe('gfmTable repair and parser', () => {
+  it('repairs glued single-line GFM table and parses headers, alignments and rows', () => {
+    const raw =
+      '对比说明：| 符号 | 含义 | | :--- | ---: | | P(A) | 事件概率 | | E(X) | 数学期望 |';
+    const repaired = repairGluedGfmTables(raw);
+    const blocks = splitMarkdownTableBlocks(repaired);
+
+    const table = blocks.find((b) => b.type === 'table');
+    assert.ok(table, 'Expected parsed table block');
+    assert.deepEqual(table.headers, ['符号', '含义']);
+    assert.deepEqual(table.alignments, ['left', 'right']);
+    assert.deepEqual(table.rows, [
+      ['P(A)', '事件概率'],
+      ['E(X)', '数学期望']
+    ]);
+  });
+
+  it('protects fenced code blocks and inline code from table repair and parsing', () => {
+    const fenced = [
+      '示例：',
+      '```markdown',
+      '| a | b | |---|---| | 1 | 2 |',
+      '```',
+      '',
+      '~~~~text',
+      '| c | d |',
+      '| --- | --- |',
+      '| 3 | 4 |',
+      '~~~~',
+      '',
+      '行内代码：`| x | y | |---|---| | 5 | 6 |`'
+    ].join('\n');
+
+    const repaired = repairGluedGfmTables(fenced);
+    assert.ok(repaired.includes('| a | b | |---|---| | 1 | 2 |'));
+    assert.ok(repaired.includes('`| x | y | |---|---| | 5 | 6 |`'));
+
+    const blocks = splitMarkdownTableBlocks(repaired);
+    assert.ok(
+      blocks.every((b) => b.type === 'markdown'),
+      'Code blocks and inline code must never be parsed as table blocks'
+    );
+  });
+
+  it('protects absolute value |x| and norm ||x|| inside math delimiters', () => {
+    const raw =
+      '绝对值 $|x|$ 与范数 $||x||$ 在表内同样安全：| 表达式 | 说明 | |---|---| | $|x|$ 与 $||x||$ | 范数与绝对值 |';
+    const repaired = repairGluedGfmTables(raw);
+    const blocks = splitMarkdownTableBlocks(repaired);
+
+    const table = blocks.find((b) => b.type === 'table');
+    assert.ok(table);
+    assert.deepEqual(table.headers, ['表达式', '说明']);
+    assert.deepEqual(table.rows, [['$|x|$ 与 $||x||$', '范数与绝对值']]);
+
+    const displayMath = [
+      '$$',
+      '|x| + ||y|| = \\|z\\|',
+      '$$',
+      '以及 $|a| |b|$ 不应被拆开。'
+    ].join('\n');
+    const displayRepaired = repairGluedGfmTables(displayMath);
+    assert.equal(displayRepaired, displayMath);
+    const displayBlocks = splitMarkdownTableBlocks(displayRepaired);
+    assert.equal(displayBlocks.length, 1);
+    assert.equal(displayBlocks[0].type, 'markdown');
+  });
+});
+
+describe('studyGuide parsing and demo sizes', () => {
+  const buildValidGuideJsonText = (opts?: { singleBackslash?: boolean }) => {
+    const expr = opts?.singleBackslash
+      ? '$$\\frac{1}{2} + \\sin x$$'
+      : '$$\\\\frac{1}{2} + \\\\sin x$$';
+    const mat = opts?.singleBackslash
+      ? '$$\\begin{pmatrix} 1 & 2 \\ 3 & 4 \\end{pmatrix}$$'
+      : '$$\\\\begin{pmatrix} 1 & 2 \\\\\\\\ 3 & 4 \\\\end{pmatrix}$$';
+
+    return `{
+  "title": "高数与线代测试学案",
+  "subject": "mixed",
+  "summary": "用于验证 JSON 容错解析。",
+  "knowledgePoints": ["极限比阶", "矩阵特征值"],
+  "formulaCheatSheet": [
+    { "name": "示例公式", "expression": "${expr}", "usageTip": "注意定义域。" }
+  ],
+  "mistakeReviews": [
+    {
+      "originalQuestion": "已知矩阵 ${mat}",
+      "errorDiagnosis": "容易漏掉符号",
+      "keyMethod": "先做行变换再验算",
+      "checkpointTip": "检查行列式"
+    }
+  ],
+  "practiceProblems": [
+    { "id": "p1", "difficulty": "基础", "question": "题1 ${expr}", "hint": "提示1", "solution": "解1" },
+    { "id": "p2", "difficulty": "拔高", "question": "题2 ${mat}", "hint": "提示2", "solution": "解2" }
+  ]
+}`;
+  };
+
+  it('strips <think> blocks and markdown json fences before parsing', () => {
+    const raw = `<think>先规划题型和公式，再输出 JSON。</think>
+以下是生成的复习学案：
+\`\`\`json
+${buildValidGuideJsonText()}
+\`\`\`
+祝复习顺利！`;
+
+    const res = parseStudyGuideJson(raw, 'compact', 'mixed');
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+    assert.equal(res.data.title, '高数与线代测试学案');
+    assert.equal(res.data.practiceProblems.length, 2);
+  });
+
+  it('repairs single-backslash LaTeX commands and matrix row breaks inside JSON strings', () => {
+    const raw = buildValidGuideJsonText({ singleBackslash: true });
+    const res = parseStudyGuideJson(raw, 'compact', 'mixed');
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+    assert.ok(res.data.formulaCheatSheet[0].expression.includes('\\frac{1}{2}'));
+    assert.ok(res.data.formulaCheatSheet[0].expression.includes('\\sin x'));
+    assert.ok(res.data.mistakeReviews[0].originalQuestion.includes('\\\\'));
+  });
+
+  it('generates exact demo problem counts for compact=2, standard=3, intensive=5', () => {
+    const calcMistake: MistakeItem = {
+      id: 'm1',
+      subject: 'calculus',
+      topic: '泰勒展开',
+      question: '求极限 $\\lim_{x\\to 0}\\frac{x-\\sin x}{x^3}$',
+      wrongAttempt: '把 sin x 直接换成 x',
+      correctIdea: '展开到三阶再比阶',
+      tags: ['泰勒展开'],
+      source: 'variant-wrong',
+      createdAt: '2026-12-20T00:00:00.000Z',
+      mastered: false
+    };
+    const linalgMistake: MistakeItem = {
+      id: 'm2',
+      subject: 'linalg',
+      topic: '特征值',
+      question: '求矩阵特征值',
+      correctIdea: '迹与行列式双验算',
+      tags: ['特征值'],
+      source: 'manual',
+      createdAt: '2026-12-20T00:00:00.000Z',
+      mastered: false
+    };
+
+    const sets: MistakeItem[][] = [[calcMistake], [linalgMistake], [calcMistake, linalgMistake]];
+    for (const mistakes of sets) {
+      assert.equal(buildDemoStudyGuide(mistakes, 'compact').practiceProblems.length, 2);
+      assert.equal(buildDemoStudyGuide(mistakes, 'standard').practiceProblems.length, 3);
+      assert.equal(buildDemoStudyGuide(mistakes, 'intensive').practiceProblems.length, 5);
+    }
+  });
+});
+
+describe('formatLlmErrorMessage', () => {
+  it('maps HTTP 401, 402, 403, 404, 429 and 504 to friendly Chinese guidance', () => {
+    assert.match(formatLlmErrorMessage(401), /API Key/);
+    assert.match(formatLlmErrorMessage(401), /齿轮/);
+    assert.match(formatLlmErrorMessage(403), /无模型权限/);
+
+    assert.match(formatLlmErrorMessage(402), /余额不足/);
+    assert.match(formatLlmErrorMessage(402), /演示开/);
+
+    assert.match(formatLlmErrorMessage(404), /Base URL/);
+    assert.match(formatLlmErrorMessage(404), /模型 ID/);
+
+    assert.match(formatLlmErrorMessage(429), /限流/);
+    assert.match(formatLlmErrorMessage(429), /重新生成/);
+
+    assert.match(formatLlmErrorMessage(504), /暂时波动/);
+    assert.match(formatLlmErrorMessage(504), /演示开/);
+  });
+
+  it('maps network disconnects and timeouts, and scrubs secret keys from detail text', () => {
+    const netMsg = formatLlmErrorMessage(new TypeError('Failed to fetch'));
+    assert.match(netMsg, /网络/);
+    assert.match(netMsg, /演示开/);
+
+    const timeoutMsg = formatLlmErrorMessage(
+      new LlmServiceError('TIMEOUT', 'request timed out'),
+      { timeoutSeconds: 30 }
+    );
+    assert.match(timeoutMsg, /超时/);
+    assert.match(timeoutMsg, /30 秒/);
+
+    const leaked = 'sk-1234567890abcdef1234567890';
+    const scrubbed = formatLlmErrorMessage(401, {
+      rawDetail: `invalid token Bearer ${leaked}`,
+      apiKey: leaked
+    });
+    assert.ok(!scrubbed.includes(leaked), 'Formatted error must never leak API key');
+    assert.ok(scrubbed.includes('[已隐藏]'));
+  });
+});
+
+describe('emptySession reuse and startup deduplication', () => {
+  const makeSession = (overrides: Partial<EmptySessionLike> = {}): EmptySessionLike => ({
+    id: overrides.id ?? 's1',
+    title: overrides.title ?? '新对话',
+    subjectId: overrides.subjectId ?? 'unclassified',
+    archived: overrides.archived,
+    sessionKind: overrides.sessionKind,
+    examSetId: overrides.examSetId,
+    questionId: overrides.questionId,
+    messages: overrides.messages ?? [],
+    updatedAt: overrides.updatedAt ?? '2026-12-24T10:00:00.000Z'
+  });
+
+  it('reuses active empty session or latest unclassified empty session', () => {
+    const activeEmpty = makeSession({ id: 'active-empty', updatedAt: '2026-12-24T09:00:00.000Z' });
+    const newerEmpty = makeSession({ id: 'newer-empty', updatedAt: '2026-12-24T11:00:00.000Z' });
+    const nonEmpty = makeSession({
+      id: 'non-empty',
+      title: '极限计算',
+      messages: [{ role: 'user', text: '求极限' }],
+      updatedAt: '2026-12-24T12:00:00.000Z'
+    });
+    const archivedEmpty = makeSession({ id: 'arch-empty', archived: true, updatedAt: '2026-12-24T13:00:00.000Z' });
+    const creatorEmpty = makeSession({ id: 'creator-empty', sessionKind: 'creator', updatedAt: '2026-12-24T13:30:00.000Z' });
+
+    assert.equal(isEmptyDefaultSession(archivedEmpty), false);
+    assert.equal(isEmptyDefaultSession(creatorEmpty), false);
+
+    // 当前选中的就是空会话时直接复用当前会话
+    assert.equal(
+      findReusableEmptySession([nonEmpty, activeEmpty, newerEmpty], 'active-empty')?.id,
+      'active-empty'
+    );
+
+    // 当前选中的有消息时，复用最近一条未分类空会话（忽略归档/创造空壳）
+    assert.equal(
+      findReusableEmptySession([nonEmpty, activeEmpty, newerEmpty, archivedEmpty, creatorEmpty], 'non-empty')?.id,
+      'newer-empty'
+    );
+  });
+
+  it('returns null when active session has messages and no empty unclassified session exists', () => {
+    const list = [
+      makeSession({ id: 'm1', title: '泰勒展开', messages: [{ role: 'user', text: 'hi' }] }),
+      makeSession({ id: 'm2', title: '新对话', subjectId: 'calculus', messages: [] }),
+      makeSession({ id: 'm3', title: '新对话', examSetId: 'exam-1', messages: [] })
+    ];
+
+    assert.equal(findReusableEmptySession(list, 'm1'), null);
+  });
+
+  it('deduplicates duplicate empty sessions on startup keeping the latest when active is non-empty', () => {
+    const list = [
+      makeSession({ id: 'chat-1', title: '线性方程组', messages: [{ role: 'user', text: 'hi' }], updatedAt: '2026-12-24T10:00:00.000Z' }),
+      makeSession({ id: 'empty-old', updatedAt: '2026-12-24T08:00:00.000Z' }),
+      makeSession({ id: 'empty-mid', updatedAt: '2026-12-24T09:00:00.000Z' }),
+      makeSession({ id: 'empty-new', updatedAt: '2026-12-24T11:00:00.000Z' })
+    ];
+
+    const res = dedupeEmptySessionsOnStartup(list, 'chat-1');
+    assert.deepEqual(res.sessions.map((s) => s.id), ['chat-1', 'empty-new']);
+    assert.deepEqual(res.removedIds.sort(), ['empty-mid', 'empty-old']);
+    assert.equal(res.activeSessionId, 'chat-1');
+  });
+
+  it('prioritizes keeping currently selected empty session during startup deduplication', () => {
+    const list = [
+      makeSession({ id: 'empty-selected', updatedAt: '2026-12-24T08:00:00.000Z' }),
+      makeSession({ id: 'empty-newer', updatedAt: '2026-12-24T11:00:00.000Z' })
+    ];
+
+    const res = dedupeEmptySessionsOnStartup(list, 'empty-selected');
+    assert.deepEqual(res.sessions.map((s) => s.id), ['empty-selected']);
+    assert.deepEqual(res.removedIds, ['empty-newer']);
+    assert.equal(res.activeSessionId, 'empty-selected');
+  });
+});
+
+describe('migrateLegacyThemeId', () => {
+  it('migrates legacy builtin theme IDs to parchment-light/dark and keeps new & plugin IDs', () => {
+    assert.equal(migrateLegacyThemeId('parchment-light'), 'parchment-light');
+    assert.equal(migrateLegacyThemeId('parchment-dark'), 'parchment-dark');
+    assert.equal(migrateLegacyThemeId('crisp-light'), 'crisp-light');
+    assert.equal(migrateLegacyThemeId('crisp-dark'), 'crisp-dark');
+
+    assert.equal(migrateLegacyThemeId('light-warm'), 'parchment-light');
+    assert.equal(migrateLegacyThemeId('light-clean'), 'parchment-light');
+    assert.equal(migrateLegacyThemeId('dark-warm'), 'parchment-dark');
+    assert.equal(migrateLegacyThemeId('dark-ink'), 'parchment-dark');
+
+    assert.equal(migrateLegacyThemeId('unknown-theme', 'dark'), 'parchment-dark');
+    assert.equal(migrateLegacyThemeId('unknown-theme', 'light'), 'parchment-light');
+    assert.equal(migrateLegacyThemeId('custom-theme-bamboo-ink'), 'custom-theme-bamboo-ink');
+    assert.equal(migrateLegacyThemeId('my-bundle:theme'), 'my-bundle:theme');
+  });
+});
+
+describe('RAG synonym normalization (Batch 2)', () => {
+  it('normalizes common typos and synonyms while leaving non-math chat untouched', () => {
+    const r1 = normalizeMathQuerySynonyms('分布积分怎么做？');
+    assert.ok(r1.normalizedQuery.includes('分部积分'));
+    assert.ok(!r1.normalizedQuery.includes('分布积分'));
+    assert.ok(r1.appliedAliases.length > 0);
+
+    const r2 = normalizeMathQuerySynonyms('0比0 怎么用洛必达');
+    assert.ok(r2.normalizedQuery.includes('未定式'));
+    assert.ok(r2.normalizedQuery.includes('洛必达法则'));
+
+    const r3 = normalizeMathQuerySynonyms('求特征向量并相似对角化');
+    assert.ok(r3.normalizedQuery.includes('特征值'));
+
+    const r4 = normalizeMathQuerySynonyms('用麦克劳林展开求极限');
+    assert.ok(r4.normalizedQuery.includes('泰勒展开'));
+
+    const rPlain = normalizeMathQuerySynonyms('你好，直接给答案');
+    assert.equal(rPlain.normalizedQuery, '你好，直接给答案');
+    assert.deepEqual(rPlain.appliedAliases, []);
+  });
+});
+
+describe('reasoning splitThinkBlocks (Batch 2)', () => {
+  it('extracts closed, multiple, streaming unclosed and partial <think> tags cleanly', () => {
+    const closed = splitThinkBlocks('<think>先观察根号结构</think>\n第一步考虑换元。');
+    assert.equal(closed.reasoning, '先观察根号结构');
+    assert.equal(closed.content, '第一步考虑换元。');
+    assert.equal(closed.isThinking, false);
+
+    const multi = splitThinkBlocks('<think>A</think>正文1<THINK>B</THINK>正文2');
+    assert.equal(multi.reasoning, 'A\n\nB');
+    assert.equal(multi.content, '正文1正文2');
+
+    const unclosed = splitThinkBlocks('<think>正在推理中...');
+    assert.equal(unclosed.reasoning, '正在推理中...');
+    assert.equal(unclosed.content, '');
+    assert.equal(unclosed.isThinking, true);
+
+    const partialOpen = splitThinkBlocks('第一步提示\n<thi');
+    assert.equal(partialOpen.content, '第一步提示');
+    assert.equal(partialOpen.isThinking, false);
+
+    const merged = splitThinkBlocks('<think>内嵌</think>答案', '外部推理');
+    assert.equal(merged.reasoning, '外部推理\n\n内嵌');
+    assert.equal(merged.content, '答案');
+  });
+});
+
+describe('mathVerifier matrix_det (Batch 2)', () => {
+  it('verifies 2x2 and 3x3 determinants, LaTeX matrices and rejects invalid payloads', () => {
+    const det2 = verifyMathNumerically({
+      mode: 'matrix_det',
+      matrix: [
+        [1, 2],
+        [3, 4]
+      ],
+      expectedValue: -2
+    });
+    assert.equal(det2.ok, true);
+    assert.equal(det2.verified, true);
+    assert.equal(det2.computedValue, -2);
+    assert.ok(Array.isArray(det2.samples) && det2.samples.length === 1);
+
+    const det3Latex = verifyMathNumerically({
+      mode: 'matrix_det',
+      matrix: '\\begin{pmatrix} 2 & -1 & 0 \\\\ -1 & 2 & 0 \\\\ 0 & 0 & 3 \\end{pmatrix}',
+      expectedValue: 9
+    });
+    assert.equal(det3Latex.ok, true);
+    assert.equal(det3Latex.verified, true);
+    assert.equal(det3Latex.computedValue, 9);
+
+    const detMismatch = verifyMathNumerically({
+      mode: 'matrix_det',
+      matrix: '[[1, 2], [3, 4]]',
+      expectedValue: 5
+    });
+    assert.equal(detMismatch.ok, true);
+    assert.equal(detMismatch.verified, false);
+
+    const badDim = verifyMathNumerically({
+      mode: 'matrix_det',
+      matrix: [[1, 2, 3]],
+      expectedValue: 0
+    });
+    assert.equal(badDim.ok, false);
+
+    const injected = verifyMathNumerically({
+      mode: 'matrix_det',
+      matrix: [
+        ['process.exit(1)', 0],
+        [0, 1]
+      ],
+      expectedValue: 0
+    });
+    assert.equal(injected.ok, false);
+  });
+});
+
+describe('aiExamChunker JSON parsing and fallback (Batch 2)', () => {
+  it('parses fenced JSON, formats standard markdown, segments long text and falls back without key', async () => {
+    const raw = `<think>分析题型</think>
+\`\`\`json
+{
+  "problems": [
+    {
+      "title": "第1题 根式积分",
+      "questionText": "求 $\\\\int \\\\frac{dx}{x\\\\sqrt{x^2-1}}$。",
+      "knowledgePoints": ["不定积分", "三角换元"],
+      "difficulty": "中档",
+      "hintKeywords": ["倒代换", "绝对值"]
+    }
+  ]
+}
+\`\`\``;
+    const parsed = parseAiExamChunkJson(raw);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.problems.length, 1);
+      const md = formatAiProblemsToMarkdown('测试试卷', parsed.problems);
+      assert.ok(md.includes('# 测试试卷'));
+      assert.ok(md.includes('## 第1题 根式积分'));
+      assert.ok(md.includes('难度:中档'));
+      assert.ok(md.includes('倒代换'));
+    }
+
+    const bad = parseAiExamChunkJson('not json at all');
+    assert.equal(bad.ok, false);
+
+    const longText = Array.from({ length: 80 }, (_, i) => `## 题目 ${i + 1}\n内容长度凑足测试文本 ${'数学'.repeat(25)}`).join('\n\n');
+    const segs = splitExamTextIntoSegments(longText, 3000);
+    assert.ok(segs.length >= 2);
+
+    const fallback = await chunkExamWithAiOrFallback({
+      fileName: 'demo.md',
+      rawContent: '# 样卷\n\n## 第1题\n求 $\\int x dx$',
+      subjectMode: 'calculus',
+      modelConfig: { baseUrl: '', apiKey: '', model: '', demoMode: true }
+    });
+    assert.equal(fallback.usedAi, false);
+    assert.ok(fallback.markdown.includes('# 样卷'));
+  });
+});
+
+describe('studyGuide responsive tables, pipe guard and offline safety (Batch 3)', () => {
+  it('protects single-line $$|x|$$ and $\\big|_a^b$ inside GFM table cells', () => {
+    const md = [
+      '| 模型 | 表达式 | 易错点 |',
+      '| --- | --- | --- |',
+      '| 绝对值 | $$|x|$$ | 注意符号 |',
+      '| 定积分 | $F(x)\\big|_a^b$ | 先代上限再代下限 |'
+    ].join('\n');
+
+    const blocks = splitMarkdownTableBlocks(md);
+    const table = blocks.find((b) => b.type === 'table');
+    assert.ok(table);
+    assert.deepEqual(table.headers, ['模型', '表达式', '易错点']);
+    assert.equal(table.rows.length, 2);
+    assert.deepEqual(table.rows[0], ['绝对值', '$$|x|$$', '注意符号']);
+    assert.deepEqual(table.rows[1], ['定积分', '$F(x)\\big|_a^b$', '先代上限再代下限']);
+  });
+
+  it('renders responsive rtable with data-label, print restore rules, and zero external URLs', () => {
+    const sampleMistake: MistakeItem = {
+      id: 'b3-m1',
+      subject: 'calculus',
+      topic: '泰勒展开与积分竖线',
+      question: '求极限 $\\lim_{x\\to 0}\\frac{x-\\sin x}{x^3}$',
+      wrongAttempt: '直接将 sin x 等价为 x',
+      correctIdea: '展开至三阶并留意 $|x|$ 边界',
+      tags: ['泰勒展开'],
+      source: 'variant-wrong',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      mastered: false
+    };
+
+    const html = renderStudyGuideHtml(buildDemoStudyGuide([sampleMistake], 'standard'));
+
+    assert.ok(html.includes('<div class="tbl-wrap'), 'Expected .tbl-wrap wrapper');
+    assert.ok(html.includes('class="formula-table rtable"'), 'Expected rtable class on formula table');
+    assert.ok(html.includes('data-label="公式 / 模型"'), 'Expected data-label for column 1');
+    assert.ok(html.includes('data-label="表达式"'), 'Expected data-label for column 2');
+    assert.ok(html.includes('data-label="使用时机与易错点"'), 'Expected data-label for column 3');
+    assert.match(html, /@media\s*\(max-width:\s*680px\)/, 'Expected 680px mobile media query');
+    assert.ok(html.includes('attr(data-label)'), 'Expected data-label pseudo-element rule');
+    assert.match(html, /\.rtable\{display:table!important/, 'Expected print restore rule for .rtable');
+    assert.match(html, /\.rtable thead\{display:table-header-group!important\}/);
+    assert.match(html, /\.rtable tr\{display:table-row!important/);
+    assert.match(html, /\.rtable td\{display:table-cell!important/);
+    assert.match(html, /\.rtable td::before\{display:none!important/);
+    const nonSvgUrls = (html.match(/https?:\/\/[^"'\s)>]+/gi) ?? []).filter(
+      (u) => u !== 'http://www.w3.org/2000/svg'
+    );
+    assert.deepEqual(
+      nonSvgUrls,
+      [],
+      'Offline study guide HTML must contain 0 external URLs (ignoring SVG xmlns)'
+    );
+  });
+
+  it('parses 3-column Markdown tables in renderRichText without splitting math pipes', () => {
+    const md = [
+      '| 考点 | 公式 | 提醒 |',
+      '| --- | --- | --- |',
+      '| 绝对值积分 | $\\int \\frac{dx}{x} = \\ln|x| + C$ | 别漏绝对值 |',
+      '| 牛顿-莱布尼茨 | $F(x)\\big|_a^b$ | 上限减下限 |',
+      '| 双美元范数 | $$|y|$$ | 非负性 |'
+    ].join('\n');
+
+    const rendered = renderRichText(md);
+    assert.ok(rendered.includes('<div class="tbl-wrap tbl-wrap-r"><table class="dist rtable">'));
+    const thMatches = rendered.match(/<th(?:\s|>)/g) ?? [];
+    const tdMatches = rendered.match(/<td(?:\s|>)/g) ?? [];
+    assert.equal(thMatches.length, 3);
+    assert.equal(tdMatches.length, 9);
+    assert.ok(rendered.includes('data-label="考点"'));
+    assert.ok(rendered.includes('data-label="公式"'));
+    assert.ok(rendered.includes('data-label="提醒"'));
+    assert.ok(rendered.includes('katex'));
+  });
+});
+
+describe('v2.1.1 regression guards: RAG recall, 400 fallback priority, LaTeX JSON repair & thinking tags', () => {
+  it('retrieves relevant chunks for typo query without synonym dilution and blocks casual chat', () => {
+    const sampleMd = [
+      '# 2024 高等数学模拟卷',
+      '',
+      '## 第1题 反三角分部积分',
+      '- 考点标签：分部积分、不定积分',
+      '求不定积分 $\\int x \\arctan x \\, dx$。',
+      '### 核心思路提示',
+      '按反对幂指三选 $u = \\arctan x$，并用凑微分 $dv = \\frac{1}{2} d(x^2+1)$。',
+      '',
+      '## 第2题 泰勒展开极限',
+      '- 考点标签：泰勒展开、等价无穷小、未定式',
+      '求极限 $\\lim_{x \\to 0} \\frac{x - \\sin x}{x^3}$。',
+      '### 核心思路提示',
+      '加减相消处应把 $\\sin x$ 泰勒展开到三阶。'
+    ].join('\n');
+
+    const chunks = chunkExamMarkdown({
+      docId: 'doc_reg_1',
+      fileName: 'mock.md',
+      rawContent: sampleMd,
+      subject: 'calculus'
+    });
+
+    const hit = retrieveExamChunks('分布积分怎么做', chunks, {
+      subject: 'calculus'
+    });
+    assert.ok(hit.length >= 1, 'Expected typo query 分布积分怎么做 to hit 分部积分 chunk');
+    assert.ok(hit[0].chunk.title.includes('分部积分'));
+
+    const casual = retrieveExamChunks('你好，直接给答案', chunks);
+    assert.equal(casual.length, 0, 'Expected casual chat to return zero RAG hits');
+
+    const taylorHit = retrieveExamChunks('泰勒公式展开到几阶', chunks, {
+      subject: 'calculus'
+    });
+    assert.ok(taylorHit.length >= 1);
+    assert.ok(taylorHit[0].chunk.title.includes('泰勒'));
+  });
+
+  it('prioritizes stripping reasoning_effort while keeping tools when upstream returns HTTP 400', async () => {
+    const originalFetch = globalThis.fetch;
+    const sentBodies: Array<Record<string, unknown>> = [];
+
+    try {
+      globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        sentBodies.push(body);
+
+        if ('reasoning_effort' in body) {
+          return new Response(
+            JSON.stringify({
+              error: { message: 'Unknown parameter: reasoning_effort' }
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        const sse =
+          'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+        return new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' }
+        });
+      }) as typeof fetch;
+
+      const res = await sendChatCompletionStream(
+        {
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'sk-test-dummy-key',
+          model: 'test-model',
+          demoMode: false
+        },
+        [{ role: 'user', content: 'hi' }],
+        {
+          reasoningEffort: 'high',
+          tools: [
+            {
+              type: 'function',
+              function: {
+                name: 'verify_math_numerically',
+                description: 'verify',
+                parameters: { type: 'object', properties: {} }
+              }
+            }
+          ]
+        }
+      );
+
+      assert.equal(res.content, 'OK');
+      assert.ok(!res.toolsDegraded);
+      assert.equal(sentBodies.length, 2);
+      assert.equal(sentBodies[0].reasoning_effort, 'high');
+      assert.ok(Array.isArray(sentBodies[0].tools));
+      assert.equal('reasoning_effort' in sentBodies[1], false);
+      assert.ok(Array.isArray(sentBodies[1].tools), 'Expected tools to be kept on first 400 retry');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('repairs single-backslash LaTeX JSON in aiExamChunker and prevents x < y flicker in splitThinkBlocks', () => {
+    const rawUnescaped =
+      '```json\n{"problems":[{"title":"第1题 分式根式","questionText":"求 $\\frac{1}{\\sqrt{x}}$ 的积分","knowledgePoints":["积分"],"difficulty":"基础","hintKeywords":["幂函数"]}]}\n```';
+    const parsed = parseAiExamChunkJson(rawUnescaped);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.problems.length, 1);
+      assert.ok(parsed.problems[0].questionText.includes('\\frac'));
+      assert.ok(parsed.problems[0].questionText.includes('\\sqrt'));
+    }
+
+    const ineq = splitThinkBlocks('已知 x <');
+    assert.equal(ineq.content, '已知 x <');
+    assert.equal(ineq.isThinking, false);
+
+    const thought = splitThinkBlocks('<thought>先检查定义域</thought>\n\n第一步看分子');
+    assert.equal(thought.reasoning, '先检查定义域');
+    assert.equal(thought.content, '第一步看分子');
+    assert.equal(thought.isThinking, false);
+
+    const reasoning = splitThinkBlocks('<reasoning>展开泰勒</reasoning>保留三阶');
+    assert.equal(reasoning.reasoning, '展开泰勒');
+    assert.equal(reasoning.content, '保留三阶');
+  });
+});
+
+describe('Personal Agent (L0-L3): persona isolation, DDL countdown & undo/confirm guards', () => {
+  it('builds persona-driven system prompt completely free of Socratic anti-spoiler rules', () => {
+    const profile = sanitizePersonalAgentProfile({
+      name: 'agent',
+      badge: '⚡',
+      userTitle: '学弟',
+      style: 'strict',
+      personaPrompt: '逻辑极强，直击重点，不废话。',
+      customHabits: '晚上10点后只刷抽认卡',
+      ddlAlertDays: 5
+    });
+
+    const prompt = buildPersonalAgentSystemPrompt({
+      profile,
+      todayKey: '2026-12-24',
+      pageContext: {
+        activeTab: 'notebook',
+        currentThemeId: 'parchment-light',
+        activeGemName: '证明题挑刺官',
+        sessionCount: 5,
+        archivedSessionCount: 1,
+        dueFlashcardCount: 4,
+        pendingMistakeCount: 3,
+        demoMode: false
+      },
+      studyPlan: {
+        updatedAt: '2026-12-24T00:00:00Z',
+        deadlines: [
+          {
+            id: 'ddl_1',
+            title: '高等数学期末考试',
+            dueDate: '2026-12-29',
+            priority: 'high',
+            createdAt: '2026-12-24T00:00:00Z',
+            updatedAt: '2026-12-24T00:00:00Z'
+          }
+        ],
+        todos: [
+          {
+            id: 'todo_1',
+            date: '2026-12-24',
+            title: '复盘泰勒错题',
+            estimatedMinutes: 20,
+            completed: false,
+            createdAt: '2026-12-24T00:00:00Z',
+            updatedAt: '2026-12-24T00:00:00Z'
+          }
+        ]
+      }
+    });
+
+    assert.ok(prompt.includes('agent'));
+    assert.ok(prompt.includes('学弟'));
+    assert.ok(prompt.includes('晚上10点后只刷抽认卡'));
+    assert.ok(prompt.includes('高等数学期末考试'));
+    assert.ok(prompt.includes('剩 5 天'));
+    assert.ok(prompt.includes('错题本与学案工坊'));
+    assert.equal(prompt.includes('绝对防剧透'), false);
+    assert.equal(prompt.includes('[READY_FOR_QUIZ]'), false);
+  });
+
+  it('computes DDL countdowns and filters urgent deadlines accurately', () => {
+    assert.equal(computeDaysUntilDeadline('2026-12-24', '2026-12-24'), 0);
+    assert.equal(computeDaysUntilDeadline('2026-12-29', '2026-12-24'), 5);
+    assert.equal(computeDaysUntilDeadline('2026-12-22', '2026-12-24'), -2);
+    assert.equal(computeDaysUntilDeadline('invalid', '2026-12-24'), null);
+
+    const list = [
+      { id: 'far', title: '寒假大作业', dueDate: '2027-01-20', priority: 'low' as const, createdAt: '', updatedAt: '' },
+      { id: 'near', title: '高数期末', dueDate: '2026-12-27', priority: 'high' as const, createdAt: '', updatedAt: '' },
+      { id: 'done', title: '已考完', dueDate: '2026-12-25', priority: 'high' as const, completed: true, createdAt: '', updatedAt: '' }
+    ];
+    const sorted = sortActiveDeadlines(list, '2026-12-24');
+    assert.deepEqual(sorted.map((d) => d.id), ['near', 'far']);
+    const urgent = getUrgentDeadlines(list, 5, '2026-12-24');
+    assert.deepEqual(urgent.map((d) => d.id), ['near']);
+  });
+
+  it('enforces L2 undoable archive and L3 confirmation gate for session deletion', async () => {
+    let sessions = [
+      {
+        id: 's1',
+        title: '旧会话A',
+        subject: 'calculus' as const,
+        messages: [],
+        createdAt: '2026-12-20T00:00:00Z',
+        updatedAt: '2026-12-20T00:00:00Z'
+      }
+    ];
+    const deletedIds: string[] = [];
+
+    const bridge: PersonalAgentHostBridge = {
+      getSessions: () => sessions,
+      getSubjects: () => [],
+      getEnabledGems: () => [],
+      getCurrentThemeId: () => 'parchment-light',
+      getActiveGemId: () => 'builtin-gem-socratic',
+      getPageContext: () => ({
+        activeTab: 'home',
+        currentThemeId: 'parchment-light',
+        activeGemName: '严格苏格拉底导师',
+        sessionCount: sessions.length,
+        archivedSessionCount: 0,
+        dueFlashcardCount: 0,
+        pendingMistakeCount: 0,
+        demoMode: true
+      }),
+      onNavigateTab: () => {},
+      onSelectSession: () => {},
+      onCreateSession: () => sessions[0],
+      onMutateSessions: (updater) => {
+        sessions = updater(sessions);
+      },
+      onDeleteSessions: (ids) => {
+        deletedIds.push(...ids);
+        sessions = sessions.filter((s) => !ids.includes(s.id));
+      },
+      onSelectTheme: () => {},
+      onSelectGem: () => {},
+      onTriggerStudyGuide: () => {},
+      onDataMutated: () => {}
+    };
+
+    // L2 archive executes immediately and can be undone
+    const arc = await executePersonalAgentTool(
+      'manage_sessions',
+      JSON.stringify({ action: 'archive', sessionId: 's1' }),
+      bridge
+    );
+    assert.equal(arc.event.status, 'done');
+    assert.equal(sessions[0].archived, true);
+    assert.ok(arc.event.undo);
+    await executePersonalAgentUndo(arc.event.undo!, bridge);
+    assert.equal(sessions[0].archived, undefined);
+
+    // L3 delete MUST NOT delete directly — must emit awaiting_confirm card
+    const del = await executePersonalAgentTool(
+      'manage_sessions',
+      JSON.stringify({ action: 'delete', sessionId: 's1' }),
+      bridge
+    );
+    assert.equal(del.event.level, 'L3');
+    assert.equal(del.event.status, 'awaiting_confirm');
+    assert.equal(deletedIds.length, 0);
+    assert.equal(sessions.length, 1);
+    assert.equal(del.event.confirm?.kind, 'delete_sessions');
+
+    // Only executes deletion after explicit user confirm
+    await executePersonalAgentConfirm(del.event.confirm!, bridge);
+    assert.deepEqual(deletedIds, ['s1']);
+    assert.equal(sessions.length, 0);
+  });
+
+  it('compacts long or cross-day personal agent history into 10-msg sliding window + rolling summary', () => {
+    const msgs = Array.from({ length: 18 }, (_, i) => ({
+      id: `m_${i}`,
+      role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      text:
+        i % 2 === 0
+          ? `帮我安排第 ${i + 1} 次高数极限与积分复习计划`
+          : `已为你排定第 ${i + 1} 轮复习待办。`,
+      toolEvents:
+        i % 2 === 1
+          ? [
+              {
+                id: `ev_${i}`,
+                toolName: 'manage_study_plan',
+                level: 'L2' as const,
+                label: '新增复习待办',
+                status: 'done' as const,
+                summary: `写入第 ${i + 1} 批待办`
+              }
+            ]
+          : undefined,
+      createdAt:
+        i < 6 ? '2026-12-23T09:00:00.000Z' : '2026-12-24T09:00:00.000Z'
+    }));
+
+    const prepared = preparePersonalAgentContext({ messages: msgs });
+    assert.equal(prepared.didCompact, true);
+    assert.equal(prepared.windowCount, PERSONAL_AGENT_WINDOW_SIZE);
+    assert.equal(prepared.apiHistory.length, PERSONAL_AGENT_WINDOW_SIZE);
+    assert.equal(prepared.summarizedCount, 8);
+    assert.ok(prepared.contextSummary.length > 0 && prepared.contextSummary.length <= 320);
+    assert.match(prepared.contextSummary, /用户交代/);
+    // Assistant message in window should carry 1-line compact tool digest
+    const assistantEntry = prepared.apiHistory.find((m) => m.role === 'assistant');
+    assert.ok(typeof assistantEntry?.content === 'string');
+    assert.match(assistantEntry.content as string, /\[操作记录: 新增复习待办/);
+    assert.equal(buildCompactToolDigest([]), '');
+
+    // Prompt injects rolling summary and supports 'agent' tab cleanly
+    const profile = sanitizePersonalAgentProfile({ name: 'agent' });
+    const prompt = buildPersonalAgentSystemPrompt({
+      profile,
+      pageContext: {
+        activeTab: 'agent',
+        currentThemeId: 'parchment-light',
+        activeGemName: '严格苏格拉底导师',
+        sessionCount: 3,
+        archivedSessionCount: 0,
+        dueFlashcardCount: 6,
+        pendingMistakeCount: 4,
+        demoMode: true
+      },
+      studyPlan: { deadlines: [], todos: [], updatedAt: '' },
+      contextSummary: prepared.contextSummary,
+      todayKey: '2026-12-24'
+    });
+    assert.match(prompt, /个人学习管家/);
+    assert.match(prompt, /\[近期管家备忘摘要/);
+  });
+
+  it('builds 0-token daily briefing with urgent DDL countdown and prior-day unfinished carry-over count', () => {
+    const profile = sanitizePersonalAgentProfile({
+      name: 'agent',
+      userTitle: '林同学',
+      style: 'strict',
+      ddlAlertDays: 5,
+      dailyBriefingEnabled: true,
+      browserNotifyEnabled: false
+    });
+    const briefing = buildDailyBriefingContent({
+      profile,
+      studyPlan: {
+        deadlines: [
+          {
+            id: 'd1',
+            title: '高等数学期末考试',
+            dueDate: '2026-12-27',
+            priority: 'high',
+            createdAt: '',
+            updatedAt: ''
+          }
+        ],
+        todos: [
+          {
+            id: 't_old_1',
+            date: '2026-12-23',
+            title: '昨日未刷完的泰勒展开错题',
+            completed: false,
+            createdAt: '',
+            updatedAt: ''
+          },
+          {
+            id: 't_old_done',
+            date: '2026-12-23',
+            title: '已完成热身',
+            completed: true,
+            createdAt: '',
+            updatedAt: ''
+          }
+        ],
+        updatedAt: ''
+      },
+      dueFlashcardCount: 6,
+      pendingMistakeCount: 4,
+      todayKey: '2026-12-24'
+    });
+
+    assert.equal(briefing.carryOverCount, 1);
+    assert.match(briefing.text, /林同学/);
+    assert.match(briefing.text, /高等数学期末考试/);
+    assert.match(briefing.text, /剩 3 天/);
+    assert.match(briefing.text, /6 张到期抽认卡/);
+    assert.match(briefing.text, /1 项昨日遗留任务/);
+    assert.match(briefing.notifySummary, /高等数学期末考试/);
+  });
+});
+
+describe('resolveMobileBackAction (mobile back guard 4 branches)', () => {
+  it('prioritizes closing an open overlay/drawer over tab navigation or exit', () => {
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: true,
+        activeTab: 'memory',
+        lastExitPromptAt: null,
+        nowMs: 1000
+      }),
+      'close_overlay'
+    );
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: true,
+        activeTab: 'home',
+        lastExitPromptAt: 900,
+        nowMs: 1200
+      }),
+      'close_overlay'
+    );
+  });
+
+  it('navigates back to home when no overlay is open and activeTab is not home', () => {
+    for (const tab of ['chat', 'agent', 'notebook', 'rag', 'flashcards', 'memory', 'studio']) {
+      assert.equal(
+        resolveMobileBackAction({
+          hasOpenOverlay: false,
+          activeTab: tab,
+          lastExitPromptAt: null,
+          nowMs: 5000
+        }),
+        'navigate_home'
+      );
+    }
+  });
+
+  it('prompts exit toast on home when first back or previous prompt expired (>2000ms)', () => {
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: false,
+        activeTab: 'home',
+        lastExitPromptAt: null,
+        nowMs: 10_000
+      }),
+      'prompt_exit'
+    );
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: false,
+        activeTab: 'home',
+        lastExitPromptAt: 10_000,
+        nowMs: 10_000 + MOBILE_BACK_EXIT_WINDOW_MS + 1
+      }),
+      'prompt_exit'
+    );
+  });
+
+  it('allows exit on home when second back fires within 2000ms confirmation window', () => {
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: false,
+        activeTab: 'home',
+        lastExitPromptAt: 10_000,
+        nowMs: 10_800
+      }),
+      'allow_exit'
+    );
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: false,
+        activeTab: 'home',
+        lastExitPromptAt: 10_000,
+        nowMs: 10_000 + MOBILE_BACK_EXIT_WINDOW_MS
+      }),
+      'allow_exit'
+    );
+  });
+});

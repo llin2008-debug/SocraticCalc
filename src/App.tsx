@@ -1,301 +1,1527 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
-  Calculator,
-  FlaskConical,
+  Brain,
+  Home,
+  Layers,
   Library,
-  MessageSquare,
-  Send,
-  Settings,
+  Loader2,
+  Menu,
+  Palette,
+  Plus,
   Sparkles,
-  X
+  Wand2
 } from 'lucide-react';
-import { KatexSelfCheckCard } from './components/common/KatexSelfCheckCard';
+import {
+  ChatWorkspace,
+  type ChatWorkspaceControlHandle
+} from './components/chat/ChatWorkspace';
+import { AgentHomeView } from './components/home/AgentHomeView';
+import type { MathSymbolGroup } from './components/chat/MathSymbolBar';
+import {
+  AppSidebar,
+  type AppSidebarNavItem,
+  type AppSidebarTabId
+} from './components/layout/AppSidebar';
+import { PersonalizationPopover } from './components/personalization/PersonalizationPopover';
+import type {
+  ExamBankNavigationState,
+  PendingExamProblem
+} from './components/rag/ExamBankView';
+import {
+  loadAppSettings,
+  saveAppSettings
+} from './components/settings/settingsStorage';
+import type { StudioSubTab } from './components/studio/CreatorStudioView';
+import { NewSubjectModal } from './components/subjects/NewSubjectModal';
+import { useChatSessions } from './hooks/useChatSessions';
+import { useMobileBackGuard } from './hooks/useMobileBackGuard';
+import {
+  ensureDemoExamSet,
+  listExamSetsWithStats
+} from './lib/db/examSetRepo';
+import {
+  ensureDailyBriefingIfEnabled,
+  getLocalDateKey,
+  getUrgentDeadlines,
+  loadPersonalAgentMeta,
+  loadStudyPlan,
+  markPersonalAgentBriefingRead,
+  sortActiveDeadlines
+} from './lib/db/studyPlanRepo';
+import {
+  loadPersonalAgentProfile,
+  PERSONAL_AGENT_PROFILE_CHANGE_EVENT
+} from './lib/agent/personalAgentProfile';
+import type { PersonalAgentHostBridge } from './lib/agent/personalAgentTools';
+import { ensureDemoFlashcards, listDueFlashcards } from './lib/plugins/flashcardService';
+import { ensureDemoMemories } from './lib/db/memoryRepo';
+import { loadMistakesWithSync } from './services/mistakeStorage';
+import { resolveSubjectMeta } from './lib/subjects/subjectStorage';
+import {
+  loadSearchConfig,
+  saveSearchConfig
+} from './lib/search/searchConfigStorage';
+import {
+  expandActivePlugins,
+  listDeclarativePlugins
+} from './lib/plugins/pluginRepo';
+import {
+  loadSubjects,
+  SUBJECTS_CHANGE_EVENT,
+  UNCLASSIFIED_SUBJECT_ID
+} from './lib/subjects/subjectStorage';
+import {
+  applyAppearanceToDocument,
+  BUILTIN_THEME_PRESETS,
+  DEFAULT_ACTIVE_GEM_ID,
+  DEFAULT_APPEARANCE_CONFIG,
+  loadAppearanceConfig,
+  saveAppearanceConfig
+} from './lib/theme/appearanceStorage';
+import type {
+  ExamSetWithStats,
+  PendingExamQuestionLaunch
+} from './types/examSet';
+import type { AppearanceConfig, ThemePresetId } from './types/personalization';
+import type {
+  PersonalAgentProfile,
+  StudyPlanData
+} from './types/personalAgent';
+import type { PendingStudyGuideLaunch } from './components/notebook/NotebookView';
+import type { DeclarativePlugin } from './types/plugin';
+import type { SubjectType } from './types/rag';
+import type { SearchAndAgentConfig } from './types/search';
+import type { AppSettings } from './types/settings';
+import type { SubjectDefinition } from './types/subject';
 
-type ActiveTab = 'chat' | 'notebook' | 'rag';
+const LazyNotebookView = React.lazy(
+  () => import('./components/notebook/NotebookView')
+);
+const LazyExamBankView = React.lazy(() =>
+  import('./components/rag/ExamBankView').then((m) => ({
+    default: m.ExamBankView
+  }))
+);
+const LazyFlashcardView = React.lazy(() =>
+  import('./components/plugins/FlashcardView').then((m) => ({
+    default: m.FlashcardView
+  }))
+);
+const LazyMemoryPanelView = React.lazy(() =>
+  import('./components/memory/MemoryPanelView').then((m) => ({
+    default: m.MemoryPanelView
+  }))
+);
+const LazyCreatorStudioView = React.lazy(() =>
+  import('./components/studio/CreatorStudioView').then((m) => ({
+    default: m.CreatorStudioView
+  }))
+);
+const LazySettingsModal = React.lazy(() =>
+  import('./components/settings/SettingsModal').then((m) => ({
+    default: m.SettingsModal
+  }))
+);
+const LazyPersonalAgentPane = React.lazy(() =>
+  import('./components/agent/PersonalAgentPane').then((m) => ({
+    default: m.PersonalAgentPane
+  }))
+);
 
-const DEMO_MODE_STORAGE_KEY = 'socraticcalc_demo_mode';
-
-function readInitialDemoMode(): boolean {
-  try {
-    const saved = window.localStorage.getItem(DEMO_MODE_STORAGE_KEY);
-    if (saved === null) return true;
-    return saved === 'true';
-  } catch {
-    return true;
+const BASE_TABS: AppSidebarNavItem[] = [
+  {
+    id: 'home',
+    label: '今日主页',
+    shortLabel: '主页',
+    icon: Home,
+    group: 'primary',
+    description: '个人学习简报、到期热身卡片与 Gem 快捷启动'
+  },
+  {
+    id: 'agent',
+    label: 'Agent',
+    shortLabel: 'Agent',
+    icon: Sparkles,
+    group: 'primary',
+    description: '个人学习管家：DDL 倒计时、每日待办与跨模块调度（Ctrl+K 可抽屉呼出）'
+  },
+  {
+    id: 'notebook',
+    label: '错题本',
+    shortLabel: '错题本',
+    icon: BookOpen,
+    group: 'primary',
+    description: '错题归档、筛选复盘与三档题量 HTML 学案导出'
+  },
+  {
+    id: 'rag',
+    label: '真题库',
+    shortLabel: '真题库',
+    icon: Library,
+    group: 'primary',
+    description: '整卷 PDF 框选切题、Markdown 题库与伪向量检索'
+  },
+  {
+    id: 'flashcards',
+    label: '抽认卡',
+    shortLabel: '抽认卡',
+    icon: Layers,
+    group: 'secondary',
+    description: 'SM-2 间隔重复背记核心公式与易错陷阱'
+  },
+  {
+    id: 'memory',
+    label: '长期记忆',
+    shortLabel: '记忆',
+    icon: Brain,
+    group: 'secondary',
+    description: '管理学习偏好、高频薄弱点与掌握里程碑'
+  },
+  {
+    id: 'studio',
+    label: '创造工坊',
+    shortLabel: '工坊',
+    icon: Wand2,
+    group: 'secondary',
+    description: '定制助教 Gem、Skill、符号包、主题与交互组件'
   }
-}
-
-const TABS: Array<{
-  id: ActiveTab;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'chat', label: '解题对话', icon: MessageSquare },
-  { id: 'notebook', label: '错题本', icon: BookOpen },
-  { id: 'rag', label: '真题库', icon: Library }
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('chat');
-  const [demoMode, setDemoMode] = useState<boolean>(readInitialDemoMode);
+  const [activeTab, setActiveTab] = useState<AppSidebarTabId>('home');
+  const [dueFlashcardCount, setDueFlashcardCount] = useState(0);
+  const [pendingCropPdfFile, setPendingCropPdfFile] = useState<File | null>(null);
+  const [studioSubTab, setStudioSubTab] = useState<StudioSubTab>('create');
+  const [studioInitialWidgetId, setStudioInitialWidgetId] = useState<string | null>(
+    null
+  );
+  const [settings, setSettings] = useState<AppSettings>(() => loadAppSettings());
+  const [searchConfig, setSearchConfig] = useState<SearchAndAgentConfig>(() =>
+    loadSearchConfig()
+  );
+  const [appearance, setAppearance] = useState<AppearanceConfig>(() =>
+    loadAppearanceConfig()
+  );
+  const [subjects, setSubjects] = useState<SubjectDefinition[]>(() =>
+    loadSubjects()
+  );
+  const [newSubjectOpen, setNewSubjectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [personalizationOpen, setPersonalizationOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [plugins, setPlugins] = useState<DeclarativePlugin[]>([]);
+  const [pluginsHydrated, setPluginsHydrated] = useState(false);
+  const [examSets, setExamSets] = useState<ExamSetWithStats[]>([]);
+  const [examSetsRevision, setExamSetsRevision] = useState(0);
+  const [sendingSessionId, setSendingSessionId] = useState<string | null>(null);
+  const [pendingExamProblem, setPendingExamProblem] =
+    useState<PendingExamProblem | null>(null);
+  const [pendingExamQuestion, setPendingExamQuestion] =
+    useState<PendingExamQuestionLaunch | null>(null);
+  const [examBankNav, setExamBankNav] =
+    useState<ExamBankNavigationState | null>(null);
+  const [pendingSessionJump, setPendingSessionJump] = useState<{
+    sessionId: string;
+    nonce: number;
+  } | null>(null);
+  const [storageRevision, setStorageRevision] = useState(0);
+  const [auxDataRevision, setAuxDataRevision] = useState(0);
+  const [externalMistakeRevision, setExternalMistakeRevision] = useState(0);
+  const combinedAuxRevision = storageRevision + auxDataRevision;
+
+  // 个人学习管家 Agent 状态（侧栏一级入口直进全屏双栏工作台 ⇄ Ctrl+K / 悬浮抽屉图标右侧分屏）
+  const [personalAgentDrawerOpen, setPersonalAgentDrawerOpen] = useState(false);
+  const [personalAgentProfile, setPersonalAgentProfile] =
+    useState<PersonalAgentProfile>(() => loadPersonalAgentProfile());
+  const [studyPlanSnapshot, setStudyPlanSnapshot] = useState<StudyPlanData>({
+    deadlines: [],
+    todos: [],
+    updatedAt: ''
+  });
+  const [studyAssetsHydrated, setStudyAssetsHydrated] = useState(false);
+  const [unreadBriefing, setUnreadBriefing] = useState(false);
+  const [pendingMistakeCount, setPendingMistakeCount] = useState(0);
+  const [pendingStudyGuideLaunch, setPendingStudyGuideLaunch] =
+    useState<PendingStudyGuideLaunch | null>(null);
+  const lastNonAgentTabRef = useRef<AppSidebarTabId>('home');
+  const dailyBriefingCheckedRef = useRef(false);
+
+  const handleChatStorageMutated = useCallback(() => {
+    setAuxDataRevision((prev) => prev + 1);
+    setExternalMistakeRevision((prev) => prev + 1);
+  }, []);
+
+  const handleMistakesMutated = useCallback(() => {
+    setAuxDataRevision((prev) => prev + 1);
+  }, []);
+
+  const chatControlRef = useRef<ChatWorkspaceControlHandle | null>(null);
+
+  const {
+    isHydrated,
+    sessions,
+    activeSessionId,
+    activeSession,
+    storageWarning,
+    setSessions,
+    setActiveSessionId,
+    createSession,
+    renameSession,
+    toggleArchiveSession,
+    updateSessionSubject,
+    deleteSession,
+    dismissStorageWarning
+  } = useChatSessions(storageRevision);
+
+  const demoMode = settings.modelConfig.demoMode;
+  const sidebarCollapsed = Boolean(appearance.sidebarCollapsed);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(DEMO_MODE_STORAGE_KEY, String(demoMode));
-    } catch {
-      // 忽略无痕模式或隐私模式下的存储异常
+    saveAppSettings(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    saveSearchConfig(searchConfig);
+  }, [searchConfig]);
+
+  useEffect(() => {
+    const syncSubjects = () => setSubjects(loadSubjects());
+    window.addEventListener(SUBJECTS_CHANGE_EVENT, syncSubjects);
+    return () => window.removeEventListener(SUBJECTS_CHANGE_EVENT, syncSubjects);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listDeclarativePlugins().then((loaded) => {
+      if (!cancelled) {
+        setPlugins(loaded);
+        setPluginsHydrated(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [storageRevision]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void ensureDemoExamSet(demoMode)
+      .then(() => listExamSetsWithStats())
+      .then((loaded) => {
+        if (!cancelled) {
+          setExamSets(loaded);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [demoMode, storageRevision, examSetsRevision]);
+
+  useEffect(() => {
+    if (demoMode && appearance.flashcardPluginEnabled && storageRevision === 0) {
+      void ensureDemoFlashcards(true).then(() => {
+        setAuxDataRevision((prev) => prev + 1);
+      });
     }
-  }, [demoMode]);
+  }, [demoMode, appearance.flashcardPluginEnabled, storageRevision]);
+
+  useEffect(() => {
+    if (!appearance.flashcardPluginEnabled) {
+      setDueFlashcardCount(0);
+      return;
+    }
+    let cancelled = false;
+    void listDueFlashcards().then((cards) => {
+      if (!cancelled) {
+        setDueFlashcardCount(cards.length);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [appearance.flashcardPluginEnabled, combinedAuxRevision]);
+
+  // 严格零空壳：仅当用户切入「对话」且当前确实 0 会话（且非外部携带题干跳转）时才懒创建 1 条空会话
+  useEffect(() => {
+    if (
+      isHydrated &&
+      activeTab === 'chat' &&
+      sessions.length === 0 &&
+      !pendingExamProblem &&
+      !pendingExamQuestion
+    ) {
+      createSession();
+    }
+  }, [
+    activeTab,
+    createSession,
+    isHydrated,
+    pendingExamProblem,
+    pendingExamQuestion,
+    sessions.length
+  ]);
+
+  useEffect(() => {
+    if (demoMode && storageRevision === 0) {
+      void ensureDemoMemories(true);
+    }
+  }, [demoMode, storageRevision]);
+
+  useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileSidebarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileSidebarOpen]);
+
+  const expandedPlugins = useMemo(
+    () => expandActivePlugins(plugins),
+    [plugins]
+  );
+
+  const enabledGems = expandedPlugins.enabledGems;
+  const customThemes = expandedPlugins.customThemes;
+  const extraSymbolGroups: MathSymbolGroup[] = expandedPlugins.extraSymbolGroups;
+  const quickCommands = expandedPlugins.quickCommands;
+  const enabledWidgets = expandedPlugins.enabledWidgets;
+  const allWidgets = expandedPlugins.allWidgets;
+
+  const activeGem = useMemo(() => {
+    if (enabledGems.length === 0) return null;
+    return (
+      enabledGems.find((g) => g.id === appearance.activeGemId) ??
+      enabledGems.find((g) => g.id === DEFAULT_ACTIVE_GEM_ID) ??
+      enabledGems[0]
+    );
+  }, [appearance.activeGemId, enabledGems]);
+
+  // 停用或删除主题/组合包后，平滑回退至默认主题与默认 Gem
+  useEffect(() => {
+    if (!pluginsHydrated) return;
+    const themeStillExists =
+      BUILTIN_THEME_PRESETS.some((t) => t.id === appearance.themeId) ||
+      customThemes.some((t) => t.id === appearance.themeId);
+    const gemStillExists =
+      enabledGems.length === 0 ||
+      enabledGems.some((g) => g.id === appearance.activeGemId);
+    if (!themeStillExists || !gemStillExists) {
+      setAppearance((prev) => ({
+        ...prev,
+        themeId: themeStillExists
+          ? prev.themeId
+          : prev.resolvedThemeCache?.mode === 'dark' || /dark/i.test(prev.themeId)
+            ? 'parchment-dark'
+            : DEFAULT_APPEARANCE_CONFIG.themeId,
+        activeGemId: gemStillExists
+          ? prev.activeGemId
+          : enabledGems.find((g) => g.id === DEFAULT_ACTIVE_GEM_ID)?.id ??
+            enabledGems[0]?.id ??
+            DEFAULT_ACTIVE_GEM_ID
+      }));
+    }
+  }, [appearance.activeGemId, appearance.themeId, customThemes, enabledGems, pluginsHydrated]);
+
+  useEffect(() => {
+    const isBuiltinTheme = BUILTIN_THEME_PRESETS.some(
+      (t) => t.id === appearance.themeId
+    );
+    if (!pluginsHydrated && !isBuiltinTheme) {
+      return;
+    }
+    applyAppearanceToDocument(appearance, customThemes);
+    saveAppearanceConfig(appearance, customThemes);
+  }, [appearance, customThemes, pluginsHydrated]);
+
+  // 关闭抽认卡插件时，若当前正停留在抽认卡 Tab 则自动切回对话
+  useEffect(() => {
+    if (!appearance.flashcardPluginEnabled && activeTab === 'flashcards') {
+      setActiveTab('chat');
+    }
+  }, [activeTab, appearance.flashcardPluginEnabled]);
+
+  const agentNavLabel = useMemo(() => {
+    const trimmed = personalAgentProfile.name.trim();
+    if (!trimmed || trimmed.toLowerCase() === 'agent') return 'Agent';
+    return trimmed;
+  }, [personalAgentProfile.name]);
+
+  const visibleTabs = useMemo(() => {
+    const base = appearance.flashcardPluginEnabled
+      ? BASE_TABS
+      : BASE_TABS.filter((t) => t.id !== 'flashcards');
+    return base.map((tab) => {
+      if (tab.id === 'flashcards') {
+        return { ...tab, badgeCount: dueFlashcardCount };
+      }
+      if (tab.id === 'agent') {
+        return { ...tab, label: agentNavLabel, shortLabel: agentNavLabel };
+      }
+      return tab;
+    });
+  }, [agentNavLabel, appearance.flashcardPluginEnabled, dueFlashcardCount]);
+
+  const toggleDemoMode = () => {
+    setSettings((prev) => ({
+      ...prev,
+      modelConfig: {
+        ...prev.modelConfig,
+        demoMode: !prev.modelConfig.demoMode
+      }
+    }));
+  };
+
+  const handleToggleEnableRag = (next: boolean) => {
+    setSettings((prev) => ({
+      ...prev,
+      enableRag: next
+    }));
+  };
+
+  const openStudio = useCallback(
+    (subTab: StudioSubTab = 'create', widgetId: string | null = null) => {
+      setStudioSubTab(subTab);
+      setStudioInitialWidgetId(widgetId);
+      setActiveTab('studio');
+      setMobileSidebarOpen(false);
+    },
+    []
+  );
+
+  const handleCreateSession = useCallback(
+    (params?: {
+      title?: string;
+      subject?: SubjectType;
+      subjectId?: string;
+      sessionKind?: 'study' | 'creator';
+    }) => {
+      const target = createSession(params);
+      const currentSending = chatControlRef.current?.getSendingSessionId();
+      if (currentSending && currentSending !== target.id) {
+        chatControlRef.current?.abortActiveRequest('session_switch');
+      }
+      setActiveTab('chat');
+      setMobileSidebarOpen(false);
+      window.requestAnimationFrame(() => {
+        chatControlRef.current?.focusComposer();
+      });
+    },
+    [createSession]
+  );
+
+  const handleStartCreatorChat = useCallback(
+    (
+      starterPrompt: string,
+      title: string,
+      subject?: SubjectType,
+      subjectId?: string,
+      options?: { autoSend?: boolean }
+    ) => {
+      if (chatControlRef.current?.getSendingSessionId()) {
+        chatControlRef.current.abortActiveRequest('session_switch');
+      }
+      setActiveTab('chat');
+      setMobileSidebarOpen(false);
+      // 交由 ChatWorkspace 统一创建单个 creator 会话（预设模板仅预填；自由创造可直接自动发送）
+      setPendingExamProblem({
+        id: `creator_${Date.now()}`,
+        subject: subject ?? 'calculus',
+        subjectId: subjectId ?? (subject ?? UNCLASSIFIED_SUBJECT_ID),
+        title: `创造 · ${title}`,
+        questionText: starterPrompt,
+        sourceDocTitle: '创造工坊',
+        sessionKind: 'creator',
+        prefillOnly: !options?.autoSend
+      });
+    },
+    []
+  );
+
+  const handleSelectSession = useCallback(
+    (sessionId: string) => {
+      const currentSending = chatControlRef.current?.getSendingSessionId();
+      if (sessionId !== activeSessionId && currentSending) {
+        chatControlRef.current?.abortActiveRequest('session_switch');
+      }
+      setActiveSessionId(sessionId);
+      setActiveTab('chat');
+      setMobileSidebarOpen(false);
+    },
+    [activeSessionId, setActiveSessionId]
+  );
+
+  const handleDeleteSession = useCallback(
+    (deletedId: string) => {
+      const currentSending = chatControlRef.current?.getSendingSessionId();
+      if (currentSending === deletedId) {
+        chatControlRef.current?.abortActiveRequest('session_delete');
+      }
+      chatControlRef.current?.clearDeletedSessionState(deletedId);
+      deleteSession(deletedId);
+    },
+    [deleteSession]
+  );
+
+  const handleStartProblemInChat = (problem: PendingExamProblem) => {
+    setPendingExamProblem(problem);
+    setActiveTab('chat');
+  };
+
+  const handleStartExamQuestionInChat = (launch: PendingExamQuestionLaunch) => {
+    setPendingExamQuestion(launch);
+    setActiveTab('chat');
+  };
+
+  const handleBackToExamSet = (examSetId: string) => {
+    setExamBankNav({
+      subTab: 'exam-sets',
+      examSetId,
+      nonce: Date.now()
+    });
+    setActiveTab('rag');
+    setMobileSidebarOpen(false);
+  };
+
+  const handleOpenPdfInCropWorkbench = useCallback((pdfFile: File) => {
+    setPendingCropPdfFile(pdfFile);
+    setExamBankNav({
+      subTab: 'exam-sets',
+      examSetId: null,
+      nonce: Date.now()
+    });
+    setActiveTab('rag');
+    setMobileSidebarOpen(false);
+  }, []);
+
+  const handleStartChatWithGem = useCallback(
+    (gemId: string) => {
+      setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
+      handleCreateSession();
+    },
+    [handleCreateSession]
+  );
+
+  const handleToggleSidebarCollapse = () => {
+    setAppearance((prev) => ({
+      ...prev,
+      sidebarCollapsed: !prev.sidebarCollapsed
+    }));
+  };
+
+  const handleExamSetsMutated = useCallback(() => {
+    setExamSetsRevision((prev) => prev + 1);
+  }, []);
+
+  useEffect(() => {
+    const syncProfile = () =>
+      setPersonalAgentProfile(loadPersonalAgentProfile());
+    window.addEventListener(PERSONAL_AGENT_PROFILE_CHANGE_EVENT, syncProfile);
+    return () =>
+      window.removeEventListener(
+        PERSONAL_AGENT_PROFILE_CHANGE_EVENT,
+        syncProfile
+      );
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'agent') {
+      lastNonAgentTabRef.current = activeTab;
+    } else {
+      setPersonalAgentDrawerOpen(false);
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      loadStudyPlan(),
+      loadMistakesWithSync(),
+      loadPersonalAgentMeta()
+    ]).then(([plan, mistakes, meta]) => {
+      if (cancelled) return;
+      setStudyPlanSnapshot(plan);
+      setPendingMistakeCount(mistakes.filter((m) => !m.mastered).length);
+      setUnreadBriefing(meta.unreadBriefing);
+      setStudyAssetsHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [combinedAuxRevision]);
+
+  // 每日首次打开应用静默推送 0-Token 学习简报（直接读取实时到期卡与错题，避免演示初始化竞态）
+  useEffect(() => {
+    if (!isHydrated || !studyAssetsHydrated || dailyBriefingCheckedRef.current) {
+      return;
+    }
+    dailyBriefingCheckedRef.current = true;
+    void (async () => {
+      if (demoMode && appearance.flashcardPluginEnabled) {
+        await ensureDemoFlashcards(true);
+      }
+      const [dueCards, mistakes] = await Promise.all([
+        appearance.flashcardPluginEnabled
+          ? listDueFlashcards()
+          : Promise.resolve([]),
+        loadMistakesWithSync()
+      ]);
+      const res = await ensureDailyBriefingIfEnabled({
+        profile: personalAgentProfile,
+        dueFlashcardCount: dueCards.length,
+        pendingMistakeCount: mistakes.filter((m) => !m.mastered).length,
+        isAgentCurrentlyOpen: activeTab === 'agent' || personalAgentDrawerOpen
+      });
+      setUnreadBriefing(res.unreadBriefing);
+      if (res.generated) {
+        setAuxDataRevision((prev) => prev + 1);
+      }
+    })();
+  }, [
+    activeTab,
+    appearance.flashcardPluginEnabled,
+    demoMode,
+    isHydrated,
+    personalAgentDrawerOpen,
+    personalAgentProfile,
+    studyAssetsHydrated
+  ]);
+
+  useEffect(() => {
+    if (activeTab === 'agent' || personalAgentDrawerOpen) {
+      if (unreadBriefing) {
+        setUnreadBriefing(false);
+        void markPersonalAgentBriefingRead();
+      }
+    }
+  }, [activeTab, personalAgentDrawerOpen, unreadBriefing]);
+
+  const handleTogglePersonalAgentDrawer = useCallback(() => {
+    if (activeTab === 'agent') {
+      const targetTab =
+        lastNonAgentTabRef.current === 'agent' ? 'home' : lastNonAgentTabRef.current;
+      setActiveTab(targetTab);
+      setPersonalAgentDrawerOpen(false);
+      return;
+    }
+    setPersonalAgentDrawerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        chatControlRef.current?.closeCanvasSplitPane();
+        setMobileSidebarOpen(false);
+      }
+      return next;
+    });
+  }, [activeTab]);
+
+  // 全局 Ctrl+K / Cmd+K 快捷呼出个人学习管家抽屉
+  useEffect(() => {
+    const handleGlobalShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        handleTogglePersonalAgentDrawer();
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
+  }, [handleTogglePersonalAgentDrawer]);
+
+  const urgentDdlInfo = useMemo(() => {
+    const todayKey = getLocalDateKey();
+    const activeDeadlines = sortActiveDeadlines(
+      studyPlanSnapshot.deadlines,
+      todayKey
+    );
+    const urgentDeadlines = getUrgentDeadlines(
+      studyPlanSnapshot.deadlines,
+      personalAgentProfile.ddlAlertDays,
+      todayKey
+    );
+    const todayTodos = studyPlanSnapshot.todos.filter(
+      (t) => t.date === todayKey
+    );
+    const pendingTodoCount = todayTodos.filter((t) => !t.completed).length;
+    const nearest = urgentDeadlines[0] ?? activeDeadlines[0] ?? null;
+    const hasUrgent = urgentDeadlines.length > 0;
+    const shouldShowHomeLink =
+      hasUrgent || todayTodos.length > 0 || activeDeadlines.length > 0;
+
+    return {
+      hasUrgent,
+      homeSummary: shouldShowHomeLink
+        ? {
+            agentName: personalAgentProfile.name,
+            nearestDdlTitle: nearest?.title,
+            nearestDdlDaysLeft: nearest?.daysLeft ?? undefined,
+            pendingTodoCount,
+            totalTodoCount: todayTodos.length
+          }
+        : null
+    };
+  }, [
+    personalAgentProfile.ddlAlertDays,
+    personalAgentProfile.name,
+    studyPlanSnapshot.deadlines,
+    studyPlanSnapshot.todos
+  ]);
+
+  const agentBridgeStateRef = useRef({
+    sessions,
+    subjects,
+    enabledGems,
+    activeTab,
+    activeSession,
+    appearance,
+    activeGem,
+    dueFlashcardCount,
+    pendingMistakeCount,
+    demoMode
+  });
+  agentBridgeStateRef.current = {
+    sessions,
+    subjects,
+    enabledGems,
+    activeTab,
+    activeSession,
+    appearance,
+    activeGem,
+    dueFlashcardCount,
+    pendingMistakeCount,
+    demoMode
+  };
+
+  const personalAgentBridge = useMemo<PersonalAgentHostBridge>(
+    () => ({
+      getSessions: () => agentBridgeStateRef.current.sessions,
+      getSubjects: () => agentBridgeStateRef.current.subjects,
+      getEnabledGems: () => agentBridgeStateRef.current.enabledGems,
+      getCurrentThemeId: () => agentBridgeStateRef.current.appearance.themeId,
+      getActiveGemId: () =>
+        agentBridgeStateRef.current.activeGem?.id ??
+        agentBridgeStateRef.current.appearance.activeGemId,
+      getPageContext: () => {
+        const s = agentBridgeStateRef.current;
+        const activeSubjName = s.activeSession
+          ? resolveSubjectMeta(
+              s.subjects,
+              s.activeSession.subjectId,
+              s.activeSession.subject
+            ).name
+          : undefined;
+        return {
+          activeTab: s.activeTab,
+          activeSessionId: s.activeSession?.id,
+          activeSessionTitle: s.activeSession?.title,
+          activeSessionSubject: activeSubjName,
+          currentThemeId: s.appearance.themeId,
+          activeGemName: s.activeGem?.name ?? '严格苏格拉底导师',
+          sessionCount: s.sessions.length,
+          archivedSessionCount: s.sessions.filter((x) => x.archived).length,
+          dueFlashcardCount: s.dueFlashcardCount,
+          pendingMistakeCount: s.pendingMistakeCount,
+          demoMode: s.demoMode
+        };
+      },
+      onNavigateTab: (tab) => {
+        setActiveTab(tab);
+        setMobileSidebarOpen(false);
+      },
+      onSelectSession: (sessionId) => {
+        handleSelectSession(sessionId);
+      },
+      onCreateSession: (params) => {
+        const created = createSession(params);
+        setActiveTab('chat');
+        return created;
+      },
+      onMutateSessions: (updater) => {
+        setSessions(updater);
+      },
+      onDeleteSessions: (sessionIds) => {
+        for (const id of sessionIds) {
+          handleDeleteSession(id);
+        }
+      },
+      onSelectTheme: (themeId: ThemePresetId) => {
+        setAppearance((prev) => ({ ...prev, themeId, customColors: {} }));
+      },
+      onSelectGem: (gemId: string) => {
+        setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
+      },
+      onTriggerStudyGuide: ({ size, subjectFilter }) => {
+        setPendingStudyGuideLaunch({
+          size,
+          subjectFilter,
+          nonce: Date.now()
+        });
+        setActiveTab('notebook');
+        setMobileSidebarOpen(false);
+      },
+      onDataMutated: () => {
+        setAuxDataRevision((prev) => prev + 1);
+        setExternalMistakeRevision((prev) => prev + 1);
+      }
+    }),
+    [createSession, handleDeleteSession, handleSelectSession, setSessions]
+  );
+
+  const mobileTopTitle = useMemo(() => {
+    if (activeTab === 'chat') {
+      return activeSession?.title || '对话';
+    }
+    if (activeTab === 'agent') {
+      return agentNavLabel;
+    }
+    return BASE_TABS.find((t) => t.id === activeTab)?.label ?? 'SocraticCalc';
+  }, [activeSession?.title, activeTab, agentNavLabel]);
+
+  const hasOpenMobileOverlay =
+    settingsOpen ||
+    newSubjectOpen ||
+    personalizationOpen ||
+    personalAgentDrawerOpen ||
+    mobileSidebarOpen;
+
+  const handleCloseTopOverlay = useCallback(() => {
+    if (settingsOpen) {
+      setSettingsOpen(false);
+    } else if (newSubjectOpen) {
+      setNewSubjectOpen(false);
+    } else if (personalizationOpen) {
+      setPersonalizationOpen(false);
+    } else if (personalAgentDrawerOpen) {
+      setPersonalAgentDrawerOpen(false);
+    } else if (mobileSidebarOpen) {
+      setMobileSidebarOpen(false);
+    }
+  }, [
+    mobileSidebarOpen,
+    newSubjectOpen,
+    personalAgentDrawerOpen,
+    personalizationOpen,
+    settingsOpen
+  ]);
+
+  const handleNavigateHomeFromBack = useCallback(() => {
+    setActiveTab('home');
+  }, []);
+
+  const { exitToastVisible } = useMobileBackGuard({
+    hasOpenOverlay: hasOpenMobileOverlay,
+    activeTab,
+    onCloseTopOverlay: handleCloseTopOverlay,
+    onNavigateHome: handleNavigateHomeFromBack
+  });
+
+  const personalAgentHasAlert = unreadBriefing || urgentDdlInfo.hasUrgent;
 
   return (
-    <div className="flex min-h-[100dvh] w-full max-w-full flex-col bg-slate-50 text-slate-900">
-      {/* 顶部固定导航栏 + 3-Tab 切换（375px 竖屏优先） */}
-      <header className="sticky top-0 z-20 w-full border-b border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm">
-              <Calculator className="h-4 w-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h1 className="truncate text-base font-bold tracking-tight text-slate-900">
-                  SocraticCalc
-                </h1>
-                <span className="hidden rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 sm:inline-block">
-                  高数 · 线代
-                </span>
-              </div>
-              <p className="truncate text-[11px] text-slate-500">
-                防剧透解题与真题复盘助手
-              </p>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {/* 免 Key 演示模式一键开关 */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={demoMode}
-              onClick={() => setDemoMode((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                demoMode
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  : 'border-slate-200 bg-slate-100 text-slate-600'
-              }`}
-              title="切换免 API Key 演示模式"
-            >
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              <span className="whitespace-nowrap">
-                {demoMode ? '演示开' : '演示关'}
-              </span>
-              <span
-                aria-hidden="true"
-                className={`inline-flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${
-                  demoMode ? 'bg-emerald-500 justify-end' : 'bg-slate-300 justify-start'
-                }`}
-              >
-                <span className="h-2.5 w-2.5 rounded-full bg-white shadow-sm" />
-              </span>
-            </button>
-
-            {/* 右上角设置按钮 */}
-            <button
-              type="button"
-              aria-label="打开设置"
-              onClick={() => setSettingsOpen(true)}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-          </div>
+    <div
+      data-app-shell="true"
+      className="flex h-dvh w-full max-w-full flex-col overflow-hidden bg-frame text-ink lg:flex-row"
+      style={{ height: 'calc(100dvh - var(--math-vk-height, 0px))' }}
+    >
+      {/* 移动端与平板 (< 1024px) 极简 44px 顶部轻条 */}
+      <header
+        data-mobile-topbar="true"
+        className="z-30 flex h-[44px] w-full shrink-0 items-center justify-between gap-2 bg-frame px-2.5 sm:px-3 lg:hidden"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <button
+            type="button"
+            data-mobile-menu-trigger="true"
+            aria-label="打开侧边栏导航"
+            aria-expanded={mobileSidebarOpen}
+            onClick={() => setMobileSidebarOpen(true)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-ink/10 bg-canvas/75 text-ink transition-colors hover:bg-canvas"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+          <span className="truncate text-sm font-semibold text-ink">
+            {mobileTopTitle}
+          </span>
         </div>
 
-        {/* 顶部三 Tab 切换 */}
-        <nav
-          aria-label="主功能导航"
-          className="mx-auto grid w-full max-w-3xl grid-cols-3 gap-1.5 px-3 pb-2.5 sm:px-4"
-        >
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold transition-all sm:text-sm ${
-                  isActive
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/70 hover:text-slate-900'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span className="truncate">{tab.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="新建对话"
+            title="新建对话"
+            onClick={() => handleCreateSession()}
+            className="sc-btn-primary inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold shadow-sm"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>新建</span>
+          </button>
+
+          <button
+            type="button"
+            data-personal-agent-trigger="true"
+            aria-label={`呼出个人学习管家 ${personalAgentProfile.name}`}
+            title={`呼出 ${personalAgentProfile.name}（Ctrl+K）`}
+            onClick={handleTogglePersonalAgentDrawer}
+            className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border text-xs font-semibold transition-colors ${
+              activeTab === 'agent' || personalAgentDrawerOpen
+                ? 'border-accent bg-accent-soft text-accent'
+                : 'border-ink/10 bg-canvas/75 text-accent hover:bg-canvas'
+            }`}
+          >
+            <span aria-hidden="true">{personalAgentProfile.badge}</span>
+            {personalAgentHasAlert && activeTab !== 'agent' && !personalAgentDrawerOpen && (
+              <span
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-rose-500"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            data-personalization-trigger="true"
+            aria-label="打开个性化"
+            title="个性化外观"
+            onClick={() => setPersonalizationOpen((prev) => !prev)}
+            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+              personalizationOpen
+                ? 'border-accent bg-accent-soft text-accent'
+                : 'border-ink/10 bg-canvas/75 text-muted hover:text-ink'
+            }`}
+          >
+            <Palette className="h-4 w-4 text-accent" />
+          </button>
+        </div>
       </header>
 
-      {/* 主体内容区（严格 min-w-0 防止内部宽公式撑破移动端宽度） */}
-      <main className="mx-auto flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-3 px-3 py-3 sm:px-4 sm:py-4">
-        {activeTab === 'chat' && (
-          <>
-            <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-sm">
-              <div className="flex items-start gap-2.5">
-                <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
-                  <FlaskConical className="h-4 w-4" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-slate-900">
-                    第 1 步骨架就绪 · 当前运行模式：
-                    <span className={demoMode ? 'text-emerald-600' : 'text-blue-600'}>
-                      {demoMode ? '免 Key 演示模式' : '自定义 OpenAI 兼容接口'}
-                    </span>
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                    已完成 375px 移动优先外壳、PWA 清单、冻结共享类型、
-                    <code className="rounded bg-slate-100 px-1">/api/chat</code>{' '}
-                    本地与云端转发层及双端隔离壳。请查验下方 KaTeX 渲染自检卡片。
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <KatexSelfCheckCard />
-          </>
-        )}
-
-        {activeTab === 'notebook' && (
-          <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                <BookOpen className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  错题本与 HTML 学案导出（模块占位）
-                </h2>
-                <p className="text-xs text-slate-500">
-                  成员 B 负责区域 · 契约类型 <code className="rounded bg-slate-100 px-1">src/types/mistake.ts</code> 已冻结
-                </p>
-              </div>
-            </div>
-            <p className="mt-3 text-xs leading-relaxed text-slate-600">
-              后续步骤将在此接入本地错题持久化、学科/考点筛选、JSON 备份恢复，以及精简（1~2 题）/ 标准（3 题）/ 强化（5 题）三档可打印单文件 HTML 学案导出。
-            </p>
-          </section>
-        )}
-
-        {activeTab === 'rag' && (
-          <section className="min-w-0 rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
-                <Library className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  期末真题库与伪向量检索（模块占位）
-                </h2>
-                <p className="text-xs text-slate-500">
-                  契约类型 <code className="rounded bg-slate-100 px-1">src/types/rag.ts</code> 已冻结
-                </p>
-              </div>
-            </div>
-            <p className="mt-3 text-xs leading-relaxed text-slate-600">
-              后续步骤将在此支持高数 / 线代标准 Markdown 真题一键加载与导入、公式防截断切分，以及基于{' '}
-              <code className="rounded bg-slate-100 px-1">Intl.Segmenter(&apos;zh-CN&apos;)</code>{' '}
-              + 数学算子特征的实时检索调试台。
-            </p>
-          </section>
-        )}
-      </main>
-
-      {/* 解题对话页底部固定输入栏骨架（预留 safe-area-inset-bottom 安全距离） */}
-      {activeTab === 'chat' && (
-        <footer className="sticky bottom-0 z-10 w-full border-t border-slate-200/80 bg-white/95 backdrop-blur">
-          <div className="safe-bottom mx-auto w-full max-w-3xl px-3 pt-2.5 sm:px-4">
-            <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2">
-              <input
-                type="text"
-                disabled
-                aria-label="题目输入栏骨架"
-                placeholder="第 2 步将接入防剧透对话与题目截图粘贴…"
-                className="min-w-0 flex-1 bg-transparent text-sm text-slate-500 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed"
-              />
-              <button
-                type="button"
-                disabled
-                aria-label="发送（骨架占位）"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-200 text-slate-400 disabled:cursor-not-allowed"
-              >
-                <Send className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        </footer>
-      )}
-
-      {/* 右上角设置轻量占位弹窗 */}
-      {settingsOpen && (
+      {/* 移动端与平板 (< 1024px) 左侧滑出抽屉 */}
+      {mobileSidebarOpen && (
         <div
+          className="fixed inset-0 z-40 lg:hidden"
           role="dialog"
           aria-modal="true"
-          aria-label="应用设置"
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 p-0 sm:items-center sm:p-4"
-          onClick={() => setSettingsOpen(false)}
+          aria-label="侧边栏导航抽屉"
         >
           <div
-            className="safe-bottom w-full max-w-md rounded-t-2xl bg-white p-5 shadow-xl sm:rounded-2xl"
-            onClick={(e) => e.stopPropagation()}
+            aria-hidden="true"
+            onClick={() => setMobileSidebarOpen(false)}
+            className="sc-modal-backdrop fixed inset-0 bg-black/40 backdrop-blur-[1px]"
+          />
+          <aside
+            data-mobile-drawer="true"
+            className="sc-drawer-panel fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[84vw] flex-col bg-frame text-ink shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-base font-semibold text-slate-900">
-                模型与引导设置（第 1 步占位）
-              </h2>
-              <button
-                type="button"
-                aria-label="关闭设置"
-                onClick={() => setSettingsOpen(false)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+            <AppSidebar
+              variant="drawer"
+              collapsed={false}
+              activeTab={activeTab}
+              visibleTabs={visibleTabs}
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              sendingSessionId={sendingSessionId}
+              subjects={subjects}
+              examSets={examSets}
+              demoMode={demoMode}
+              personalizationOpen={personalizationOpen}
+              personalAgentDrawerOpen={personalAgentDrawerOpen}
+              personalAgentHasAlert={personalAgentHasAlert}
+              onToggleCollapse={handleToggleSidebarCollapse}
+              onCloseDrawer={() => setMobileSidebarOpen(false)}
+              onSelectTab={(tab) => {
+                setActiveTab(tab);
+                setMobileSidebarOpen(false);
+              }}
+              onCreateSession={() => handleCreateSession()}
+              onOpenPersonalAgentDrawer={handleTogglePersonalAgentDrawer}
+              onSelectSession={handleSelectSession}
+              onToggleArchiveSession={toggleArchiveSession}
+              onDeleteSession={handleDeleteSession}
+              onOpenNewSubject={() => {
+                setMobileSidebarOpen(false);
+                setNewSubjectOpen(true);
+              }}
+              onSelectExamSet={handleBackToExamSet}
+              onToggleDemoMode={toggleDemoMode}
+              onTogglePersonalization={() => {
+                setMobileSidebarOpen(false);
+                setPersonalizationOpen((prev) => !prev);
+              }}
+              onOpenSettings={() => {
+                setMobileSidebarOpen(false);
+                setSettingsOpen(true);
+              }}
+            />
+          </aside>
+        </div>
+      )}
 
-            <div className="mt-4 space-y-3 text-xs leading-relaxed text-slate-600">
-              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
-                <div>
-                  <p className="font-semibold text-slate-800">免 Key 演示模式</p>
-                  <p className="text-[11px] text-slate-500">
-                    开启后无需填 API Key 即可体验完整脚本化引导流程
-                  </p>
+      {/* 桌面端 (>= 1024px) 融框可折叠左侧栏 */}
+      <aside
+        data-desktop-sidebar="true"
+        className={`hidden shrink-0 transition-[width] duration-200 lg:flex lg:h-full lg:min-h-0 lg:flex-col ${
+          sidebarCollapsed ? 'lg:w-[64px]' : 'lg:w-[248px]'
+        }`}
+      >
+        <AppSidebar
+          variant="desktop"
+          collapsed={sidebarCollapsed}
+          activeTab={activeTab}
+          visibleTabs={visibleTabs}
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          sendingSessionId={sendingSessionId}
+          subjects={subjects}
+          examSets={examSets}
+          demoMode={demoMode}
+          personalizationOpen={personalizationOpen}
+          personalAgentDrawerOpen={personalAgentDrawerOpen}
+          personalAgentHasAlert={personalAgentHasAlert}
+          onToggleCollapse={handleToggleSidebarCollapse}
+          onSelectTab={(tab) => setActiveTab(tab)}
+          onCreateSession={() => handleCreateSession()}
+          onOpenPersonalAgentDrawer={handleTogglePersonalAgentDrawer}
+          onSelectSession={handleSelectSession}
+          onToggleArchiveSession={toggleArchiveSession}
+          onDeleteSession={handleDeleteSession}
+          onOpenNewSubject={() => setNewSubjectOpen(true)}
+          onSelectExamSet={handleBackToExamSet}
+          onToggleDemoMode={toggleDemoMode}
+          onTogglePersonalization={() => setPersonalizationOpen((prev) => !prev)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      </aside>
+
+      {/* 右侧全高 Inset Canvas（移动端铺满、平板留边、桌面贴侧栏融框；支持独立 Agent 双栏工作台 ⇄ 右侧抽屉分屏） */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:px-3 sm:pb-3 lg:px-0 lg:py-2.5 lg:pr-2.5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-canvas sm:rounded-[var(--radius-canvas,22px)] sm:border sm:border-border sm:shadow-sm">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {/*
+           * 对话工作区始终挂载，只切换可见性：
+           * ChatWorkspace 卸载时会主动 abort 请求并清除草稿/流式状态，因此切到错题本、
+           * 真题库等标签时用隐藏而不是条件卸载。后台请求、工具调用、输入和滚动位置都保留。
+           */}
+          <div
+            data-chat-keep-alive="true"
+            aria-hidden={activeTab !== 'chat'}
+            className={
+              activeTab === 'chat'
+                ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <ChatWorkspace
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              isHydrated={isHydrated}
+              storageWarning={storageWarning}
+              onDismissStorageWarning={dismissStorageWarning}
+              setSessions={setSessions}
+              setActiveSessionId={setActiveSessionId}
+              onCreateSession={handleCreateSession}
+              onSelectSession={handleSelectSession}
+              onRenameSession={renameSession}
+              onUpdateSessionSubject={updateSessionSubject}
+              onDeleteSession={handleDeleteSession}
+              subjects={subjects}
+              controlRef={chatControlRef}
+              onSendingSessionChange={setSendingSessionId}
+              onExamSetsMutated={handleExamSetsMutated}
+              settings={settings}
+              onOpenSettings={() => setSettingsOpen(true)}
+              enabledGems={enabledGems}
+              activeGem={activeGem}
+              onSelectGem={(gemId) =>
+                setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
+              }
+              onOpenPluginManager={() => openStudio('manage')}
+              onOpenStudio={(sub) => openStudio(sub ?? 'create')}
+              extraSymbolGroups={extraSymbolGroups}
+              quickCommands={quickCommands}
+              enabledWidgets={enabledWidgets}
+              flashcardEnabled={appearance.flashcardPluginEnabled}
+              searchConfig={searchConfig}
+              memoryInjectionEnabled={appearance.memoryInjectionEnabled}
+              onChangeSearchConfig={setSearchConfig}
+              onNavigateTab={(tab) => {
+                setActiveTab(tab);
+                setMobileSidebarOpen(false);
+              }}
+              onStorageMutated={handleChatStorageMutated}
+              onPluginsChanged={setPlugins}
+              pendingSessionJump={pendingSessionJump}
+              onConsumePendingSessionJump={() => setPendingSessionJump(null)}
+              pendingExamProblem={pendingExamProblem}
+              onConsumePendingProblem={() => setPendingExamProblem(null)}
+              pendingExamQuestion={pendingExamQuestion}
+              onConsumePendingExamQuestion={() => setPendingExamQuestion(null)}
+              onBackToExamSet={handleBackToExamSet}
+              onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
+              storageRevision={storageRevision}
+              isVisible={activeTab === 'chat'}
+            />
+          </div>
+          {activeTab === 'agent' && (
+            <React.Suspense
+              fallback={
+                <div className="flex h-full min-h-0 flex-1 items-center justify-center gap-2 bg-canvas text-xs text-muted">
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                  <span>正在打开 {agentNavLabel} 工作台…</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setDemoMode((prev) => !prev)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
-                    demoMode
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-200 text-slate-700'
-                  }`}
-                >
-                  {demoMode ? '已开启' : '已关闭'}
-                </button>
-              </div>
+              }
+            >
+              <LazyPersonalAgentPane
+                open
+                expanded
+                isPageView
+                profile={personalAgentProfile}
+                settings={settings}
+                bridge={personalAgentBridge}
+                planRevision={combinedAuxRevision}
+                onProfileChange={setPersonalAgentProfile}
+                onBriefingRead={() => setUnreadBriefing(false)}
+                onToggleExpanded={() => {
+                  const targetTab =
+                    lastNonAgentTabRef.current === 'agent'
+                      ? 'home'
+                      : lastNonAgentTabRef.current;
+                  setActiveTab(targetTab);
+                  setPersonalAgentDrawerOpen(true);
+                }}
+                onClose={() => {
+                  const targetTab =
+                    lastNonAgentTabRef.current === 'agent'
+                      ? 'home'
+                      : lastNonAgentTabRef.current;
+                  setActiveTab(targetTab);
+                }}
+              />
+            </React.Suspense>
+          )}
+          {activeTab !== 'chat' && activeTab !== 'agent' && (
+            <div
+              data-tab-scroll-container={activeTab}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+            >
+            <main
+              className={
+                activeTab === 'home'
+                  ? 'mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-3 px-3 py-3 pb-8 sm:px-5 sm:py-4'
+                  : 'w-full min-w-0'
+              }
+            >
+              {activeTab === 'home' && (
+                <AgentHomeView
+                  sessions={sessions}
+                  subjects={subjects}
+                  enabledGems={enabledGems}
+                  activeGemId={activeGem?.id ?? appearance.activeGemId}
+                  flashcardEnabled={appearance.flashcardPluginEnabled}
+                  demoMode={demoMode}
+                  storageRevision={combinedAuxRevision}
+                  urgentDdlSummary={urgentDdlInfo.homeSummary}
+                  onOpenPersonalAgent={() => {
+                    chatControlRef.current?.closeCanvasSplitPane();
+                    setActiveTab('agent');
+                  }}
+                  onStartChatWithGem={handleStartChatWithGem}
+                  onSelectGem={(gemId) =>
+                    setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
+                  }
+                  onSubmitPrompt={(text, gemId) => {
+                    setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
+                    setPendingExamProblem({
+                      id: `home_prompt_${Date.now()}`,
+                      subject: 'calculus',
+                      subjectId: UNCLASSIFIED_SUBJECT_ID,
+                      title: text.slice(0, 18),
+                      questionText: text,
+                      sourceDocTitle: '今日主页'
+                    });
+                    setActiveTab('chat');
+                    setMobileSidebarOpen(false);
+                  }}
+                  onOpenFormulaInChat={(gemId) => {
+                    setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
+                    handleCreateSession();
+                    window.requestAnimationFrame(() => {
+                      chatControlRef.current?.openFormulaKeyboard();
+                    });
+                  }}
+                  onUploadMedia={(file, gemId) => {
+                    setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
+                    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+                      handleOpenPdfInCropWorkbench(file);
+                      return;
+                    }
+                    handleCreateSession();
+                    window.requestAnimationFrame(() => {
+                      chatControlRef.current?.attachImageFile(file);
+                    });
+                  }}
+                  onNewChat={() => handleCreateSession()}
+                  onSelectSession={handleSelectSession}
+                  onNavigateTab={(tab) => {
+                    setActiveTab(tab);
+                    setMobileSidebarOpen(false);
+                  }}
+                  onFlashcardsMutated={() =>
+                    setAuxDataRevision((prev) => prev + 1)
+                  }
+                />
+              )}
 
-              <div className="rounded-xl border border-dashed border-slate-200 p-3.5 text-slate-500">
-                后续步骤将在此弹窗内补齐：
-                <ul className="mt-1.5 list-disc space-y-1 pl-4">
-                  <li>OpenAI 兼容配置（Base URL、API Key、Model Name 与连通性测试）</li>
-                  <li>4 种苏格拉底引导语气预设 + 限 30 字自定义口吻补充</li>
-                  <li>全部密钥仅保存在本地浏览器，不写入源码或上传服务器</li>
-                </ul>
+              {activeTab === 'notebook' && (
+                <React.Suspense
+                  fallback={
+                    <div className="mx-auto w-full max-w-6xl px-3 py-4 sm:px-6 lg:px-8">
+                      <div className="rounded-2xl border border-ink/10 bg-surface/60 p-5 shadow-sm">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                          <span>正在加载错题本与学案工坊…</span>
+                        </div>
+                      </div>
+                    </div>
+                  }
+                >
+                  <LazyNotebookView
+                    modelConfig={settings.modelConfig}
+                    demoMode={demoMode}
+                    storageRevision={storageRevision + externalMistakeRevision}
+                    onMistakesMutated={handleMistakesMutated}
+                    pendingStudyGuideLaunch={pendingStudyGuideLaunch}
+                    onConsumeStudyGuideLaunch={() =>
+                      setPendingStudyGuideLaunch(null)
+                    }
+                  />
+                </React.Suspense>
+              )}
+
+              {activeTab === 'rag' && (
+                <React.Suspense
+                  fallback={
+                    <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+                      <div className="rounded-2xl border border-border/80 bg-surface/50 p-5">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                          <span>正在加载真题库与整卷刷题模块…</span>
+                        </div>
+                      </div>
+                    </div>
+                  }
+                >
+                  <LazyExamBankView
+                    enableRag={settings.enableRag}
+                    modelConfig={settings.modelConfig}
+                    subjects={subjects}
+                    onToggleEnableRag={handleToggleEnableRag}
+                    onStartProblemInChat={handleStartProblemInChat}
+                    onStartExamQuestionInChat={handleStartExamQuestionInChat}
+                    initialNavigation={examBankNav}
+                    pendingPdfFile={pendingCropPdfFile}
+                    onConsumePendingPdfFile={() => setPendingCropPdfFile(null)}
+                    storageRevision={combinedAuxRevision}
+                    onExamSetsMutated={handleExamSetsMutated}
+                  />
+                </React.Suspense>
+              )}
+
+              {activeTab === 'flashcards' && appearance.flashcardPluginEnabled && (
+                <React.Suspense
+                  fallback={
+                    <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+                      <div className="rounded-2xl border border-border/80 bg-surface/50 p-5">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                          <span>正在加载抽认卡插件…</span>
+                        </div>
+                      </div>
+                    </div>
+                  }
+                >
+                  <LazyFlashcardView
+                    modelConfig={settings.modelConfig}
+                    subjects={subjects}
+                    extraSymbolGroups={extraSymbolGroups}
+                    storageRevision={combinedAuxRevision}
+                    onJumpToSession={(sessionId) => {
+                      setPendingSessionJump({
+                        sessionId,
+                        nonce: Date.now()
+                      });
+                      setActiveTab('chat');
+                    }}
+                    onFlashcardsMutated={() =>
+                      setAuxDataRevision((prev) => prev + 1)
+                    }
+                  />
+                </React.Suspense>
+              )}
+
+              {activeTab === 'memory' && (
+                <React.Suspense
+                  fallback={
+                    <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+                      <div className="rounded-2xl border border-border/80 bg-surface/50 p-5">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                          <span>正在加载长期记忆面板…</span>
+                        </div>
+                      </div>
+                    </div>
+                  }
+                >
+                  <LazyMemoryPanelView
+                    demoMode={demoMode}
+                    quotaTier={searchConfig.quotaTier}
+                    memoryInjectionEnabled={appearance.memoryInjectionEnabled}
+                    subjects={subjects}
+                    storageRevision={combinedAuxRevision}
+                    onToggleMemoryInjection={(next) =>
+                      setAppearance((prev) => ({
+                        ...prev,
+                        memoryInjectionEnabled: next
+                      }))
+                    }
+                    onMemoriesMutated={() =>
+                      setAuxDataRevision((prev) => prev + 1)
+                    }
+                  />
+                </React.Suspense>
+              )}
+
+              {activeTab === 'studio' && (
+                <React.Suspense
+                  fallback={
+                    <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+                      <div className="rounded-2xl border border-border/80 bg-surface/50 p-5">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                          <span>正在加载创造工坊…</span>
+                        </div>
+                      </div>
+                    </div>
+                  }
+                >
+                  <LazyCreatorStudioView
+                    plugins={plugins}
+                    widgets={allWidgets}
+                    activeGemId={activeGem?.id ?? appearance.activeGemId}
+                    activeThemeId={appearance.themeId}
+                    quotaTier={searchConfig.quotaTier}
+                    storageRevision={combinedAuxRevision}
+                    initialSubTab={studioSubTab}
+                    initialWidgetId={studioInitialWidgetId}
+                    onSelectGem={(gemId) =>
+                      setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
+                    }
+                    onSelectTheme={(themeId) =>
+                      setAppearance((prev) => ({
+                        ...prev,
+                        themeId,
+                        customColors: {}
+                      }))
+                    }
+                    onPluginsChanged={setPlugins}
+                    onStartCreatorChat={handleStartCreatorChat}
+                    onOpenNewSubject={() => setNewSubjectOpen(true)}
+                  />
+                </React.Suspense>
+              )}
+            </main>
+            </div>
+          )}
+          </div>
+
+          {activeTab !== 'agent' && personalAgentDrawerOpen && (
+            <React.Suspense
+              fallback={
+                <aside className="hidden h-full w-[380px] shrink-0 items-center justify-center gap-2 border-l border-ink/[0.06] bg-canvas text-xs text-muted lg:flex">
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                  <span>正在唤醒{personalAgentProfile.name}…</span>
+                </aside>
+              }
+            >
+              <LazyPersonalAgentPane
+                open={personalAgentDrawerOpen}
+                expanded={false}
+                isPageView={false}
+                profile={personalAgentProfile}
+                settings={settings}
+                bridge={personalAgentBridge}
+                planRevision={combinedAuxRevision}
+                onProfileChange={setPersonalAgentProfile}
+                onBriefingRead={() => setUnreadBriefing(false)}
+                onToggleExpanded={() => {
+                  setPersonalAgentDrawerOpen(false);
+                  setActiveTab('agent');
+                }}
+                onClose={() => setPersonalAgentDrawerOpen(false)}
+              />
+            </React.Suspense>
+          )}
+        </div>
+      </div>
+
+      <PersonalizationPopover
+        open={personalizationOpen}
+        appearance={appearance}
+        customThemes={customThemes}
+        sidebarCollapsed={sidebarCollapsed}
+        onChange={setAppearance}
+        onClose={() => setPersonalizationOpen(false)}
+        onOpenPluginManager={() => openStudio('manage')}
+        onOpenWidgetLab={() => openStudio('lab')}
+      />
+
+      <NewSubjectModal
+        open={newSubjectOpen}
+        onClose={() => setNewSubjectOpen(false)}
+        onCreated={(res) => {
+          setSubjects(res.subjects);
+          if (res.plugins) {
+            setPlugins(res.plugins);
+          }
+          setAuxDataRevision((prev) => prev + 1);
+        }}
+      />
+
+      {settingsOpen && (
+        <React.Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/35 p-4 backdrop-blur-[1px]">
+              <div className="flex items-center gap-2 rounded-2xl border border-ink/10 bg-canvas px-4 py-3 text-xs font-medium text-muted shadow-lg">
+                <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                <span>正在加载模型与备份设置…</span>
               </div>
             </div>
+          }
+        >
+          <LazySettingsModal
+            open={settingsOpen}
+            settings={settings}
+            searchConfig={searchConfig}
+            storageRevision={combinedAuxRevision}
+            onChange={setSettings}
+            onChangeSearchConfig={setSearchConfig}
+            onClose={() => setSettingsOpen(false)}
+            onDataRestored={(restoredSettings) => {
+              setSettings(restoredSettings);
+              setSubjects(loadSubjects());
+              setStorageRevision((prev) => prev + 1);
+            }}
+          />
+        </React.Suspense>
+      )}
+      {exitToastVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-mobile-back-toast="true"
+          className="sc-popover-enter safe-bottom pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4 lg:hidden"
+        >
+          <div className="rounded-full border border-border bg-ink/90 px-4 py-2 text-xs font-medium text-canvas shadow-lg backdrop-blur-sm">
+            再按一次返回退出
           </div>
         </div>
       )}

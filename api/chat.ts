@@ -29,9 +29,21 @@ interface ChatImageUrlContentPart {
 
 type ChatMessageContentPart = ChatTextContentPart | ChatImageUrlContentPart;
 
+interface ChatToolCallInput {
+  id?: string;
+  type?: string;
+  function: {
+    name: string;
+    arguments?: string;
+  };
+}
+
 interface ChatMessageInput {
   role: string;
-  content: string | ChatMessageContentPart[];
+  content?: string | null | ChatMessageContentPart[];
+  tool_calls?: ChatToolCallInput[];
+  tool_call_id?: string;
+  name?: string;
 }
 
 interface ChatProxyRequestBody {
@@ -44,6 +56,9 @@ interface ChatProxyRequestBody {
   top_p?: unknown;
   stream?: unknown;
   response_format?: unknown;
+  tools?: unknown;
+  tool_choice?: unknown;
+  reasoning_effort?: unknown;
 }
 
 interface VercelRequestLike extends IncomingMessage {
@@ -58,6 +73,10 @@ interface VercelResponseLike {
   send: (body: unknown) => void;
   write: (chunk: unknown) => boolean;
   end: (chunk?: unknown) => void;
+  headersSent?: boolean;
+  writableEnded?: boolean;
+  flushHeaders?: () => void;
+  flush?: () => void;
 }
 
 class PayloadTooLargeError extends Error {
@@ -89,12 +108,71 @@ function isValidContentPart(part: unknown): part is ChatMessageContentPart {
   return false;
 }
 
+function isValidToolCall(tc: unknown): tc is ChatToolCallInput {
+  if (!tc || typeof tc !== 'object') return false;
+  const candidate = tc as Record<string, unknown>;
+  if (candidate.id !== undefined && typeof candidate.id !== 'string') {
+    return false;
+  }
+  if (candidate.type !== undefined && typeof candidate.type !== 'string') {
+    return false;
+  }
+  if (!candidate.function || typeof candidate.function !== 'object') {
+    return false;
+  }
+  const fn = candidate.function as Record<string, unknown>;
+  if (typeof fn.name !== 'string' || fn.name.trim().length === 0) {
+    return false;
+  }
+  if (fn.arguments !== undefined && typeof fn.arguments !== 'string') {
+    return false;
+  }
+  return true;
+}
+
 function isValidMessage(item: unknown): item is ChatMessageInput {
   if (!item || typeof item !== 'object') return false;
   const msg = item as Record<string, unknown>;
   if (typeof msg.role !== 'string' || !ALLOWED_ROLES.has(msg.role)) {
     return false;
   }
+
+  if (msg.role === 'tool') {
+    if (
+      typeof msg.tool_call_id !== 'string' ||
+      msg.tool_call_id.trim().length === 0
+    ) {
+      return false;
+    }
+    if (msg.name !== undefined && typeof msg.name !== 'string') {
+      return false;
+    }
+    return typeof msg.content === 'string';
+  }
+
+  if (msg.role === 'assistant') {
+    const hasToolCalls = Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0;
+    if (hasToolCalls) {
+      if (!(msg.tool_calls as unknown[]).every(isValidToolCall)) {
+        return false;
+      }
+      if (
+        msg.content === null ||
+        msg.content === undefined ||
+        typeof msg.content === 'string'
+      ) {
+        return true;
+      }
+      if (Array.isArray(msg.content) && msg.content.length > 0) {
+        return msg.content.every(isValidContentPart);
+      }
+      return false;
+    }
+    if (msg.tool_calls !== undefined && !Array.isArray(msg.tool_calls)) {
+      return false;
+    }
+  }
+
   if (typeof msg.content === 'string') {
     return true;
   }
@@ -221,45 +299,124 @@ export default async function handler(
   if (body.response_format !== undefined) {
     upstreamPayload.response_format = body.response_format;
   }
+  if (Array.isArray(body.tools) && body.tools.length > 0) {
+    upstreamPayload.tools = body.tools;
+  }
+  if (body.tool_choice !== undefined) {
+    upstreamPayload.tool_choice = body.tool_choice;
+  }
+  if (
+    body.reasoning_effort === 'low' ||
+    body.reasoning_effort === 'medium' ||
+    body.reasoning_effort === 'high'
+  ) {
+    upstreamPayload.reasoning_effort = body.reasoning_effort;
+  }
 
   const headers: Record<string, string> = {
     'Content-Type': 'application/json'
   };
+  if (body.stream === true) {
+    headers.Accept = 'text/event-stream, application/json';
+  }
   if (typeof body.apiKey === 'string' && body.apiKey.trim().length > 0) {
     headers.Authorization = `Bearer ${body.apiKey.trim()}`;
   }
+
+  const upstreamAbort = new AbortController();
+  const onClientClose = () => {
+    if (!res.writableEnded) {
+      upstreamAbort.abort();
+    }
+  };
+  req.on('close', onClientClose);
 
   try {
     const upstreamResponse = await fetch(targetUrl, {
       method: 'POST',
       headers,
-      body: JSON.stringify(upstreamPayload)
+      body: JSON.stringify(upstreamPayload),
+      signal: upstreamAbort.signal
     });
 
-    const contentType =
-      upstreamResponse.headers.get('content-type') || 'application/json; charset=utf-8';
+    const rawContentType = upstreamResponse.headers.get('content-type') || '';
+    const isSseResponse =
+      upstreamResponse.ok &&
+      rawContentType.toLowerCase().includes('text/event-stream');
+
+    if (isSseResponse) {
+      res.status(upstreamResponse.status);
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+
+      if (upstreamResponse.body) {
+        const reader = upstreamResponse.body.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              res.write(Buffer.from(value));
+              res.flush?.();
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        if (!res.writableEnded) {
+          res.end();
+        }
+        return;
+      }
+
+      const fallbackSse = await upstreamResponse.text();
+      if (!res.writableEnded) {
+        res.end(fallbackSse);
+      }
+      return;
+    }
+
+    // 非 2xx 错误状态码，或上游忽略 stream: true 返回普通 JSON：原样透传状态码、Content-Type 与正文
+    const contentType = rawContentType || 'application/json; charset=utf-8';
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'no-store');
 
     if (upstreamResponse.body) {
       res.status(upstreamResponse.status);
       const reader = upstreamResponse.body.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          res.write(Buffer.from(value));
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            res.write(Buffer.from(value));
+          }
         }
+      } finally {
+        reader.releaseLock();
       }
-      res.end();
+      if (!res.writableEnded) {
+        res.end();
+      }
       return;
     }
 
     const fallbackText = await upstreamResponse.text();
     res.status(upstreamResponse.status).send(fallbackText);
   } catch (error) {
+    if (upstreamAbort.signal.aborted || res.headersSent) {
+      if (!res.writableEnded) {
+        res.end();
+      }
+      return;
+    }
     const message =
       error instanceof Error ? error.message : 'Upstream network request failed.';
     res.status(502).json({ error: `上游模型接口转发失败：${message}` });
+  } finally {
+    req.off('close', onClientClose);
   }
 }

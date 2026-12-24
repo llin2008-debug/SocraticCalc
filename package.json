@@ -5,13 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --import ./tests/ts-loader.mjs --test tests/contextCompactor.test.ts tests/mathVerifier.test.ts tests/cnSearch.test.ts tests/corePureLogic.test.ts tests/securityAndLearning.test.ts tests/cfFunctions.test.ts",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "dexie": "^4.4.7",
     "katex": "^0.16.22",
     "lucide-react": "^1.91.0",
+    "mathlive": "^0.111.4",
+    "pdfjs-dist": "^6.5.438",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^10.1.0",

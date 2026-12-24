@@ -1,19 +1,140 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="parchment-light" data-theme-mode="light">
   <head>
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#2563eb" />
+    <meta name="theme-color" content="#FAF7F2" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/pwa-192x192.png" />
+    <link rel="preconnect" href="https://fonts.loli.net" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.loli.net/css2?family=Noto+Serif+SC:wght@400;500;600&display=swap"
+      media="print"
+      onload="this.media='all'"
+      crossorigin="anonymous"
+    />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://fonts.loli.net/css2?family=Noto+Serif+SC:wght@400;500;600&display=swap"
+        crossorigin="anonymous"
+      />
+    </noscript>
     <title>SocraticCalc · 数理防剧透解题助手</title>
+    <script>
+      (function () {
+        try {
+          var raw = window.localStorage.getItem('socraticcalc_appearance_v1');
+          if (!raw) return;
+          var cfg = JSON.parse(raw);
+          if (!cfg || typeof cfg !== 'object') return;
+          var presets = {
+            'parchment-light': { mode: 'light', frame: '#FAF7F2', canvas: '#FFFFFF', surface: '#F3EDE3', border: '#E5DACB', ink: '#1C1917', muted: '#635B52', accent: '#A65D37', accentHover: '#8D4D2C', accentSoft: '#F4E8DE' },
+            'parchment-dark': { mode: 'dark', frame: '#181512', canvas: '#221E1A', surface: '#2B2520', border: '#352D26', ink: '#EDE7DE', muted: '#A89E92', accent: '#D98A5C', accentHover: '#E59C72', accentSoft: '#382920' },
+            'crisp-light': { mode: 'light', frame: '#F8FAFC', canvas: '#FFFFFF', surface: '#F1F5F9', border: '#E2E8F0', ink: '#0F172A', muted: '#526075', accent: '#2563EB', accentHover: '#1D4ED8', accentSoft: '#EFF6FF' },
+            'crisp-dark': { mode: 'dark', frame: '#0F1115', canvas: '#161A22', surface: '#1E2430', border: '#262C38', ink: '#F1F5F9', muted: '#94A3B8', accent: '#60A5FA', accentHover: '#93C5FD', accentSoft: '#1B2840' }
+          };
+          var legacyMap = {
+            'light-warm': 'parchment-light',
+            'light-clean': 'parchment-light',
+            'dark-warm': 'parchment-dark',
+            'dark-ink': 'parchment-dark'
+          };
+          var rawId = typeof cfg.themeId === 'string' ? cfg.themeId.trim() : '';
+          var cache = cfg.resolvedThemeCache;
+          var fallbackMode = cache && cache.mode === 'dark' ? 'dark' : 'light';
+          var isCustomPluginId = rawId.indexOf('custom-') === 0 || rawId.indexOf(':theme') !== -1;
+          var isBuiltin = Object.prototype.hasOwnProperty.call(presets, rawId);
+          var wasLegacy = Object.prototype.hasOwnProperty.call(legacyMap, rawId);
+          var targetThemeId = isBuiltin
+            ? rawId
+            : wasLegacy
+              ? legacyMap[rawId]
+              : isCustomPluginId
+                ? (fallbackMode === 'dark' ? 'parchment-dark' : 'parchment-light')
+                : (/dark/i.test(rawId) || fallbackMode === 'dark' ? 'parchment-dark' : 'parchment-light');
+          var base = presets[targetThemeId] || presets['parchment-light'];
+          var customColors = cfg.customColors && typeof cfg.customColors === 'object' ? cfg.customColors : {};
+          var hasCustomColors = Object.keys(customColors).length > 0;
+          var useCache = !wasLegacy && (hasCustomColors || isCustomPluginId) && cache && cache.colors;
+          var colors = useCache ? cache.colors : base;
+          var mode = useCache && (cache.mode === 'dark' || cache.mode === 'light') ? cache.mode : base.mode;
+          var hexRe = /^#[0-9a-fA-F]{6}$/;
+          var toTriplet = function (h) {
+            var c = h.slice(1);
+            return parseInt(c.slice(0, 2), 16) + ' ' + parseInt(c.slice(2, 4), 16) + ' ' + parseInt(c.slice(4, 6), 16);
+          };
+          var root = document.documentElement;
+          root.setAttribute('data-theme', targetThemeId);
+          if (useCache) {
+            var keys = [
+              ['frame', '--color-frame', '--bg'],
+              ['canvas', '--color-canvas', '--surface'],
+              ['surface', '--color-surface', '--surface-muted'],
+              ['border', '--color-border', '--border'],
+              ['ink', '--color-ink', '--text'],
+              ['muted', '--color-muted', '--text-muted'],
+              ['accent', '--color-accent', '--accent'],
+              ['accentHover', '--color-accent-hover', '--accent-hover'],
+              ['accentSoft', '--color-accent-soft', '--accent-soft']
+            ];
+            for (var i = 0; i < keys.length; i++) {
+              var v = colors[keys[i][0]] || base[keys[i][0]];
+              if (hexRe.test(v)) {
+                root.style.setProperty(keys[i][1], toTriplet(v));
+                root.style.setProperty(keys[i][2], v);
+              }
+            }
+          }
+          if (typeof cfg.fontSize === 'number' && cfg.fontSize >= 14 && cfg.fontSize <= 20) {
+            root.style.setProperty('--prose-font-size', Math.round(cfg.fontSize) + 'px');
+          }
+          if (cfg.fontWeight === 400 || cfg.fontWeight === 500 || cfg.fontWeight === 600) {
+            root.style.setProperty('--prose-font-weight', String(cfg.fontWeight));
+          }
+          if (typeof cfg.katexScale === 'number' && cfg.katexScale >= 0.95 && cfg.katexScale <= 1.25) {
+            root.style.setProperty('--katex-scale', String(cfg.katexScale));
+          }
+          var serifStack =
+            "'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia, serif";
+          var sansStack =
+            "'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif";
+          var fontParts = [];
+          if (typeof cfg.customFontAssetId === 'string' && cfg.customFontAssetId.trim()) {
+            fontParts.push("'SocraticCustomFont'");
+          }
+          if (typeof cfg.customFontFamily === 'string') {
+            var cleanCustomFont = cfg.customFontFamily
+              .replace(/\/\*[\s\S]*?\*\//g, '')
+              .replace(/[;{}'"\\<>(),:@!?#$%^&*=~`|\[\]\r\n\t\0]/g, '')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 64);
+            if (cleanCustomFont) {
+              fontParts.push("'" + cleanCustomFont + "'");
+            }
+          }
+          fontParts.push(cfg.fontStyle === 'sans' ? sansStack : serifStack);
+          root.style.setProperty('--font-reading', fontParts.join(', '));
+          if (mode === 'dark') root.classList.add('dark');
+          else root.classList.remove('dark');
+          root.setAttribute('data-theme-mode', mode);
+          root.style.colorScheme = mode;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta && hexRe.test(colors.frame || base.frame)) {
+            meta.setAttribute('content', colors.frame || base.frame);
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased">
+  <body class="bg-frame text-ink antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

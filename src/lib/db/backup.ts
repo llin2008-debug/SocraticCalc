@@ -1,0 +1,676 @@
+import {
+  CHAT_ACTIVE_SESSION_KEY,
+  normalizeSession,
+  type ChatSession
+} from '../../components/chat/chatStorage';
+import {
+  loadAppSettings,
+  MAX_CUSTOM_TONE_LENGTH,
+  clampCustomNote,
+  saveAppSettings
+} from '../../components/settings/settingsStorage';
+import { exportFile, sanitizeExportFilename } from '../../services/fileExport';
+import {
+  normalizeMistakeItem,
+  replaceAllMistakesFromBackup,
+  syncMistakesFromLocalStorageToDexie
+} from '../../services/mistakeStorage';
+import type { MistakeItem } from '../../types/mistake';
+import type { AppSettings, TutorTonePreset } from '../../types/settings';
+import type { SubjectDefinition } from '../../types/subject';
+import {
+  loadSubjects,
+  normalizeSubjects,
+  saveSubjects
+} from '../subjects/subjectStorage';
+import { normalizeExamDocument } from '../rag/examStorage';
+import { blobToDataUrl, dataUrlToBlob } from './assets';
+import {
+  normalizeExamSetRecord,
+  normalizeQuestionRecord
+} from './examSetRepo';
+import { normalizeMemoryRecord } from './memoryRepo';
+import {
+  db,
+  SCHEMA_VERSION,
+  type AssetRecord,
+  type DeclarativePluginRecord,
+  type ExamSetRecord,
+  type MemoryRecord,
+  type PluginDataRecord,
+  type QuestionRecord,
+  type RagDocRecord,
+  type SessionRecord
+} from './database';
+import { DEXIE_MIGRATION_FLAG_KEY, ensureDexieReady } from './migration';
+
+export const BACKUP_FORMAT_ID = 'socraticcalc-backup';
+
+export interface SerializedBackupAsset {
+  id: string;
+  sessionId?: string;
+  questionId?: string;
+  mimeType: string;
+  size: number;
+  width?: number;
+  height?: number;
+  createdAt: string;
+  dataUrl: string;
+}
+
+export interface SanitizedBackupSettings {
+  modelConfig: {
+    baseUrl: string;
+    model: string;
+    demoMode: boolean;
+  };
+  toneConfig: {
+    preset: TutorTonePreset;
+    customNote: string;
+  };
+  enableRag: boolean;
+}
+
+export interface SocraticCalcBackupPayload {
+  format: typeof BACKUP_FORMAT_ID;
+  schemaVersion: number;
+  exportedAt: string;
+  activeSessionId?: string;
+  settings?: SanitizedBackupSettings;
+  /** Phase 5.5 顶层可选学科注册表（旧备份缺失时不报错并保留默认学科） */
+  subjects?: SubjectDefinition[];
+  tables: {
+    sessions: SessionRecord[];
+    assets: SerializedBackupAsset[];
+    examSets: ExamSetRecord[];
+    questions: QuestionRecord[];
+    ragDocs: RagDocRecord[];
+    mistakes: MistakeItem[];
+    memories: MemoryRecord[];
+    declarativePlugins: DeclarativePluginRecord[];
+    pluginData: PluginDataRecord[];
+  };
+}
+
+export interface BackupSummary {
+  exportedAt: string;
+  schemaVersion: number;
+  sessionCount: number;
+  assetCount: number;
+  examSetCount: number;
+  questionCount: number;
+  ragDocCount: number;
+  mistakeCount: number;
+  memoryCount: number;
+  pluginCount: number;
+  flashcardCount: number;
+}
+
+export type ParseBackupResult =
+  | {
+      ok: true;
+      payload: SocraticCalcBackupPayload;
+      summary: BackupSummary;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+/**
+ * 脱敏设置对象：严格剔除 apiKey，仅保留模型非敏感参数、语气配置与 RAG 开关
+ */
+export function sanitizeSettingsForBackup(
+  settings: AppSettings
+): SanitizedBackupSettings {
+  return {
+    modelConfig: {
+      baseUrl: settings.modelConfig.baseUrl,
+      model: settings.modelConfig.model,
+      demoMode: settings.modelConfig.demoMode
+    },
+    toneConfig: {
+      preset: settings.toneConfig.preset,
+      customNote: settings.toneConfig.customNote
+    },
+    enableRag: settings.enableRag
+  };
+}
+
+/**
+ * 构建去敏全量备份载荷：
+ * 1. 导出前必须先执行 syncMistakesFromLocalStorageToDexie()，保证反映成员 B 删改权威状态
+ * 2. 强制排除 apiKey 以及独立存储键 socraticcalc_search_config_v1（含 bochaApiKey / tavilyApiKey），绝不将任何密钥写入导出文件
+ */
+export async function buildFullBackupPayload(): Promise<SocraticCalcBackupPayload> {
+  const ready = await ensureDexieReady();
+  const syncedMistakes = await syncMistakesFromLocalStorageToDexie();
+
+  const currentSettings = loadAppSettings();
+  const sanitizedSettings = sanitizeSettingsForBackup(currentSettings);
+
+  let activeSessionId: string | undefined;
+  try {
+    activeSessionId =
+      window.localStorage.getItem(CHAT_ACTIVE_SESSION_KEY) ?? undefined;
+  } catch {
+    activeSessionId = undefined;
+  }
+
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    return {
+      format: BACKUP_FORMAT_ID,
+      schemaVersion: SCHEMA_VERSION,
+      exportedAt: new Date().toISOString(),
+      activeSessionId,
+      settings: sanitizedSettings,
+      subjects: loadSubjects(),
+      tables: {
+        sessions: [],
+        assets: [],
+        examSets: [],
+        questions: [],
+        ragDocs: [],
+        mistakes: syncedMistakes,
+        memories: [],
+        declarativePlugins: [],
+        pluginData: []
+      }
+    };
+  }
+
+  const [
+    sessions,
+    rawAssets,
+    examSets,
+    questions,
+    ragDocs,
+    mistakes,
+    memories,
+    declarativePlugins,
+    pluginData
+  ] = await Promise.all([
+    db.sessions.toArray(),
+    db.assets.toArray(),
+    db.examSets.toArray(),
+    db.questions.toArray(),
+    db.ragDocs.toArray(),
+    db.mistakes.toArray(),
+    db.memories.toArray(),
+    db.declarativePlugins.toArray(),
+    db.pluginData.toArray()
+  ]);
+
+  const serializedAssets: SerializedBackupAsset[] = [];
+  for (const asset of rawAssets) {
+    try {
+      const dataUrl = await blobToDataUrl(asset.blob);
+      serializedAssets.push({
+        id: asset.id,
+        sessionId: asset.sessionId,
+        questionId: asset.questionId,
+        mimeType: asset.mimeType,
+        size: asset.size,
+        width: asset.width,
+        height: asset.height,
+        createdAt: asset.createdAt,
+        dataUrl
+      });
+    } catch {
+      // 跳过损坏的资源，保证主数据完整导出
+    }
+  }
+
+  return {
+    format: BACKUP_FORMAT_ID,
+    schemaVersion: SCHEMA_VERSION,
+    exportedAt: new Date().toISOString(),
+    activeSessionId,
+    settings: sanitizedSettings,
+    subjects: loadSubjects(),
+    tables: {
+      sessions,
+      assets: serializedAssets,
+      examSets,
+      questions,
+      ragDocs,
+      mistakes: mistakes.length > 0 || syncedMistakes.length === 0 ? mistakes : syncedMistakes,
+      memories,
+      declarativePlugins,
+      pluginData
+    }
+  };
+}
+
+export async function exportFullBackupJson(): Promise<{
+  fileName: string;
+  bytes: number;
+  summary: BackupSummary;
+}> {
+  const payload = await buildFullBackupPayload();
+  const stamp = payload.exportedAt.slice(0, 10);
+  const fileName = sanitizeExportFilename(
+    `socraticcalc-backup-${stamp}`,
+    '.json'
+  );
+  const jsonText = JSON.stringify(payload, null, 2);
+
+  const result = await exportFile({
+    content: jsonText,
+    fileName,
+    mimeType: 'application/json;charset=utf-8',
+    shareTitle: 'SocraticCalc 全量备份'
+  });
+
+  const flashcardCount = payload.tables.pluginData.filter(
+    (row) => row.pluginId === 'builtin-flashcards' && row.key.startsWith('card:')
+  ).length;
+
+  return {
+    fileName: result.fileName,
+    bytes: result.bytes,
+    summary: {
+      exportedAt: payload.exportedAt,
+      schemaVersion: payload.schemaVersion,
+      sessionCount: payload.tables.sessions.length,
+      assetCount: payload.tables.assets.length,
+      examSetCount: payload.tables.examSets.length,
+      questionCount: payload.tables.questions.length,
+      ragDocCount: payload.tables.ragDocs.length,
+      mistakeCount: payload.tables.mistakes.length,
+      memoryCount: payload.tables.memories.length,
+      pluginCount: payload.tables.declarativePlugins.length,
+      flashcardCount
+    }
+  };
+}
+
+export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return {
+      ok: false,
+      error: '所选文件不是有效的 JSON 格式，请检查备份文件是否完整。'
+    };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: '备份文件结构异常：根节点必须是 JSON 对象。' };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  if (obj.format !== BACKUP_FORMAT_ID) {
+    return {
+      ok: false,
+      error: '未识别的备份格式标识，请选择 SocraticCalc 导出的全量备份文件。'
+    };
+  }
+
+  if (
+    typeof obj.schemaVersion !== 'number' ||
+    !Number.isInteger(obj.schemaVersion) ||
+    obj.schemaVersion < 1 ||
+    obj.schemaVersion > SCHEMA_VERSION
+  ) {
+    return {
+      ok: false,
+      error: `不支持的备份版本号（schemaVersion=${String(obj.schemaVersion)}），当前仅支持 v1~v${SCHEMA_VERSION}。`
+    };
+  }
+
+  if (!obj.tables || typeof obj.tables !== 'object' || Array.isArray(obj.tables)) {
+    return { ok: false, error: '备份文件缺少 tables 数据区。' };
+  }
+
+  const rawTables = obj.tables as Record<string, unknown>;
+  const rawSessions = Array.isArray(rawTables.sessions) ? rawTables.sessions : [];
+  const rawAssets = Array.isArray(rawTables.assets) ? rawTables.assets : [];
+  const rawExamSets = Array.isArray(rawTables.examSets) ? rawTables.examSets : [];
+  const rawQuestions = Array.isArray(rawTables.questions) ? rawTables.questions : [];
+  const rawRagDocs = Array.isArray(rawTables.ragDocs) ? rawTables.ragDocs : [];
+  const rawMistakes = Array.isArray(rawTables.mistakes) ? rawTables.mistakes : [];
+  const rawMemories = Array.isArray(rawTables.memories) ? rawTables.memories : [];
+  const rawPlugins = Array.isArray(rawTables.declarativePlugins)
+    ? rawTables.declarativePlugins
+    : [];
+  const rawPluginData = Array.isArray(rawTables.pluginData)
+    ? rawTables.pluginData
+    : [];
+
+  const sessions: SessionRecord[] = [];
+  for (const item of rawSessions) {
+    const normalized: ChatSession | null = normalizeSession(item);
+    if (!normalized) continue;
+    const extra = item as Record<string, unknown>;
+    sessions.push({
+      ...normalized,
+      examSetId:
+        typeof extra.examSetId === 'string' ? extra.examSetId : undefined,
+      questionId:
+        typeof extra.questionId === 'string' ? extra.questionId : undefined
+    });
+  }
+
+  const assets: SerializedBackupAsset[] = [];
+  for (const item of rawAssets) {
+    if (!item || typeof item !== 'object') continue;
+    const asset = item as Record<string, unknown>;
+    if (
+      typeof asset.id === 'string' &&
+      asset.id.trim() &&
+      typeof asset.dataUrl === 'string' &&
+      asset.dataUrl.startsWith('data:')
+    ) {
+      assets.push({
+        id: asset.id.trim(),
+        sessionId:
+          typeof asset.sessionId === 'string' ? asset.sessionId : undefined,
+        questionId:
+          typeof asset.questionId === 'string' ? asset.questionId : undefined,
+        mimeType:
+          typeof asset.mimeType === 'string' ? asset.mimeType : 'image/jpeg',
+        size: typeof asset.size === 'number' ? asset.size : 0,
+        width: typeof asset.width === 'number' ? asset.width : undefined,
+        height: typeof asset.height === 'number' ? asset.height : undefined,
+        createdAt:
+          typeof asset.createdAt === 'string'
+            ? asset.createdAt
+            : new Date().toISOString(),
+        dataUrl: asset.dataUrl
+      });
+    }
+  }
+
+  const examSets: ExamSetRecord[] = rawExamSets
+    .map(normalizeExamSetRecord)
+    .filter((item): item is ExamSetRecord => item !== null);
+
+  const questions: QuestionRecord[] = rawQuestions
+    .map(normalizeQuestionRecord)
+    .filter((item): item is QuestionRecord => item !== null);
+
+  const ragDocs: RagDocRecord[] = [];
+  for (const item of rawRagDocs) {
+    const doc = normalizeExamDocument(item);
+    if (!doc) continue;
+    const rawDoc = item as Record<string, unknown>;
+    ragDocs.push({
+      ...doc,
+      subjectId:
+        typeof rawDoc.subjectId === 'string' && rawDoc.subjectId.trim()
+          ? rawDoc.subjectId.trim()
+          : undefined,
+      updatedAt: doc.uploadedAt || new Date().toISOString()
+    });
+  }
+
+  const mistakes = rawMistakes
+    .map(normalizeMistakeItem)
+    .filter((m): m is MistakeItem => m !== null);
+
+  const memories: MemoryRecord[] = rawMemories
+    .map(normalizeMemoryRecord)
+    .filter((item): item is NonNullable<ReturnType<typeof normalizeMemoryRecord>> => item !== null)
+    .map((item) => ({
+      id: item.id,
+      kind: item.kind,
+      topic: item.topic,
+      insight: item.insight,
+      content: `${item.topic}：${item.insight}`,
+      subject: item.subject,
+      subjectId: item.subjectId,
+      tags: item.tags,
+      enabled: item.enabled,
+      sourceSessionId: item.sourceSessionId,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt
+    }));
+
+  const declarativePlugins: DeclarativePluginRecord[] = [];
+  for (const item of rawPlugins) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const p = item as Record<string, unknown>;
+    if (
+      typeof p.id === 'string' &&
+      p.id.trim() &&
+      typeof p.type === 'string' &&
+      typeof p.name === 'string'
+    ) {
+      declarativePlugins.push({
+        id: p.id.trim(),
+        type: p.type,
+        name: p.name,
+        enabled: typeof p.enabled === 'boolean' ? p.enabled : true,
+        config:
+          p.config && typeof p.config === 'object' && !Array.isArray(p.config)
+            ? (p.config as Record<string, unknown>)
+            : undefined,
+        updatedAt:
+          typeof p.updatedAt === 'string' && p.updatedAt
+            ? p.updatedAt
+            : new Date().toISOString()
+      });
+    }
+  }
+
+  const pluginData: PluginDataRecord[] = [];
+  for (const item of rawPluginData) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const d = item as Record<string, unknown>;
+    if (
+      typeof d.pluginId === 'string' &&
+      d.pluginId.trim() &&
+      typeof d.key === 'string' &&
+      d.key.trim()
+    ) {
+      pluginData.push({
+        pluginId: d.pluginId.trim(),
+        key: d.key.trim(),
+        value: d.value,
+        updatedAt:
+          typeof d.updatedAt === 'string' && d.updatedAt
+            ? d.updatedAt
+            : new Date().toISOString()
+      });
+    }
+  }
+
+  const flashcardCount = pluginData.filter(
+    (row) => row.pluginId === 'builtin-flashcards' && row.key.startsWith('card:')
+  ).length;
+
+  const exportedAt =
+    typeof obj.exportedAt === 'string' && obj.exportedAt.trim()
+      ? obj.exportedAt.trim()
+      : new Date().toISOString();
+
+  const payload: SocraticCalcBackupPayload = {
+    format: BACKUP_FORMAT_ID,
+    schemaVersion: obj.schemaVersion,
+    exportedAt,
+    activeSessionId:
+      typeof obj.activeSessionId === 'string' ? obj.activeSessionId : undefined,
+    settings:
+      obj.settings && typeof obj.settings === 'object'
+        ? (obj.settings as SanitizedBackupSettings)
+        : undefined,
+    subjects: Array.isArray(obj.subjects)
+      ? normalizeSubjects(obj.subjects)
+      : undefined,
+    tables: {
+      sessions,
+      assets,
+      examSets,
+      questions,
+      ragDocs,
+      mistakes,
+      memories,
+      declarativePlugins,
+      pluginData
+    }
+  };
+
+  return {
+    ok: true,
+    payload,
+    summary: {
+      exportedAt,
+      schemaVersion: payload.schemaVersion,
+      sessionCount: sessions.length,
+      assetCount: assets.length,
+      examSetCount: examSets.length,
+      questionCount: questions.length,
+      ragDocCount: ragDocs.length,
+      mistakeCount: mistakes.length,
+      memoryCount: memories.length,
+      pluginCount: declarativePlugins.length,
+      flashcardCount
+    }
+  };
+}
+
+/**
+ * 确认后覆盖恢复 Dexie 全量数据，同时保留本机当前 API Key 不被清空，并同步回写 socraticcalc_mistakes_v1
+ */
+export async function restoreFromBackupPayload(
+  payload: SocraticCalcBackupPayload
+): Promise<AppSettings> {
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    throw new Error('当前浏览器环境不支持 IndexedDB，无法执行全量恢复。');
+  }
+
+  const restoredAssets: AssetRecord[] = [];
+  for (const item of payload.tables.assets) {
+    try {
+      const { blob, mimeType } = dataUrlToBlob(item.dataUrl);
+      restoredAssets.push({
+        id: item.id,
+        sessionId: item.sessionId,
+        questionId: item.questionId,
+        mimeType: item.mimeType || mimeType,
+        size: blob.size,
+        width: item.width,
+        height: item.height,
+        blob,
+        createdAt: item.createdAt
+      });
+    } catch {
+      // 跳过损坏资源
+    }
+  }
+
+  await db.transaction(
+    'rw',
+    [
+      db.sessions,
+      db.assets,
+      db.examSets,
+      db.questions,
+      db.ragDocs,
+      db.mistakes,
+      db.memories,
+      db.declarativePlugins,
+      db.pluginData
+    ],
+    async () => {
+      await Promise.all([
+        db.sessions.clear(),
+        db.assets.clear(),
+        db.examSets.clear(),
+        db.questions.clear(),
+        db.ragDocs.clear(),
+        db.memories.clear(),
+        db.declarativePlugins.clear(),
+        db.pluginData.clear()
+      ]);
+
+      if (payload.tables.sessions.length > 0) {
+        await db.sessions.bulkPut(payload.tables.sessions);
+      }
+      if (restoredAssets.length > 0) {
+        await db.assets.bulkPut(restoredAssets);
+      }
+      if (payload.tables.examSets.length > 0) {
+        await db.examSets.bulkPut(payload.tables.examSets);
+      }
+      if (payload.tables.questions.length > 0) {
+        await db.questions.bulkPut(payload.tables.questions);
+      }
+      if (payload.tables.ragDocs.length > 0) {
+        await db.ragDocs.bulkPut(payload.tables.ragDocs);
+      }
+      if (payload.tables.memories.length > 0) {
+        await db.memories.bulkPut(payload.tables.memories);
+      }
+      if (payload.tables.declarativePlugins.length > 0) {
+        await db.declarativePlugins.bulkPut(payload.tables.declarativePlugins);
+      }
+      if (payload.tables.pluginData.length > 0) {
+        await db.pluginData.bulkPut(payload.tables.pluginData);
+      }
+    }
+  );
+
+  await replaceAllMistakesFromBackup(payload.tables.mistakes);
+
+  try {
+    window.localStorage.setItem(DEXIE_MIGRATION_FLAG_KEY, '1');
+    if (payload.activeSessionId) {
+      window.localStorage.setItem(
+        CHAT_ACTIVE_SESSION_KEY,
+        payload.activeSessionId
+      );
+    } else if (payload.tables.sessions[0]?.id) {
+      window.localStorage.setItem(
+        CHAT_ACTIVE_SESSION_KEY,
+        payload.tables.sessions[0].id
+      );
+    }
+  } catch {
+    // 忽略局部写入异常
+  }
+
+  const currentSettings = loadAppSettings();
+  const nextSettings: AppSettings = payload.settings
+    ? {
+        modelConfig: {
+          baseUrl:
+            typeof payload.settings.modelConfig?.baseUrl === 'string'
+              ? payload.settings.modelConfig.baseUrl
+              : currentSettings.modelConfig.baseUrl,
+          apiKey: currentSettings.modelConfig.apiKey,
+          model:
+            typeof payload.settings.modelConfig?.model === 'string'
+              ? payload.settings.modelConfig.model
+              : currentSettings.modelConfig.model,
+          demoMode:
+            typeof payload.settings.modelConfig?.demoMode === 'boolean'
+              ? payload.settings.modelConfig.demoMode
+              : currentSettings.modelConfig.demoMode
+        },
+        toneConfig: {
+          preset:
+            payload.settings.toneConfig?.preset ??
+            currentSettings.toneConfig.preset,
+          customNote: clampCustomNote(
+            payload.settings.toneConfig?.customNote ??
+              currentSettings.toneConfig.customNote,
+            MAX_CUSTOM_TONE_LENGTH
+          )
+        },
+        enableRag:
+          typeof payload.settings.enableRag === 'boolean'
+            ? payload.settings.enableRag
+            : currentSettings.enableRag
+      }
+    : currentSettings;
+
+  saveAppSettings(nextSettings);
+  if (Array.isArray(payload.subjects)) {
+    saveSubjects(payload.subjects);
+  }
+  return nextSettings;
+}

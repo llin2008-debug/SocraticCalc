@@ -1,0 +1,42 @@
+<div class="fp-root">
+  <div class="fp-controls">
+    <div class="fp-expr-list" id="fpExprList"></div>
+    <div class="fp-toolbar">
+      <button type="button" id="fpAddExprBtn" class="fp-btn">+ 添加曲线</button>
+      <span class="fp-hint">显式乘法语法：如 <code>2*x</code>、<code>sin(x)/x</code>、<code>-x^2</code></span>
+      <div class="fp-zoom-group">
+        <button type="button" id="fpZoomInBtn" class="fp-btn" title="放大">＋</button>
+        <button type="button" id="fpZoomOutBtn" class="fp-btn" title="缩小">－</button>
+        <button type="button" id="fpResetViewBtn" class="fp-btn" title="重置视图">重置</button>
+      </div>
+    </div>
+    <div id="fpErrorBox" class="fp-error" hidden></div>
+  </div>
+
+  <div class="fp-canvas-wrap">
+    <canvas id="fpCanvas" class="fp-canvas"></canvas>
+    <div class="fp-canvas-badge" id="fpRangeReadout"></div>
+  </div>
+
+  <div class="fp-approach">
+    <div class="fp-approach-head">
+      <label class="fp-x0-label">
+        观察点 x₀ =
+        <input type="number" id="fpX0Input" step="0.1" value="0" class="fp-num-input" />
+      </label>
+      <div class="fp-approach-meta">
+        当前偏置 h = <strong id="fpHReadout">0.200</strong> · 割线斜率 <strong id="fpSlopeReadout">—</strong>
+      </div>
+    </div>
+    <div class="fp-slider-row">
+      <span class="fp-side-tag">x₀⁻</span>
+      <input type="range" id="fpHSlider" min="-1" max="1" step="0.005" value="0.2" class="fp-slider" aria-label="逼近偏移 h" />
+      <span class="fp-side-tag">x₀⁺</span>
+    </div>
+    <div class="fp-samples" id="fpSamples"></div>
+    <div class="fp-footer">
+      <span class="fp-ac2-note">仅展示左右邻域数值与割线变化，请自行归纳趋势</span>
+      <button type="button" id="fpInsertBtn" class="fp-btn fp-btn-accent">将当前表达式/观察点插入输入框</button>
+    </div>
+  </div>
+</div>
