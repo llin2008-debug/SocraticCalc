@@ -3,6 +3,18 @@ import { useEffect, useRef, useState } from 'react';
 export const MOBILE_BACK_EXIT_WINDOW_MS = 2000;
 export const MOBILE_BACK_GUARD_MEDIA_QUERY = '(max-width: 1023px)';
 
+/**
+ * 真正能授予触屏/桌面 User Activation 的交互事件：
+ * - 注意：在 Chromium 触屏设备上，pointerdown / touchstart 并不会置位 navigator.userActivation.hasBeenActive
+ *   （因为手指按下可能是滑动滚动），必须监听 pointerup / touchend / click / keydown 并校验激活态。
+ */
+export const USER_ACTIVATION_EVENTS = [
+  'pointerup',
+  'touchend',
+  'click',
+  'keydown'
+] as const;
+
 export interface MobileBackGuardState {
   hasOpenOverlay: boolean;
   activeTab: string;
@@ -71,10 +83,30 @@ export function isUserArmedGuardHistoryState(state: unknown): boolean {
   );
 }
 
+export function hasBrowserUserActivationApi(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = (
+    navigator as Navigator & {
+      userActivation?: { hasBeenActive?: boolean; isActive?: boolean };
+    }
+  ).userActivation;
+  return Boolean(ua && typeof ua.hasBeenActive === 'boolean');
+}
+
+export function hasBrowserStickyActivation(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = (
+    navigator as Navigator & {
+      userActivation?: { hasBeenActive?: boolean; isActive?: boolean };
+    }
+  ).userActivation;
+  return Boolean(ua?.hasBeenActive || ua?.isActive);
+}
+
 /**
  * 压入移动端返回守卫哨兵：
- * - armedByUser=false：初始挂载哨兵（仅当当前历史态尚无任何守卫时压入）；
- * - armedByUser=true：用户激活态补压（仅当当前尚未持有 armedByUser=true 的激活哨兵时压入，绝不重复压栈）。
+ * - armedByUser=false：旧环境无 userActivation API 时的挂载兜底哨兵；
+ * - armedByUser=true：真实用户激活后的哨兵（若当前已持有 armedByUser=true 绝不重复压栈）。
  * 返回本次是否实际执行了 pushState。
  */
 export function pushGuardHistoryEntry(options?: {
@@ -126,7 +158,7 @@ export interface ActivationTargetLike {
 }
 
 export interface UserActivationGuardArmer {
-  /** 打开任意弹层/抽屉/模态框时顺手补压（若尚未持有激活哨兵） */
+  /** 打开任意弹层/抽屉/模态框时顺手补压（仅在已获得真实用户激活且尚未持有激活哨兵时执行） */
   armFromOverlayOpen: () => boolean;
   /** 销毁并移除尚未触发的一次性交互监听 */
   dispose: () => void;
@@ -136,15 +168,18 @@ export interface UserActivationGuardArmer {
 
 /**
  * 绑定一次性 User Activation 返回哨兵补压器：
- * - 监听 pointerdown / keydown（{ capture: true, passive: true }）；
- * - 首次真实用户交互后若当前尚未持有 armedByUser=true 哨兵，立即补压一次并移除监听，防止重复压栈导致需按 3 次才退出；
- * - 打开弹层/抽屉/模态框时若尚未持有激活哨兵也可顺手补压一次。
+ * - 监听 pointerup / touchend / click / keydown（{ capture: true, passive: true }）；
+ * - 强校验 isUserActivationReady()（浏览器支持 navigator.userActivation 时必须 hasBeenActive === true）：
+ *   未获得激活态的触屏滑动绝不提前消耗监听、绝不压入会被 Chrome 跳过的假栈；
+ * - 首次真实激活后立即补压一次 `{ ...guardState, __scBackGuard: true, armedByUser: true }` 并移除全部监听，
+ *   防止重复压栈导致需按 3 次才退出。
  */
 export function attachUserActivationGuardArmer(params: {
   target: ActivationTargetLike;
   historyObj: HistoryLike;
   isGuardEnabled: () => boolean;
   initialActivated?: boolean;
+  isUserActivationReady?: () => boolean;
   onUserActivated?: () => void;
 }): UserActivationGuardArmer {
   const {
@@ -152,6 +187,8 @@ export function attachUserActivationGuardArmer(params: {
     historyObj,
     isGuardEnabled,
     initialActivated = false,
+    isUserActivationReady = () =>
+      !hasBrowserUserActivationApi() || hasBrowserStickyActivation(),
     onUserActivated
   } = params;
 
@@ -167,11 +204,16 @@ export function attachUserActivationGuardArmer(params: {
   const detach = () => {
     if (!listenerAttached) return;
     listenerAttached = false;
-    target.removeEventListener('pointerdown', handleActivation, listenerOptions);
-    target.removeEventListener('keydown', handleActivation, listenerOptions);
+    for (const evtName of USER_ACTIVATION_EVENTS) {
+      target.removeEventListener(evtName, handleActivation, listenerOptions);
+    }
   };
 
   const handleActivation: EventListener = () => {
+    if (!isUserActivationReady()) {
+      // 触屏滑动等未授予 User Activation 的事件，保持监听等待下一次真正点击
+      return;
+    }
     activated = true;
     detach();
     if (isGuardEnabled()) {
@@ -182,13 +224,15 @@ export function attachUserActivationGuardArmer(params: {
 
   if (!activated) {
     listenerAttached = true;
-    target.addEventListener('pointerdown', handleActivation, listenerOptions);
-    target.addEventListener('keydown', handleActivation, listenerOptions);
+    for (const evtName of USER_ACTIVATION_EVENTS) {
+      target.addEventListener(evtName, handleActivation, listenerOptions);
+    }
   }
 
   return {
     armFromOverlayOpen: () => {
       if (!isGuardEnabled()) return false;
+      if (!activated && !isUserActivationReady()) return false;
       activated = true;
       detach();
       const pushed = pushGuardHistoryEntry({ armedByUser: true, historyObj });
@@ -202,16 +246,6 @@ export function attachUserActivationGuardArmer(params: {
   };
 }
 
-function hasBrowserStickyActivation(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = (
-    navigator as Navigator & {
-      userActivation?: { hasBeenActive?: boolean };
-    }
-  ).userActivation;
-  return Boolean(ua?.hasBeenActive);
-}
-
 export interface UseMobileBackGuardOptions {
   hasOpenOverlay: boolean;
   activeTab: string;
@@ -222,8 +256,10 @@ export interface UseMobileBackGuardOptions {
 
 /**
  * 移动端防误触返回 Hook（仅在 max-width: 1023px 生效，绝不干扰桌面端历史导航）。
- * - 解决 Chrome / Android PWA History Manipulation Intervention：在首次真实用户交互（pointerdown / keydown）
- *   或打开弹层/抽屉/模态框时补压带 armedByUser: true 的激活哨兵，且仅补压一次不重复压栈。
+ * - 解决 Chrome / Android PWA History Manipulation Intervention：
+ *   不在未激活时压入会被跳过且污染栈深的假记录，而是在首次真正触发 User Activation
+ *   （pointerup / touchend / click / keydown 且 navigator.userActivation.hasBeenActive === true）
+ *   或打开弹层/抽屉时精准补压 1 条激活态哨兵，确保首次返回稳定拦截、二次返回立即退出。
  */
 export function useMobileBackGuard({
   hasOpenOverlay,
@@ -277,12 +313,15 @@ export function useMobileBackGuard({
     const mql = window.matchMedia(MOBILE_BACK_GUARD_MEDIA_QUERY);
     mqlRef.current = mql;
 
+    const uaApiSupported = hasBrowserUserActivationApi();
     const alreadyActive =
       hasBrowserStickyActivation() ||
       isUserArmedGuardHistoryState(window.history.state);
     userActivatedRef.current = alreadyActive;
 
-    if (mql.matches) {
+    // 仅在已具备 User Activation（或旧浏览器无 userActivation API）时在挂载阶段压入初始哨兵；
+    // 现代移动 Chrome 首次打开前不压未激活假栈，等待首次真实点击一次性精准补压，保证栈内仅 1 个有效哨兵
+    if (mql.matches && (alreadyActive || !uaApiSupported)) {
       pushGuardHistoryEntry({ armedByUser: alreadyActive });
     }
 
@@ -299,7 +338,9 @@ export function useMobileBackGuard({
 
     const handleMediaChange = (event: MediaQueryListEvent) => {
       if (event.matches) {
-        pushGuardHistoryEntry({ armedByUser: userActivatedRef.current });
+        if (userActivatedRef.current || !uaApiSupported) {
+          pushGuardHistoryEntry({ armedByUser: userActivatedRef.current });
+        }
       } else {
         clearExitPrompt();
       }
@@ -348,9 +389,8 @@ export function useMobileBackGuard({
         lastExitPromptAtRef.current = nowMs;
         setExitToastVisible(true);
         // 在 2 秒确认窗口内暂不立即回压哨兵：
-        // - Chrome Android PWA 中二次返回可直接跳过初始未激活栈并立即退出（共 2 次）；
-        // - 非干预浏览器中二次返回若命中 popstate 则进入 allow_exit 放行退出（共 2 次）；
-        // - 若超 2 秒用户未二次返回，则自动补回守卫哨兵恢复防误触保护。
+        // - 此时游标位于已激活的初始历史项，2 秒内二次返回直接原生退出 PWA/页面（共 2 次）；
+        // - 若超 2 秒未二次返回，自动补回守卫哨兵恢复防误触保护。
         toastTimerRef.current = window.setTimeout(() => {
           lastExitPromptAtRef.current = null;
           toastTimerRef.current = null;

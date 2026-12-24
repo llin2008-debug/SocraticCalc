@@ -60,8 +60,16 @@ import {
 } from '../src/lib/agent/personalAgentContext.ts';
 import {
   buildDailyBriefingContent,
+  clearPersonalAgentThread,
   computeDaysUntilDeadline,
   getUrgentDeadlines,
+  loadPersonalAgentMeta,
+  loadPersonalAgentThread,
+  loadStudyPlan,
+  PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY,
+  savePersonalAgentMeta,
+  savePersonalAgentThread,
+  saveStudyPlan,
   sortActiveDeadlines
 } from '../src/lib/db/studyPlanRepo.ts';
 import {
@@ -82,6 +90,7 @@ import {
   MOBILE_BACK_EXIT_WINDOW_MS,
   pushGuardHistoryEntry,
   resolveMobileBackAction,
+  USER_ACTIVATION_EVENTS,
   type HistoryLike
 } from '../src/hooks/useMobileBackGuard.ts';
 import {
@@ -1185,7 +1194,7 @@ function createMockWindowForAgentTests(initial: Record<string, string> = {}) {
 }
 
 describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
-  it('arms mobile back guard once on first user activation (capture+passive) and on overlay open without duplicate stack entries', () => {
+  it('arms mobile back guard only after real user activation (ignoring unactivated touch scrolls) and prevents duplicate stack pushes', () => {
     const pushedStates: unknown[] = [];
     const historyObj: HistoryLike & { state: unknown } = {
       state: null,
@@ -1194,12 +1203,6 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
         pushedStates.push(data);
       }
     };
-
-    // Mount push (unarmed)
-    assert.equal(pushGuardHistoryEntry({ armedByUser: false, historyObj }), true);
-    assert.equal(isGuardHistoryState(historyObj.state), true);
-    assert.equal(isUserArmedGuardHistoryState(historyObj.state), false);
-    assert.equal(pushedStates.length, 1);
 
     // Track listener registration/removal
     const added: Array<{ type: string; options: AddEventListenerOptions | boolean | undefined }> = [];
@@ -1222,37 +1225,56 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
     };
 
     let guardEnabled = true;
+    let uaActive = false;
     const armer = attachUserActivationGuardArmer({
       target,
       historyObj,
-      isGuardEnabled: () => guardEnabled
+      isGuardEnabled: () => guardEnabled,
+      isUserActivationReady: () => uaActive
     });
 
-    // Must attach pointerdown & keydown with capture:true, passive:true
-    assert.equal(added.length, 2);
-    assert.deepEqual(added.map((a) => a.type).sort(), ['keydown', 'pointerdown']);
+    // Must attach touch/desktop activation events (pointerup/touchend/click/keydown) with capture:true, passive:true
+    assert.equal(added.length, USER_ACTIVATION_EVENTS.length);
+    assert.deepEqual(
+      added.map((a) => a.type).sort(),
+      [...USER_ACTIVATION_EVENTS].sort()
+    );
     for (const entry of added) {
       assert.deepEqual(entry.options, { capture: true, passive: true });
     }
 
-    // Fire first pointerdown -> pushes armedByUser:true once and removes both listeners
-    const pointerHandlers = Array.from(activeListeners.get('pointerdown') ?? []);
-    assert.equal(pointerHandlers.length, 1);
-    pointerHandlers[0]({} as Event);
+    // Touch scroll where userActivation.hasBeenActive is still false MUST NOT push or detach listeners
+    const pointerUpHandlers = Array.from(activeListeners.get('pointerup') ?? []);
+    assert.equal(pointerUpHandlers.length, 1);
+    pointerUpHandlers[0]({} as Event);
+    assert.equal(pushedStates.length, 0);
+    assert.equal(isUserArmedGuardHistoryState(historyObj.state), false);
+    assert.equal(removed.length, 0);
+    assert.equal(activeListeners.get('pointerup')?.size ?? 0, 1);
 
-    assert.equal(pushedStates.length, 2);
-    assert.equal(isUserArmedGuardHistoryState(historyObj.state), true);
-    assert.equal(removed.length, 2);
-    assert.equal(activeListeners.get('pointerdown')?.size ?? 0, 0);
-    assert.equal(activeListeners.get('keydown')?.size ?? 0, 0);
-
-    // Subsequent overlay open MUST NOT push a duplicate entry once already armed
+    // Overlay open before real activation also waits (does not waste arming)
     assert.equal(armer.armFromOverlayOpen(), false);
-    assert.equal(pushedStates.length, 2);
+    assert.equal(pushedStates.length, 0);
 
-    // Overlay open BEFORE any pointerdown/keydown arms sentinel once and detaches listeners
+    // Real tap flips navigator.userActivation.hasBeenActive = true -> pushes ONCE and detaches all listeners
+    uaActive = true;
+    pointerUpHandlers[0]({} as Event);
+    assert.equal(pushedStates.length, 1);
+    assert.equal(isGuardHistoryState(historyObj.state), true);
+    assert.equal(isUserArmedGuardHistoryState(historyObj.state), true);
+    assert.equal(removed.length, USER_ACTIVATION_EVENTS.length);
+    for (const evtName of USER_ACTIVATION_EVENTS) {
+      assert.equal(activeListeners.get(evtName)?.size ?? 0, 0);
+    }
+
+    // Subsequent overlay open or push MUST NOT push a duplicate entry once already armed
+    assert.equal(armer.armFromOverlayOpen(), false);
+    assert.equal(pushGuardHistoryEntry({ armedByUser: true, historyObj }), false);
+    assert.equal(pushedStates.length, 1);
+
+    // Overlay open AFTER real activation arms sentinel once and detaches listeners
     const historyObj2: HistoryLike & { state: unknown } = {
-      state: { __scBackGuard: true },
+      state: null,
       pushState(data: unknown) {
         this.state = data;
       }
@@ -1273,12 +1295,14 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
         }
       },
       historyObj: historyObj2,
-      isGuardEnabled: () => guardEnabled
+      isGuardEnabled: () => guardEnabled,
+      isUserActivationReady: () => true
     });
     assert.equal(armer2.armFromOverlayOpen(), true);
     assert.equal(isUserArmedGuardHistoryState(historyObj2.state), true);
-    assert.equal(active2.get('pointerdown')?.size ?? 0, 0);
-    assert.equal(active2.get('keydown')?.size ?? 0, 0);
+    for (const evtName of USER_ACTIVATION_EVENTS) {
+      assert.equal(active2.get(evtName)?.size ?? 0, 0);
+    }
 
     // Desktop (guardEnabled=false) must never push
     guardEnabled = false;
@@ -1294,10 +1318,89 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
         removeEventListener() {}
       },
       historyObj: historyDesktop,
-      isGuardEnabled: () => guardEnabled
+      isGuardEnabled: () => guardEnabled,
+      isUserActivationReady: () => true
     });
     assert.equal(armerDesktop.armFromOverlayOpen(), false);
     assert.equal(historyDesktop.state, null);
+  });
+
+  it('persists Personal Agent thread, meta and study plan via synchronous localStorage fallback across reloads', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const mockWindow = createMockWindowForAgentTests();
+    (globalThis as { window?: unknown }).window = mockWindow;
+    resetDexieReadyForReload();
+
+    try {
+      const sampleThread: PersonalAgentMessage[] = [
+        {
+          id: 'u1',
+          role: 'user',
+          text: '帮我安排明天的高数复习',
+          createdAt: '2026-12-25T02:00:00.000Z'
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: '已为你规划 3 项复习待办。',
+          agentName: 'agent',
+          createdAt: '2026-12-25T02:00:05.000Z'
+        }
+      ];
+
+      await savePersonalAgentThread(sampleThread);
+      assert.ok(
+        mockWindow.localStorage.getItem(PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY),
+        'Expected synchronous localStorage mirror to be written'
+      );
+
+      // Simulate reload (reset Dexie promise) -> thread must persist intact
+      resetDexieReadyForReload();
+      const reloadedThread = await loadPersonalAgentThread();
+      assert.equal(reloadedThread.length, 2);
+      assert.equal(reloadedThread[0].text, '帮我安排明天的高数复习');
+      assert.equal(reloadedThread[1].text, '已为你规划 3 项复习待办。');
+
+      // Study plan & meta persist across reload too
+      await saveStudyPlan({
+        deadlines: [
+          {
+            id: 'ddl_p1',
+            title: '高数期末考试',
+            dueDate: '2026-12-30',
+            priority: 'high',
+            createdAt: '2026-12-25T02:00:00.000Z',
+            updatedAt: '2026-12-25T02:00:00.000Z'
+          }
+        ],
+        todos: [],
+        updatedAt: ''
+      });
+      await savePersonalAgentMeta({
+        lastBriefingDate: '2026-12-25',
+        unreadBriefing: false,
+        contextSummary: '测试备忘摘要',
+        summarizedCount: 4,
+        updatedAt: ''
+      });
+
+      resetDexieReadyForReload();
+      const reloadedPlan = await loadStudyPlan();
+      assert.equal(reloadedPlan.deadlines.length, 1);
+      assert.equal(reloadedPlan.deadlines[0].title, '高数期末考试');
+      const reloadedMeta = await loadPersonalAgentMeta();
+      assert.equal(reloadedMeta.contextSummary, '测试备忘摘要');
+      assert.equal(reloadedMeta.summarizedCount, 4);
+
+      // Explicit clear empties thread cleanly across reload
+      await clearPersonalAgentThread();
+      resetDexieReadyForReload();
+      assert.deepEqual(await loadPersonalAgentThread(), []);
+      assert.equal((await loadPersonalAgentMeta()).contextSummary, '');
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      resetDexieReadyForReload();
+    }
   });
 
   it('defaults PersonalAgentPane DDL/todo panel to collapsed on mobile (<768) and blocks mobile autoFocus', () => {

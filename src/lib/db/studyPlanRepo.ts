@@ -23,9 +23,97 @@ export const PERSONAL_AGENT_PLUGIN_ID = 'builtin-personal-agent';
 export const PERSONAL_AGENT_THREAD_KEY = 'thread_v1';
 export const PERSONAL_AGENT_META_KEY = 'meta_v1';
 
+/** localStorage 同步镜像与降级兜底键（防移动端快速刷新中断 IndexedDB 或隐私模式丢对话） */
+export const STUDY_PLAN_FALLBACK_STORAGE_KEY = 'socraticcalc_study_plan_v1';
+export const PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY =
+  'socraticcalc_personal_agent_thread_v1';
+export const PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY =
+  'socraticcalc_personal_agent_meta_v1';
+
 const MAX_DEADLINES = 40;
 const MAX_TODOS = 80;
 const MAX_AGENT_MESSAGES = 60;
+
+interface ThreadFallbackEnvelope {
+  messages: PersonalAgentMessage[];
+  updatedAt: string;
+}
+
+function readLocalStorageJson<T>(key: string): T | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalStorageJson(key: string, value: unknown): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // 忽略局部存储配额或隐私模式异常
+  }
+}
+
+function parseIsoMs(iso?: string): number {
+  if (!iso || typeof iso !== 'string') return 0;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function readLocalThreadBackup(): ThreadFallbackEnvelope | null {
+  const raw = readLocalStorageJson<unknown>(
+    PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY
+  );
+  if (!raw) return null;
+  if (Array.isArray(raw)) {
+    return {
+      messages: (raw as PersonalAgentMessage[]).slice(-MAX_AGENT_MESSAGES),
+      updatedAt: ''
+    };
+  }
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (Array.isArray(obj.messages)) {
+      return {
+        messages: (obj.messages as PersonalAgentMessage[]).slice(
+          -MAX_AGENT_MESSAGES
+        ),
+        updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : ''
+      };
+    }
+  }
+  return null;
+}
+
+function sanitizeAgentMetaObject(raw: unknown): PersonalAgentThreadMeta {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createEmptyAgentMeta();
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    lastBriefingDate:
+      typeof obj.lastBriefingDate === 'string'
+        ? obj.lastBriefingDate
+        : undefined,
+    unreadBriefing: obj.unreadBriefing === true,
+    contextSummary:
+      typeof obj.contextSummary === 'string' ? obj.contextSummary : '',
+    summarizedCount:
+      typeof obj.summarizedCount === 'number' &&
+      Number.isFinite(obj.summarizedCount)
+        ? Math.max(0, Math.floor(obj.summarizedCount))
+        : 0,
+    updatedAt:
+      typeof obj.updatedAt === 'string'
+        ? obj.updatedAt
+        : new Date().toISOString()
+  };
+}
 
 export function getLocalDateKey(baseDate = new Date()): string {
   const y = baseDate.getFullYear();
@@ -223,58 +311,120 @@ export function sanitizeStudyPlanData(raw: unknown): StudyPlanData {
 }
 
 export async function loadStudyPlan(): Promise<StudyPlanData> {
-  await ensureDexieReady();
+  const localRaw = readLocalStorageJson<unknown>(STUDY_PLAN_FALLBACK_STORAGE_KEY);
+  const localPlan = localRaw ? sanitizeStudyPlanData(localRaw) : null;
+
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    return localPlan ?? createEmptyPlan();
+  }
+
   try {
     const rec = await db.pluginData.get([
       STUDY_PLAN_PLUGIN_ID,
       STUDY_PLAN_DATA_KEY
     ]);
-    return sanitizeStudyPlanData(rec?.value);
+    if (!rec?.value) {
+      return localPlan ?? createEmptyPlan();
+    }
+    const dbPlan = sanitizeStudyPlanData(rec.value);
+    if (localPlan && parseIsoMs(localPlan.updatedAt) > parseIsoMs(dbPlan.updatedAt)) {
+      return localPlan;
+    }
+    return dbPlan;
   } catch {
-    return createEmptyPlan();
+    return localPlan ?? createEmptyPlan();
   }
 }
 
 export async function saveStudyPlan(plan: StudyPlanData): Promise<StudyPlanData> {
-  await ensureDexieReady();
   const clean: StudyPlanData = {
     ...sanitizeStudyPlanData(plan),
     updatedAt: new Date().toISOString()
   };
-  await db.pluginData.put({
-    pluginId: STUDY_PLAN_PLUGIN_ID,
-    key: STUDY_PLAN_DATA_KEY,
-    value: clean,
-    updatedAt: clean.updatedAt
-  });
+  // 优先同步写入 localStorage 镜像，避免移动端秒刷新中断异步 IndexedDB 事务
+  writeLocalStorageJson(STUDY_PLAN_FALLBACK_STORAGE_KEY, clean);
+
+  const ready = await ensureDexieReady();
+  if (ready.ok && !ready.fallbackToLocalStorage) {
+    try {
+      await db.pluginData.put({
+        pluginId: STUDY_PLAN_PLUGIN_ID,
+        key: STUDY_PLAN_DATA_KEY,
+        value: clean,
+        updatedAt: clean.updatedAt
+      });
+    } catch {
+      // IndexedDB 写入失败时已有 localStorage 镜像保底
+    }
+  }
   return clean;
 }
 
 export async function loadPersonalAgentThread(): Promise<PersonalAgentMessage[]> {
-  await ensureDexieReady();
+  const localBackup = readLocalThreadBackup();
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    return localBackup?.messages ?? [];
+  }
+
   try {
     const rec = await db.pluginData.get([
       PERSONAL_AGENT_PLUGIN_ID,
       PERSONAL_AGENT_THREAD_KEY
     ]);
-    if (!Array.isArray(rec?.value)) return [];
-    return (rec.value as PersonalAgentMessage[]).slice(-MAX_AGENT_MESSAGES);
+    if (!rec || !Array.isArray(rec.value)) {
+      return localBackup?.messages ?? [];
+    }
+    const dbMessages = (rec.value as PersonalAgentMessage[]).slice(
+      -MAX_AGENT_MESSAGES
+    );
+    if (
+      localBackup &&
+      parseIsoMs(localBackup.updatedAt) > parseIsoMs(rec.updatedAt)
+    ) {
+      // 上次快速刷新可能中断了 IndexedDB 落盘：以更新的同步镜像为准并顺手补写回 Dexie
+      void db.pluginData
+        .put({
+          pluginId: PERSONAL_AGENT_PLUGIN_ID,
+          key: PERSONAL_AGENT_THREAD_KEY,
+          value: localBackup.messages,
+          updatedAt: localBackup.updatedAt
+        })
+        .catch(() => {});
+      return localBackup.messages;
+    }
+    return dbMessages;
   } catch {
-    return [];
+    return localBackup?.messages ?? [];
   }
 }
 
 export async function savePersonalAgentThread(
   messages: PersonalAgentMessage[]
 ): Promise<void> {
-  await ensureDexieReady();
   const trimmed = messages.slice(-MAX_AGENT_MESSAGES);
-  await db.pluginData.put({
-    pluginId: PERSONAL_AGENT_PLUGIN_ID,
-    key: PERSONAL_AGENT_THREAD_KEY,
-    value: trimmed,
-    updatedAt: new Date().toISOString()
-  });
+  const nowIso = new Date().toISOString();
+  // 先同步落盘到 localStorage 镜像，确保发送/收到回复后立刻刷新页面绝不丢失
+  writeLocalStorageJson(PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY, {
+    messages: trimmed,
+    updatedAt: nowIso
+  } satisfies ThreadFallbackEnvelope);
+
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    return;
+  }
+  try {
+    await db.pluginData.put({
+      pluginId: PERSONAL_AGENT_PLUGIN_ID,
+      key: PERSONAL_AGENT_THREAD_KEY,
+      value: trimmed,
+      updatedAt: nowIso
+    });
+  } catch {
+    // IndexedDB 异常时依赖 localStorage 镜像继续持久化
+  }
 }
 
 export async function clearPersonalAgentThread(): Promise<void> {
@@ -298,48 +448,56 @@ function createEmptyAgentMeta(): PersonalAgentThreadMeta {
 }
 
 export async function loadPersonalAgentMeta(): Promise<PersonalAgentThreadMeta> {
-  await ensureDexieReady();
+  const localRaw = readLocalStorageJson<unknown>(
+    PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY
+  );
+  const localMeta = localRaw ? sanitizeAgentMetaObject(localRaw) : null;
+
+  const ready = await ensureDexieReady();
+  if (!ready.ok || ready.fallbackToLocalStorage) {
+    return localMeta ?? createEmptyAgentMeta();
+  }
+
   try {
     const rec = await db.pluginData.get([
       PERSONAL_AGENT_PLUGIN_ID,
       PERSONAL_AGENT_META_KEY
     ]);
     if (!rec?.value || typeof rec.value !== 'object') {
-      return createEmptyAgentMeta();
+      return localMeta ?? createEmptyAgentMeta();
     }
-    const obj = rec.value as Record<string, unknown>;
-    return {
-      lastBriefingDate:
-        typeof obj.lastBriefingDate === 'string' ? obj.lastBriefingDate : undefined,
-      unreadBriefing: obj.unreadBriefing === true,
-      contextSummary:
-        typeof obj.contextSummary === 'string' ? obj.contextSummary : '',
-      summarizedCount:
-        typeof obj.summarizedCount === 'number' && Number.isFinite(obj.summarizedCount)
-          ? Math.max(0, Math.floor(obj.summarizedCount))
-          : 0,
-      updatedAt:
-        typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date().toISOString()
-    };
+    const dbMeta = sanitizeAgentMetaObject(rec.value);
+    if (localMeta && parseIsoMs(localMeta.updatedAt) > parseIsoMs(dbMeta.updatedAt)) {
+      return localMeta;
+    }
+    return dbMeta;
   } catch {
-    return createEmptyAgentMeta();
+    return localMeta ?? createEmptyAgentMeta();
   }
 }
 
 export async function savePersonalAgentMeta(
   meta: PersonalAgentThreadMeta
 ): Promise<PersonalAgentThreadMeta> {
-  await ensureDexieReady();
   const next: PersonalAgentThreadMeta = {
     ...meta,
     updatedAt: new Date().toISOString()
   };
-  await db.pluginData.put({
-    pluginId: PERSONAL_AGENT_PLUGIN_ID,
-    key: PERSONAL_AGENT_META_KEY,
-    value: next,
-    updatedAt: next.updatedAt
-  });
+  writeLocalStorageJson(PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY, next);
+
+  const ready = await ensureDexieReady();
+  if (ready.ok && !ready.fallbackToLocalStorage) {
+    try {
+      await db.pluginData.put({
+        pluginId: PERSONAL_AGENT_PLUGIN_ID,
+        key: PERSONAL_AGENT_META_KEY,
+        value: next,
+        updatedAt: next.updatedAt
+      });
+    } catch {
+      // 忽略异常，已有 localStorage 镜像保底
+    }
+  }
   return next;
 }
 

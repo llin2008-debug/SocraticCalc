@@ -218,6 +218,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   );
   const [pendingBarExpanded, setPendingBarExpanded] = useState(false);
   const [busyPendingAction, setBusyPendingAction] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
 
   // 全屏工作台左侧手动快捷新增 DDL / 待办表单状态
   const [newDdlOpen, setNewDdlOpen] = useState(false);
@@ -231,6 +232,12 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const onBriefingReadRef = useRef(onBriefingRead);
+  onBriefingReadRef.current = onBriefingRead;
+  const isSendingRef = useRef(isSending);
+  isSendingRef.current = isSending;
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
 
   const todayKey = useMemo(() => getLocalDateKey(), []);
 
@@ -298,7 +305,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       loadPersonalAgentMeta()
     ]).then(([loadedThread, loadedPlan, loadedMeta]) => {
       if (cancelled) return;
-      setMessages(loadedThread);
+      if (!isSendingRef.current) {
+        setMessages(loadedThread);
+      }
       setStudyPlan(loadedPlan);
       setThreadMeta(loadedMeta);
       setThreadHydrated(true);
@@ -306,7 +315,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         void markPersonalAgentBriefingRead().then(() => {
           if (!cancelled) {
             setThreadMeta((prev) => ({ ...prev, unreadBriefing: false }));
-            onBriefingRead?.();
+            onBriefingReadRef.current?.();
           }
         });
       }
@@ -317,20 +326,30 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [open, onBriefingRead]);
+  }, [open]);
 
   useEffect(() => {
-    if (open) {
-      void Promise.all([
-        loadPersonalAgentThread(),
-        loadStudyPlan(),
-        loadPersonalAgentMeta()
-      ]).then(([loadedThread, loadedPlan, loadedMeta]) => {
+    if (!open) return;
+    let cancelled = false;
+    void Promise.all([
+      loadPersonalAgentThread(),
+      loadStudyPlan(),
+      loadPersonalAgentMeta()
+    ]).then(([loadedThread, loadedPlan, loadedMeta]) => {
+      if (cancelled) return;
+      setStudyPlan(loadedPlan);
+      setThreadMeta(loadedMeta);
+      // 仅在非发送中且外部新增了消息（如每日简报写入）时同步线程，避免并发写回被旧快照覆写
+      if (
+        !isSendingRef.current &&
+        loadedThread.length > messagesRef.current.length
+      ) {
         setMessages(loadedThread);
-        setStudyPlan(loadedPlan);
-        setThreadMeta(loadedMeta);
-      });
-    }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [open, planRevision]);
 
   useEffect(() => {
@@ -342,7 +361,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) {
-        if (settingsOpen) {
+        if (clearConfirmOpen) {
+          setClearConfirmOpen(false);
+        } else if (settingsOpen) {
           setSettingsOpen(false);
         } else if (!isPageView) {
           onClose();
@@ -351,7 +372,13 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose, settingsOpen, isPageView]);
+  }, [open, onClose, settingsOpen, clearConfirmOpen, isPageView]);
+
+  useEffect(() => {
+    if (messages.length === 0 || settingsOpen) {
+      setClearConfirmOpen(false);
+    }
+  }, [messages.length, settingsOpen]);
 
   useEffect(() => {
     return () => {
@@ -560,6 +587,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
 
   const handleClearThread = async () => {
     if (isSending) return;
+    setClearConfirmOpen(false);
     await clearPersonalAgentThread();
     setMessages([]);
     setThreadMeta((prev) => ({
@@ -1974,10 +2002,16 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           {messages.length > 0 && !settingsOpen && (
             <button
               type="button"
+              data-personal-agent-clear-btn="true"
               title="开启新一天（仅清空对话，保留 DDL、待办、人格与长期记忆）"
-              aria-label="开启新一天"
-              onClick={() => void handleClearThread()}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink"
+              aria-label="开启新一天（清空对话）"
+              aria-expanded={clearConfirmOpen}
+              onClick={() => setClearConfirmOpen((prev) => !prev)}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                clearConfirmOpen
+                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  : 'text-muted hover:bg-surface hover:text-ink'
+              }`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -2012,6 +2046,39 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           )}
         </div>
       </div>
+
+      {/* 点击顶栏清空对话（开启新一天）时的轻量二次确认条，防止误点清空 */}
+      {clearConfirmOpen && !settingsOpen && (
+        <div
+          data-agent-clear-confirm="true"
+          role="alertdialog"
+          aria-label="确认清空对话"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/[0.08] px-4 py-2 text-xs"
+        >
+          <span className="min-w-0 flex-1 text-ink">
+            确认清空当前对话并开启新一天？（DDL、今日待办与长期记忆均保留）
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              data-agent-clear-confirm-accept="true"
+              disabled={isSending}
+              onClick={() => void handleClearThread()}
+              className="inline-flex min-h-[32px] items-center justify-center rounded-lg bg-rose-600 px-2.5 text-[11px] font-medium text-white transition-colors hover:bg-rose-700 disabled:opacity-50"
+            >
+              确认清空
+            </button>
+            <button
+              type="button"
+              data-agent-clear-confirm-cancel="true"
+              onClick={() => setClearConfirmOpen(false)}
+              className="inline-flex min-h-[32px] items-center justify-center rounded-lg border border-border bg-canvas px-2.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 主体：抽屉单列 或 全屏双栏（左 DDL/待办 + 右对话） */}
       <div

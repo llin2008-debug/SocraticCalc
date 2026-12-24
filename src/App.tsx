@@ -713,6 +713,10 @@ export default function App() {
     }
   }, [activeTab, personalAgentDrawerOpen, unreadBriefing]);
 
+  const handlePersonalAgentBriefingRead = useCallback(() => {
+    setUnreadBriefing(false);
+  }, []);
+
   const handleTogglePersonalAgentDrawer = useCallback(() => {
     if (activeTab === 'agent') {
       const targetTab =
@@ -1193,7 +1197,7 @@ export default function App() {
                 bridge={personalAgentBridge}
                 planRevision={combinedAuxRevision}
                 onProfileChange={setPersonalAgentProfile}
-                onBriefingRead={() => setUnreadBriefing(false)}
+                onBriefingRead={handlePersonalAgentBriefingRead}
                 onToggleExpanded={() => {
                   const targetTab =
                     lastNonAgentTabRef.current === 'agent'
@@ -1465,7 +1469,7 @@ export default function App() {
                 bridge={personalAgentBridge}
                 planRevision={combinedAuxRevision}
                 onProfileChange={setPersonalAgentProfile}
-                onBriefingRead={() => setUnreadBriefing(false)}
+                onBriefingRead={handlePersonalAgentBriefingRead}
                 onToggleExpanded={() => {
                   setPersonalAgentDrawerOpen(false);
                   setActiveTab('agent');
