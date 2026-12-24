@@ -340,17 +340,43 @@ export async function reviewFlashcard(
 
 export async function deleteFlashcard(id: string): Promise<void> {
   if (!id) return;
+  await deleteFlashcards([id]);
+}
+
+/**
+ * 批量删除抽认卡（Dexie bulkDelete + localStorage 兜底），返回实际删除数量。
+ */
+export async function deleteFlashcards(ids: string[]): Promise<number> {
+  const uniqueIds = Array.from(
+    new Set(
+      ids
+        .filter((id): id is string => typeof id === 'string')
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  );
+  if (uniqueIds.length === 0) return 0;
+
   const ready = await ensureDexieReady();
   if (!ready.ok || ready.fallbackToLocalStorage) {
-    const nextList = readFallbackCards().filter((c) => c.id !== id);
+    const idSet = new Set(uniqueIds);
+    const existing = readFallbackCards();
+    const nextList = existing.filter((c) => !idSet.has(c.id));
     writeFallbackCards(nextList);
-    return;
+    return existing.length - nextList.length;
   }
 
-  await db.pluginData.delete([
+  const existing = await listFlashcards();
+  const existingIdSet = new Set(existing.map((c) => c.id));
+  const matchedIds = uniqueIds.filter((id) => existingIdSet.has(id));
+  if (matchedIds.length === 0) return 0;
+
+  const keys: Array<[string, string]> = matchedIds.map((id) => [
     FLASHCARD_PLUGIN_ID,
     `${FLASHCARD_KEY_PREFIX}${id}`
   ]);
+  await db.pluginData.bulkDelete(keys);
+  return matchedIds.length;
 }
 
 export async function updateFlashcardSubject(

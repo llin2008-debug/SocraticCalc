@@ -36,6 +36,7 @@ import type { StudioSubTab } from './components/studio/CreatorStudioView';
 import { NewSubjectModal } from './components/subjects/NewSubjectModal';
 import { useChatSessions } from './hooks/useChatSessions';
 import { useMobileBackGuard } from './hooks/useMobileBackGuard';
+import { blurActiveElement } from './lib/ui/mobileFocusGuard';
 import {
   ensureDemoExamSet,
   listExamSetsWithStats
@@ -550,6 +551,7 @@ export default function App() {
       setActiveSessionId(sessionId);
       setActiveTab('chat');
       setMobileSidebarOpen(false);
+      blurActiveElement();
     },
     [activeSessionId, setActiveSessionId]
   );
@@ -626,6 +628,18 @@ export default function App() {
         syncProfile
       );
   }, []);
+
+  useEffect(() => {
+    // 切换主 Tab / 视图或开关顶层弹层时收起残留焦点，避免移动端软键盘反复顶起
+    blurActiveElement();
+  }, [
+    activeTab,
+    mobileSidebarOpen,
+    personalAgentDrawerOpen,
+    settingsOpen,
+    personalizationOpen,
+    newSubjectOpen
+  ]);
 
   useEffect(() => {
     if (activeTab !== 'agent') {

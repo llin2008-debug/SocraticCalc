@@ -10,6 +10,7 @@ import {
   createFlashcards,
   refineFlashcardWithAi
 } from '../../lib/plugins/flashcardService';
+import { focusElementIfDesktop } from '../../lib/ui/mobileFocusGuard';
 import type { FlashcardItem } from '../../types/flashcard';
 import type { SubjectType } from '../../types/rag';
 import type { ModelConfig } from '../../types/settings';
@@ -128,8 +129,12 @@ export const FlashcardCreateModal: React.FC<FlashcardCreateModalProps> = ({
     window.requestAnimationFrame(() => {
       const target = isFront ? frontRef.current : backRef.current;
       if (!target) return;
-      target.focus({ preventScroll: true });
-      target.setSelectionRange(nextSelectionStart, nextSelectionEnd);
+      if (
+        document.activeElement === target ||
+        focusElementIfDesktop(target, { preventScroll: true })
+      ) {
+        target.setSelectionRange(nextSelectionStart, nextSelectionEnd);
+      }
     });
   };
 

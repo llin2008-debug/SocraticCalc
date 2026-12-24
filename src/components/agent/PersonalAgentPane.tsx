@@ -7,12 +7,15 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ListTodo,
   Loader2,
   Maximize2,
   Minimize2,
   Plus,
   RotateCcw,
+  ShieldAlert,
   Shrink,
   SlidersHorizontal,
   Sparkles,
@@ -26,15 +29,30 @@ import {
   preparePersonalAgentContext
 } from '../../lib/agent/personalAgentContext';
 import {
+  buildPendingActionsSummary,
+  collectPendingConfirmActions,
+  confirmPendingActionEntries,
+  dismissPendingActionEntries,
+  formatConfirmActionShortLabel,
+  type PendingConfirmEntry
+} from '../../lib/agent/personalAgentPendingActions';
+import {
+  loadPersonalAgentFullAuto,
+  PERSONAL_AGENT_FULL_AUTO_CHANGE_EVENT,
   PERSONAL_AGENT_PRESETS,
+  savePersonalAgentFullAuto,
   savePersonalAgentProfile
 } from '../../lib/agent/personalAgentProfile';
 import { runPersonalAgentTurn } from '../../lib/agent/personalAgentRunner';
 import {
-  executePersonalAgentConfirm,
   executePersonalAgentUndo,
   type PersonalAgentHostBridge
 } from '../../lib/agent/personalAgentTools';
+import {
+  focusElementIfDesktop,
+  getDefaultAgentPlanExpanded,
+  MOBILE_TOUCH_BREAKPOINT_PX
+} from '../../lib/ui/mobileFocusGuard';
 import {
   addDaysToDateKey,
   carryOverUnfinishedTodos,
@@ -190,6 +208,16 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const [profileSavedTip, setProfileSavedTip] = useState(false);
   const [notifyHint, setNotifyHint] = useState('');
   const [compactTip, setCompactTip] = useState('');
+  // 移动端 (< 768px) 默认折叠 DDL / 今日待办面板，桌面端默认展开
+  const [planPanelExpanded, setPlanPanelExpanded] = useState<boolean>(() =>
+    getDefaultAgentPlanExpanded()
+  );
+  // 完全权限模式（自动确认 L3 高危操作，默认关闭，独立 localStorage 持久化）
+  const [fullAutoMode, setFullAutoMode] = useState<boolean>(() =>
+    loadPersonalAgentFullAuto()
+  );
+  const [pendingBarExpanded, setPendingBarExpanded] = useState(false);
+  const [busyPendingAction, setBusyPendingAction] = useState(false);
 
   // 全屏工作台左侧手动快捷新增 DDL / 待办表单状态
   const [newDdlOpen, setNewDdlOpen] = useState(false);
@@ -209,6 +237,48 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   useEffect(() => {
     setProfileDraft(profile);
   }, [profile]);
+
+  useEffect(() => {
+    const syncFullAuto = () => setFullAutoMode(loadPersonalAgentFullAuto());
+    window.addEventListener(PERSONAL_AGENT_FULL_AUTO_CHANGE_EVENT, syncFullAuto);
+    return () =>
+      window.removeEventListener(
+        PERSONAL_AGENT_FULL_AUTO_CHANGE_EVENT,
+        syncFullAuto
+      );
+  }, []);
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    ) {
+      return;
+    }
+    const mql = window.matchMedia(
+      `(min-width: ${MOBILE_TOUCH_BREAKPOINT_PX}px)`
+    );
+    const handleChange = (event: MediaQueryListEvent) => {
+      setPlanPanelExpanded(event.matches);
+    };
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handleChange);
+    } else if (typeof mql.addListener === 'function') {
+      mql.addListener(handleChange);
+    }
+    return () => {
+      if (typeof mql.removeEventListener === 'function') {
+        mql.removeEventListener('change', handleChange);
+      } else if (typeof mql.removeListener === 'function') {
+        mql.removeListener(handleChange);
+      }
+    };
+  }, []);
+
+  const handleToggleFullAuto = useCallback((next: boolean) => {
+    const saved = savePersonalAgentFullAuto(next);
+    setFullAutoMode(saved);
+  }, []);
 
   const refreshPlan = useCallback(async () => {
     const [loadedPlan, loadedMeta] = await Promise.all([
@@ -242,7 +312,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       }
     });
     window.requestAnimationFrame(() => {
-      inputRef.current?.focus({ preventScroll: true });
+      focusElementIfDesktop(inputRef.current, { preventScroll: true });
     });
     return () => {
       cancelled = true;
@@ -301,6 +371,20 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     () => todayTodos.filter((t) => !t.completed).length,
     [todayTodos]
   );
+  const pendingConfirmEntries = useMemo(
+    () => collectPendingConfirmActions(messages),
+    [messages]
+  );
+  const pendingActionsSummary = useMemo(
+    () => buildPendingActionsSummary(pendingConfirmEntries),
+    [pendingConfirmEntries]
+  );
+
+  useEffect(() => {
+    if (pendingConfirmEntries.length <= 1 && pendingBarExpanded) {
+      setPendingBarExpanded(false);
+    }
+  }, [pendingBarExpanded, pendingConfirmEntries.length]);
 
   const persistMessages = useCallback(async (next: PersonalAgentMessage[]) => {
     setMessages(next);
@@ -338,6 +422,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           settings,
           bridge,
           signal: controller.signal,
+          fullAutoMode,
           onDelta: (acc) => setStreamText(acc),
           onEventsUpdate: (evs) => setStreamEvents(evs)
         });
@@ -377,7 +462,17 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         setStreamEvents([]);
       }
     },
-    [bridge, inputText, isSending, messages, persistMessages, profile, refreshPlan, settings]
+    [
+      bridge,
+      fullAutoMode,
+      inputText,
+      isSending,
+      messages,
+      persistMessages,
+      profile,
+      refreshPlan,
+      settings
+    ]
   );
 
   const updateEventInMessages = useCallback(
@@ -412,30 +507,55 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     await refreshPlan();
   };
 
+  const handleConfirmEntries = useCallback(
+    async (entries: ReadonlyArray<PendingConfirmEntry>) => {
+      if (entries.length === 0 || busyPendingAction) return;
+      setBusyPendingAction(true);
+      try {
+        const res = await confirmPendingActionEntries({
+          entries,
+          messages,
+          bridge
+        });
+        await persistMessages(res.nextMessages);
+        await refreshPlan();
+      } finally {
+        setBusyPendingAction(false);
+      }
+    },
+    [bridge, busyPendingAction, messages, persistMessages, refreshPlan]
+  );
+
+  const handleDismissEntries = useCallback(
+    async (entries: ReadonlyArray<PendingConfirmEntry>) => {
+      if (entries.length === 0 || busyPendingAction) return;
+      const nextMessages = dismissPendingActionEntries({
+        entries,
+        messages
+      });
+      await persistMessages(nextMessages);
+    },
+    [busyPendingAction, messages, persistMessages]
+  );
+
   const handleConfirmEvent = async (
     msgId: string,
     ev: PersonalAgentToolEvent
   ) => {
     if (!ev.confirm || ev.status !== 'awaiting_confirm') return;
-    const note = await executePersonalAgentConfirm(ev.confirm, bridge);
-    await updateEventInMessages(msgId, ev.id, (prev) => ({
-      ...prev,
-      status: 'confirmed',
-      summary: note
-    }));
-    await refreshPlan();
+    await handleConfirmEntries([
+      { msgId, eventId: ev.id, event: ev, confirm: ev.confirm }
+    ]);
   };
 
   const handleDismissConfirm = async (
     msgId: string,
     ev: PersonalAgentToolEvent
   ) => {
-    if (ev.status !== 'awaiting_confirm') return;
-    await updateEventInMessages(msgId, ev.id, (prev) => ({
-      ...prev,
-      status: 'dismissed',
-      summary: '已取消该高危操作'
-    }));
+    if (!ev.confirm || ev.status !== 'awaiting_confirm') return;
+    await handleDismissEntries([
+      { msgId, eventId: ev.id, event: ev, confirm: ev.confirm }
+    ]);
   };
 
   const handleClearThread = async () => {
@@ -653,12 +773,31 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                       ))}
                     </ul>
                   )}
+                  {ev.confirm.kind === 'delete_mistakes' && (
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-ink/85">
+                      {ev.confirm.mistakeTopics.slice(0, 5).map((t, i) => (
+                        <li key={i} className="truncate">
+                          {t}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {ev.confirm.kind === 'delete_flashcards' && (
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-ink/85">
+                      {ev.confirm.flashcardFronts.slice(0, 5).map((t, i) => (
+                        <li key={i} className="truncate">
+                          {t}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   <div className="flex flex-wrap items-center gap-2 pt-1.5">
                     <button
                       type="button"
                       data-agent-confirm-accept="true"
+                      disabled={busyPendingAction}
                       onClick={() => void handleConfirmEvent(msgId, ev)}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-white shadow-sm transition-colors ${
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-white shadow-sm transition-colors disabled:opacity-50 ${
                         ev.confirm.kind === 'trigger_study_guide'
                           ? 'sc-btn-primary'
                           : 'bg-rose-600 hover:bg-rose-700'
@@ -674,8 +813,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                     <button
                       type="button"
                       data-agent-confirm-dismiss="true"
+                      disabled={busyPendingAction}
                       onClick={() => void handleDismissConfirm(msgId, ev)}
-                      className="rounded-lg px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+                      className="rounded-lg px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
                     >
                       取消
                     </button>
@@ -701,6 +841,14 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                 <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--success)]" />
               )}
               <span className="truncate font-medium">{ev.label}</span>
+              {ev.autoExecuted && (
+                <span
+                  data-agent-auto-executed-badge="true"
+                  className="shrink-0 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300"
+                >
+                  已自动执行
+                </span>
+              )}
               <span className="truncate text-muted">· {ev.summary}</span>
             </span>
 
@@ -742,7 +890,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const renderPlanSidebar = () => (
     <aside
       data-personal-agent-plan-column="true"
-      className="flex max-h-[38%] min-h-0 flex-col gap-5 overflow-y-auto border-b border-ink/[0.06] bg-surface/25 p-4 lg:max-h-none lg:w-[340px] lg:shrink-0 lg:border-b-0 lg:border-r"
+      className="flex max-h-[42vh] min-h-0 flex-col gap-5 overflow-y-auto border-b border-ink/[0.06] bg-surface/25 p-4 lg:max-h-none lg:w-[340px] lg:shrink-0 lg:border-b-0 lg:border-r"
     >
       {/* DDL 倒计时板块 */}
       <section className="space-y-2.5">
@@ -1262,9 +1410,55 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         )}
       </div>
 
+      {/* 高危操作权限（完全权限开关，默认关闭，即时持久化至 localStorage） */}
+      <div
+        data-agent-permission-section="true"
+        className="space-y-2 border-t border-ink/[0.06] pt-3"
+      >
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink">
+          <ShieldAlert className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+          <span>高危操作权限</span>
+        </div>
+
+        <label
+          className={`flex cursor-pointer items-start justify-between gap-3 rounded-xl px-3 py-2.5 transition-colors ${
+            fullAutoMode
+              ? 'border border-amber-500/40 bg-amber-500/[0.09]'
+              : 'bg-surface/50'
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="font-medium text-ink">
+              完全权限（自动确认删除等高危操作）
+            </p>
+            <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
+              默认关闭；开启后删除会话/错题/抽认卡等操作将不再弹窗确认
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            data-agent-full-auto-toggle="true"
+            checked={fullAutoMode}
+            onChange={(e) => handleToggleFullAuto(e.target.checked)}
+            className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-amber-600"
+          />
+        </label>
+
+        {fullAutoMode && (
+          <p
+            data-agent-full-auto-warning="true"
+            className="rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-2.5 py-1.5 text-[11px] font-medium leading-relaxed text-amber-800 dark:text-amber-300"
+          >
+            已开启完全权限：开启后删除会话/错题/抽认卡等操作将不再弹窗确认，可随时在顶部点击「完全权限」徽标一键关闭。
+          </p>
+        )}
+      </div>
+
       <div className="flex items-center justify-between border-t border-ink/[0.06] pt-3">
         <span className="text-[11px] text-muted">
-          L3 删数据确认与密钥隔离恒生效
+          {fullAutoMode
+            ? '完全权限已开启（L3 自动执行）· 密钥隔离恒生效'
+            : 'L3 删数据确认与密钥隔离恒生效'}
         </span>
         <button
           type="button"
@@ -1457,6 +1651,174 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
             )}
           </div>
 
+          {/* 底部待确认操作栏（完全权限关闭且存在未处理 L3 项时固定展示在输入框正上方） */}
+          {!fullAutoMode && pendingConfirmEntries.length > 0 && (
+            <div
+              data-agent-pending-bar="true"
+              role="region"
+              aria-label="待确认高危操作栏"
+              className="mx-3.5 mb-2 shrink-0 rounded-2xl border border-amber-500/40 bg-amber-500/[0.09] px-3 py-2.5 shadow-sm"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <p
+                    data-agent-pending-summary="true"
+                    className="min-w-0 text-xs font-semibold leading-5 text-ink"
+                  >
+                    {pendingActionsSummary}
+                  </p>
+                </div>
+
+                {pendingConfirmEntries.length > 1 && (
+                  <button
+                    type="button"
+                    data-pending-bar-expand="true"
+                    aria-expanded={pendingBarExpanded}
+                    onClick={() => setPendingBarExpanded((prev) => !prev)}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+                  >
+                    <span>
+                      {pendingBarExpanded
+                        ? '收起'
+                        : `逐项 (${pendingConfirmEntries.length})`}
+                    </span>
+                    {pendingBarExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {pendingConfirmEntries.length > 1 && pendingBarExpanded && (
+                <div className="mt-2 max-h-[26vh] space-y-1.5 overflow-y-auto border-t border-amber-500/20 pt-2">
+                  {pendingConfirmEntries.map((entry) => {
+                    const isGuide = entry.confirm.kind === 'trigger_study_guide';
+                    return (
+                      <div
+                        key={`${entry.msgId}::${entry.eventId}`}
+                        data-pending-bar-item={entry.confirm.kind}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-canvas/90 px-2.5 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-ink">
+                            {formatConfirmActionShortLabel(entry.confirm)}
+                          </p>
+                          <p className="truncate text-[11px] text-muted">
+                            {entry.confirm.summary}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={busyPendingAction}
+                            onClick={() => void handleConfirmEntries([entry])}
+                            className={`inline-flex min-h-[36px] items-center justify-center rounded-lg px-2.5 text-xs font-medium text-white transition-colors disabled:opacity-50 ${
+                              isGuide
+                                ? 'sc-btn-primary'
+                                : 'bg-rose-600 hover:bg-rose-700'
+                            }`}
+                          >
+                            确认
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyPendingAction}
+                            onClick={() => void handleDismissEntries([entry])}
+                            className="inline-flex min-h-[36px] items-center justify-center rounded-lg border border-border bg-canvas px-2.5 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="mt-2.5 flex items-center gap-2">
+                {pendingConfirmEntries.length === 1 ? (
+                  <>
+                    <button
+                      type="button"
+                      data-pending-bar-confirm="true"
+                      disabled={busyPendingAction}
+                      onClick={() =>
+                        void handleConfirmEntries(pendingConfirmEntries)
+                      }
+                      className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-50 ${
+                        pendingConfirmEntries[0].confirm.kind ===
+                        'trigger_study_guide'
+                          ? 'sc-btn-primary'
+                          : 'bg-rose-600 hover:bg-rose-700'
+                      }`}
+                    >
+                      {busyPendingAction ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" />
+                      )}
+                      <span>{busyPendingAction ? '执行中…' : '确认执行'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-pending-bar-dismiss="true"
+                      disabled={busyPendingAction}
+                      onClick={() =>
+                        void handleDismissEntries(pendingConfirmEntries)
+                      }
+                      className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl border border-border bg-canvas px-4 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
+                    >
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      data-pending-bar-confirm-all="true"
+                      disabled={busyPendingAction}
+                      onClick={() =>
+                        void handleConfirmEntries(pendingConfirmEntries)
+                      }
+                      className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-50 ${
+                        pendingConfirmEntries.every(
+                          (e) => e.confirm.kind === 'trigger_study_guide'
+                        )
+                          ? 'sc-btn-primary'
+                          : 'bg-rose-600 hover:bg-rose-700'
+                      }`}
+                    >
+                      {busyPendingAction ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {busyPendingAction
+                          ? '正在执行…'
+                          : `全部确认执行 (${pendingConfirmEntries.length})`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-pending-bar-dismiss-all="true"
+                      disabled={busyPendingAction}
+                      onClick={() =>
+                        void handleDismissEntries(pendingConfirmEntries)
+                      }
+                      className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl border border-border bg-canvas px-3.5 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
+                    >
+                      全部取消
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* 底部极简悬浮输入框 */}
           <div className="safe-bottom shrink-0 px-3.5 pb-3 pt-1">
             <div className="sc-composer-elevated flex items-end gap-2 rounded-2xl border border-border bg-canvas px-3 py-2 focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/10">
@@ -1541,17 +1903,55 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                   {profile.name}
                 </h2>
               )}
+              {fullAutoMode && (
+                <button
+                  type="button"
+                  data-agent-full-auto-badge="true"
+                  onClick={() => handleToggleFullAuto(false)}
+                  title="完全权限已开启（自动确认 L3），点击立即关闭"
+                  aria-label="完全权限已开启，点击关闭"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[10px] font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
+                >
+                  <ShieldAlert className="h-3 w-3" />
+                  <span>完全权限</span>
+                  <X className="h-2.5 w-2.5 opacity-75" />
+                </button>
+              )}
               {profileSavedTip && (
                 <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success)]">
                   已保存
                 </span>
               )}
             </div>
-            <p className="truncate text-xs text-muted">
-              {isPageView
-                ? `个人学习管家 · ${activeDeadlines.length} 个进行中 DDL · 今日待办 ${todayTodos.length - pendingTodoCount}/${todayTodos.length} · Ctrl+K 可呼出右侧抽屉`
-                : '个人学习管家 · Ctrl+K 随时呼出抽屉'}
-            </p>
+            {effectiveExpanded ? (
+              <div className="flex items-center gap-2 text-xs text-muted">
+                <button
+                  type="button"
+                  data-agent-plan-toggle="true"
+                  aria-expanded={planPanelExpanded}
+                  onClick={() => setPlanPanelExpanded((prev) => !prev)}
+                  className="inline-flex min-w-0 items-center gap-1 rounded-lg px-1.5 py-0.5 -ml-1.5 text-left text-xs text-muted transition-colors hover:bg-surface hover:text-ink"
+                >
+                  <span className="hidden sm:inline">个人学习管家 · </span>
+                  <span className="tabular-nums truncate">
+                    {activeDeadlines.length} 个进行中 DDL · 今日待办{' '}
+                    {todayTodos.length - pendingTodoCount}/{todayTodos.length}
+                  </span>
+                  {planPanelExpanded ? (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  )}
+                </button>
+                <span className="hidden shrink-0 text-[11px] opacity-75 lg:inline">
+                  · Ctrl+K 可呼出右侧抽屉
+                </span>
+              </div>
+            ) : (
+              <p className="truncate text-xs text-muted">
+                个人学习管家 · Ctrl+K 随时呼出抽屉
+              </p>
+            )}
           </div>
         </div>
 
@@ -1619,7 +2019,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           effectiveExpanded ? 'flex-col lg:flex-row' : 'flex-col'
         }`}
       >
-        {effectiveExpanded && renderPlanSidebar()}
+        {effectiveExpanded && planPanelExpanded && renderPlanSidebar()}
         {innerChatColumn}
       </div>
     </div>

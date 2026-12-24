@@ -1,5 +1,5 @@
 /**
- * 个人学习管家 Agent 的 6 个聚合受控工具（覆盖 L1 只读 / L2 温和操控+一键撤销 / L3 高危确认卡）
+ * 个人学习管家 Agent 的 7 个受控工具（覆盖 L1 只读 / L2 温和操控+一键撤销 / L3 高危确认卡或完全权限自动执行）
  * - 直接复用既有错题、抽认卡、长期记忆、主题与会话接口，避免逻辑双轨冗余
  * - 绝对安全红线：不接触、不返回、不修改任何 API Key
  */
@@ -37,8 +37,9 @@ import {
 } from '../db/studyPlanRepo';
 import {
   createFlashcards,
-  deleteFlashcard,
-  listDueFlashcards
+  deleteFlashcards,
+  listDueFlashcards,
+  listFlashcards
 } from '../plugins/flashcardService';
 import { resolveSubjectMeta } from '../subjects/subjectStorage';
 import { BUILTIN_THEME_PRESETS } from '../theme/appearanceStorage';
@@ -212,13 +213,29 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'manage_flashcards_and_memory',
       description:
-        'L1/L2 抽认卡与长期记忆：查询到期抽认卡、新建复习抽认卡（支持撤销）、查询或记录长期学情记忆（支持撤销）。',
+        'L1/L2 抽认卡与长期记忆：查询全部抽认卡明细(list_flashcards，返回 id、正面题干、状态、到期时间)、查询到期抽认卡(list_due_flashcards)、新建复习抽认卡(create_flashcards，支持撤销)、查询或记录长期学情记忆(list_memories / save_memory，支持撤销)。',
       parameters: {
         type: 'object',
         properties: {
           action: {
             type: 'string',
-            enum: ['list_due_flashcards', 'create_flashcards', 'list_memories', 'save_memory']
+            enum: [
+              'list_flashcards',
+              'list_due_flashcards',
+              'create_flashcards',
+              'list_memories',
+              'save_memory'
+            ]
+          },
+          status: {
+            type: 'string',
+            enum: ['all', 'due', 'scheduled'],
+            description: '仅 list_flashcards 使用：筛选全部(all) / 已到期(due) / 已排期未到期(scheduled)，默认 all'
+          },
+          subject: {
+            type: 'string',
+            enum: ['all', 'calculus', 'linalg'],
+            description: '仅 list_flashcards 使用：按学科筛选，默认 all'
           },
           cards: {
             type: 'array',
@@ -247,6 +264,25 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
           }
         },
         required: ['action']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_flashcards',
+      description:
+        'L3 高危操作：按抽认卡 ID 列表批量删除本地抽认卡（调用前请先用 manage_flashcards_and_memory 的 list_flashcards 或 list_due_flashcards 核对 id）。默认弹出确认操作等待用户确认，开启「完全权限」模式时直接自动删除并同步刷新抽认卡 UI。',
+      parameters: {
+        type: 'object',
+        properties: {
+          ids: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '要删除的抽认卡 ID 列表'
+          }
+        },
+        required: ['ids']
       }
     }
   },
@@ -346,18 +382,108 @@ function resolveTargetSessions(
   return [];
 }
 
+export interface ExecutePersonalToolOptions {
+  /** 完全权限模式：开启后收到 L3 高危工具调用直接自动执行，不弹确认卡 */
+  fullAutoMode?: boolean;
+}
+
 export interface ExecutePersonalToolResult {
   toolMessageContent: string;
   event: PersonalAgentToolEvent;
 }
 
+function formatFlashcardDetailItem(
+  c: Awaited<ReturnType<typeof listFlashcards>>[number],
+  nowMs: number
+) {
+  const dueMs = new Date(c.dueAt).getTime();
+  const isDue = Number.isNaN(dueMs) || dueMs <= nowMs;
+  return {
+    id: c.id,
+    front: c.front.slice(0, 120),
+    status: isDue ? ('due' as const) : ('scheduled' as const),
+    statusLabel: isDue ? '待复习' : '已排期',
+    dueAt: c.dueAt,
+    deck: c.deck,
+    subject: c.subject,
+    intervalDays: c.intervalDays,
+    tags: c.tags
+  };
+}
+
+async function finalizeL3ToolAction(params: {
+  eventIdPrefix: string;
+  toolName: string;
+  confirmLabel: string;
+  autoLabel: string;
+  confirm: PersonalAgentConfirmAction;
+  bridge: PersonalAgentHostBridge;
+  fullAutoMode?: boolean;
+  awaitingMessage: string;
+  extraToolPayload?: Record<string, unknown>;
+}): Promise<ExecutePersonalToolResult> {
+  const {
+    eventIdPrefix,
+    toolName,
+    confirmLabel,
+    autoLabel,
+    confirm,
+    bridge,
+    fullAutoMode = false,
+    awaitingMessage,
+    extraToolPayload = {}
+  } = params;
+
+  if (fullAutoMode) {
+    const note = await executePersonalAgentConfirm(confirm, bridge);
+    return {
+      toolMessageContent: JSON.stringify({
+        ok: true,
+        status: 'auto_executed',
+        autoExecuted: true,
+        message: `完全权限已开启，已自动执行：${note}`,
+        ...extraToolPayload
+      }),
+      event: {
+        id: makeEventId(eventIdPrefix),
+        toolName,
+        level: 'L3',
+        label: autoLabel,
+        status: 'confirmed',
+        summary: note,
+        autoExecuted: true
+      }
+    };
+  }
+
+  return {
+    toolMessageContent: JSON.stringify({
+      ok: true,
+      status: 'awaiting_user_confirmation',
+      message: awaitingMessage,
+      ...extraToolPayload
+    }),
+    event: {
+      id: makeEventId(eventIdPrefix),
+      toolName,
+      level: 'L3',
+      label: confirmLabel,
+      status: 'awaiting_confirm',
+      summary: confirm.summary,
+      confirm
+    }
+  };
+}
+
 export async function executePersonalAgentTool(
   toolName: string,
   rawArgs: string,
-  bridge: PersonalAgentHostBridge
+  bridge: PersonalAgentHostBridge,
+  options?: ExecutePersonalToolOptions
 ): Promise<ExecutePersonalToolResult> {
   const args = safeParseArgs(rawArgs);
   const todayKey = getLocalDateKey();
+  const fullAutoMode = Boolean(options?.fullAutoMode);
 
   try {
     // 1. L1 全局只读感知
@@ -490,34 +616,31 @@ export async function executePersonalAgentTool(
         };
       }
 
-      // L3 高危：删除会话必须走确认卡片，绝不静默删除
+      // L3 高危：默认弹出确认卡片，开启完全权限后直接自动删除
       if (action === 'delete') {
         const sessionIds = targets.map((s) => s.id);
         const sessionTitles = targets.map((s) => s.title);
         const summary = `待确认删除 ${targets.length} 条会话：${sessionTitles.slice(0, 3).join('、')}${targets.length > 3 ? '…' : ''}`;
-        return {
-          toolMessageContent: JSON.stringify({
-            ok: true,
-            status: 'awaiting_user_confirmation',
-            message: '已向用户展示删除确认卡片，请提示用户点击「确认删除」后生效。',
+        return finalizeL3ToolAction({
+          eventIdPrefix: 'sess_del',
+          toolName,
+          confirmLabel: `确认删除 ${targets.length} 条会话`,
+          autoLabel: `删除 ${targets.length} 条会话`,
+          confirm: {
+            kind: 'delete_sessions',
+            summary,
+            sessionIds,
+            sessionTitles
+          },
+          bridge,
+          fullAutoMode,
+          awaitingMessage:
+            '已向用户展示删除确认操作，请提示用户点击底部待确认栏或确认卡片中的「确认执行」后生效。',
+          extraToolPayload: {
             sessionCount: targets.length,
             sessionTitles
-          }),
-          event: {
-            id: makeEventId('sess_del'),
-            toolName,
-            level: 'L3',
-            label: `确认删除 ${targets.length} 条会话`,
-            status: 'awaiting_confirm',
-            summary,
-            confirm: {
-              kind: 'delete_sessions',
-              summary,
-              sessionIds,
-              sessionTitles
-            }
           }
-        };
+        });
       }
 
       // L2 温和变更：记录精确撤销快照
@@ -848,27 +971,22 @@ export async function executePersonalAgentTool(
         const sizeLabel =
           size === 'compact' ? '精简速览版' : size === 'intensive' ? '强化刷题版' : '标准复盘版';
         const summary = `前往「学案工坊」并生成「${sizeLabel}」可打印 HTML 学案`;
-        return {
-          toolMessageContent: JSON.stringify({
-            ok: true,
-            status: 'awaiting_user_confirmation',
-            message: '已生成学案触发确认卡片，用户点击确认后将跳转学案工坊并开始生成。'
-          }),
-          event: {
-            id: makeEventId('guide'),
-            toolName,
-            level: 'L3',
-            label: `确认生成「${sizeLabel}」学案`,
-            status: 'awaiting_confirm',
+        return finalizeL3ToolAction({
+          eventIdPrefix: 'guide',
+          toolName,
+          confirmLabel: `确认生成「${sizeLabel}」学案`,
+          autoLabel: `生成「${sizeLabel}」学案`,
+          confirm: {
+            kind: 'trigger_study_guide',
             summary,
-            confirm: {
-              kind: 'trigger_study_guide',
-              summary,
-              size,
-              subjectFilter
-            }
-          }
-        };
+            size,
+            subjectFilter
+          },
+          bridge,
+          fullAutoMode,
+          awaitingMessage:
+            '已生成学案触发确认操作，用户点击确认后将跳转学案工坊并开始生成。'
+        });
       }
 
       const rawIds = Array.isArray(args.mistakeIds)
@@ -915,44 +1033,74 @@ export async function executePersonalAgentTool(
 
       if (action === 'delete') {
         const summary = `待确认删除 ${targets.length} 道错题：${targets.slice(0, 2).map((m) => m.topic).join('、')}${targets.length > 2 ? '…' : ''}`;
-        return {
-          toolMessageContent: JSON.stringify({
-            ok: true,
-            status: 'awaiting_user_confirmation',
-            message: '已向用户展示错题删除确认卡片，请提示用户点击确认后生效。'
-          }),
-          event: {
-            id: makeEventId('mis_del'),
-            toolName,
-            level: 'L3',
-            label: `确认删除 ${targets.length} 道错题`,
-            status: 'awaiting_confirm',
+        return finalizeL3ToolAction({
+          eventIdPrefix: 'mis_del',
+          toolName,
+          confirmLabel: `确认删除 ${targets.length} 道错题`,
+          autoLabel: `删除 ${targets.length} 道错题`,
+          confirm: {
+            kind: 'delete_mistakes',
             summary,
-            confirm: {
-              kind: 'delete_mistakes',
-              summary,
-              mistakeIds: targets.map((m) => m.id),
-              mistakeTopics: targets.map((m) => m.topic)
-            }
+            mistakeIds: targets.map((m) => m.id),
+            mistakeTopics: targets.map((m) => m.topic)
+          },
+          bridge,
+          fullAutoMode,
+          awaitingMessage:
+            '已向用户展示错题删除确认操作，请提示用户点击确认后生效。',
+          extraToolPayload: {
+            mistakeCount: targets.length
           }
-        };
+        });
       }
     }
 
     // 5. L1/L2 抽认卡与长期记忆（直接复用底层服务）
     if (toolName === 'manage_flashcards_and_memory') {
       const action = String(args.action || '');
+      if (action === 'list_flashcards') {
+        const nowMs = Date.now();
+        const all = await listFlashcards();
+        const subjFilter =
+          args.subject === 'calculus' || args.subject === 'linalg'
+            ? args.subject
+            : 'all';
+        const statusFilter =
+          args.status === 'due' || args.status === 'scheduled'
+            ? args.status
+            : 'all';
+        const detailed = all
+          .filter((c) => (subjFilter === 'all' ? true : c.subject === subjFilter))
+          .map((c) => formatFlashcardDetailItem(c, nowMs))
+          .filter((item) =>
+            statusFilter === 'all' ? true : item.status === statusFilter
+          );
+        const dueCount = detailed.filter((c) => c.status === 'due').length;
+        return {
+          toolMessageContent: JSON.stringify({
+            total: detailed.length,
+            dueCount,
+            cards: detailed.slice(0, 30)
+          }),
+          event: {
+            id: makeEventId('fc'),
+            toolName,
+            level: 'L1',
+            label: '查询抽认卡明细',
+            status: 'done',
+            summary: `共 ${detailed.length} 张抽认卡（待复习 ${dueCount} 张）`,
+            navigateTo: { tab: 'flashcards', label: '前往抽认卡' }
+          }
+        };
+      }
+
       if (action === 'list_due_flashcards') {
-        const due = await listDueFlashcards();
+        const nowMs = Date.now();
+        const due = await listDueFlashcards(nowMs);
         return {
           toolMessageContent: JSON.stringify({
             count: due.length,
-            cards: due.slice(0, 12).map((c) => ({
-              id: c.id,
-              deck: c.deck,
-              front: c.front.slice(0, 100),
-              tags: c.tags
-            }))
+            cards: due.slice(0, 20).map((c) => formatFlashcardDetailItem(c, nowMs))
           }),
           event: {
             id: makeEventId('fc'),
@@ -1063,6 +1211,58 @@ export async function executePersonalAgentTool(
           }
         };
       }
+    }
+
+    // 5b. L3 批量删除抽认卡（独立工具，参数 { ids: string[] }）
+    if (toolName === 'delete_flashcards') {
+      const rawIds = Array.isArray(args.ids)
+        ? Array.from(
+            new Set(
+              args.ids
+                .filter((id): id is string => typeof id === 'string')
+                .map((id) => id.trim())
+                .filter(Boolean)
+            )
+          )
+        : [];
+      if (rawIds.length === 0) {
+        throw new Error('缺少要删除的抽认卡 ids 列表');
+      }
+      const allCards = await listFlashcards();
+      const targetSet = new Set(rawIds);
+      const targets = allCards.filter((c) => targetSet.has(c.id));
+      if (targets.length === 0) {
+        throw new Error('未匹配到指定抽认卡 ID，请先调用 list_flashcards 查询核对');
+      }
+      const flashcardIds = targets.map((c) => c.id);
+      const flashcardFronts = targets.map((c) =>
+        c.front.replace(/\s+/g, ' ').trim().slice(0, 60)
+      );
+      const preview = flashcardFronts
+        .slice(0, 2)
+        .map((f) => (f.length > 24 ? `${f.slice(0, 24)}…` : f))
+        .join('、');
+      const summary = `待确认删除 ${targets.length} 张抽认卡：${preview}${targets.length > 2 ? '…' : ''}`;
+      return finalizeL3ToolAction({
+        eventIdPrefix: 'fc_del',
+        toolName,
+        confirmLabel: `确认删除 ${targets.length} 张抽认卡`,
+        autoLabel: `删除 ${targets.length} 张抽认卡`,
+        confirm: {
+          kind: 'delete_flashcards',
+          summary,
+          flashcardIds,
+          flashcardFronts
+        },
+        bridge,
+        fullAutoMode,
+        awaitingMessage:
+          '已向用户展示抽认卡删除确认操作，请提示用户点击确认后生效。',
+        extraToolPayload: {
+          flashcardCount: targets.length,
+          flashcardIds
+        }
+      });
     }
 
     // 6. L2 页面导航与主题/导师切换
@@ -1216,9 +1416,7 @@ export async function executePersonalAgentUndo(
   }
 
   if (undo.kind === 'delete_flashcards') {
-    for (const id of undo.ids) {
-      await deleteFlashcard(id);
-    }
+    await deleteFlashcards(undo.ids);
     bridge.onDataMutated();
     return;
   }
@@ -1246,6 +1444,12 @@ export async function executePersonalAgentConfirm(
     await replaceAllMistakesFromBackup(next);
     bridge.onDataMutated();
     return `已删除 ${confirm.mistakeIds.length} 道错题。`;
+  }
+
+  if (confirm.kind === 'delete_flashcards') {
+    const deletedCount = await deleteFlashcards(confirm.flashcardIds);
+    bridge.onDataMutated();
+    return `已删除 ${deletedCount || confirm.flashcardIds.length} 张抽认卡。`;
   }
 
   if (confirm.kind === 'trigger_study_guide') {

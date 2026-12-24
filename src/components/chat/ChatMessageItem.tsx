@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookMarked,
@@ -24,6 +24,7 @@ import {
 import { stripReadyForQuizTag } from '../../lib/prompts/socratic';
 import { useAssetObjectUrl } from '../../lib/db/assets';
 import { RETIRED_BUILTIN_WIDGET_IDS } from '../../lib/plugins/pluginRepo';
+import { focusElementIfDesktop } from '../../lib/ui/mobileFocusGuard';
 import type {
   AgentToolTraceEntry,
   CanvasArtifactMeta,
@@ -286,6 +287,12 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
   }) => {
     const [reasoningOpen, setReasoningOpen] = useState(false);
     const [verifyDetailsOpen, setVerifyDetailsOpen] = useState(false);
+    const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+    useEffect(() => {
+      if (!isEditing) return;
+      focusElementIfDesktop(editTextareaRef.current, { preventScroll: true });
+    }, [isEditing]);
     const resolvedImageUrl = useAssetObjectUrl(
       msg.role === 'user' ? msg.assetId : undefined,
       msg.role === 'user' ? msg.imageDataUrl : undefined
@@ -363,6 +370,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
             {isEditing ? (
               <div className="min-w-[220px] space-y-2 sm:min-w-[320px]">
                 <textarea
+                  ref={editTextareaRef}
                   value={editingDraft}
                   onChange={(e) => onChangeEditingDraft?.(e.target.value)}
                   onKeyDown={(e) => {
@@ -379,7 +387,6 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                     }
                   }}
                   rows={3}
-                  autoFocus
                   data-edit-message-textarea="true"
                   aria-label="编辑用户消息"
                   placeholder="修改提问内容后保存并重发（将截断后续旧轮次）"

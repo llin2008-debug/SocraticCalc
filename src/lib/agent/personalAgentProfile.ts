@@ -14,6 +14,13 @@ export const PERSONAL_AGENT_PROFILE_STORAGE_KEY =
 export const PERSONAL_AGENT_PROFILE_CHANGE_EVENT =
   'socraticcalc:personal-agent-profile-change';
 
+/** Personal Agent 独立「完全权限（自动确认 L3）」偏好键（默认关闭，不触碰共享冻结契约） */
+export const PERSONAL_AGENT_FULL_AUTO_STORAGE_KEY =
+  'socraticcalc_personal_agent_full_auto_v1';
+
+export const PERSONAL_AGENT_FULL_AUTO_CHANGE_EVENT =
+  'socraticcalc:personal-agent-full-auto-change';
+
 export const PERSONAL_AGENT_PRESETS: ReadonlyArray<PersonalAgentPreset> = [
   {
     id: 'secretary',
@@ -162,4 +169,29 @@ export function savePersonalAgentProfile(
     }
   }
   return clean;
+}
+
+export function loadPersonalAgentFullAuto(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(PERSONAL_AGENT_FULL_AUTO_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function savePersonalAgentFullAuto(enabled: boolean): boolean {
+  const normalized = Boolean(enabled);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(
+        PERSONAL_AGENT_FULL_AUTO_STORAGE_KEY,
+        normalized ? 'true' : 'false'
+      );
+      window.dispatchEvent(new CustomEvent(PERSONAL_AGENT_FULL_AUTO_CHANGE_EVENT));
+    } catch {
+      // 忽略局部存储异常
+    }
+  }
+  return normalized;
 }

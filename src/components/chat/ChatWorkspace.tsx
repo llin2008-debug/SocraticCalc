@@ -60,6 +60,10 @@ import {
   getQuotaLimits
 } from '../../lib/search/searchConfigStorage';
 import {
+  focusElementIfDesktop,
+  shouldAllowAutoFocus
+} from '../../lib/ui/mobileFocusGuard';
+import {
   classifySubjectStrongMatch,
   loadSubjects,
   UNCLASSIFIED_SUBJECT_ID
@@ -635,6 +639,7 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
   const textarea = document.createElement('textarea');
   textarea.value = text;
   textarea.readOnly = true;
+  textarea.setAttribute('inputmode', 'none');
   textarea.setAttribute('aria-hidden', 'true');
   textarea.style.position = 'fixed';
   textarea.style.top = '-9999px';
@@ -1223,7 +1228,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         setFailedRemedial((prev) => (prev?.sessionId === deletedId ? null : prev));
       },
       focusComposer: () => {
-        textareaRef.current?.focus({ preventScroll: true });
+        focusElementIfDesktop(textareaRef.current, { preventScroll: true });
       },
       openFormulaKeyboard: () => {
         setSymbolBarOpen(true);
@@ -2005,7 +2010,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setPendingImage(null);
       setComposerNotice('已进入创造模式会话，可补充需求后发送。');
       window.requestAnimationFrame(() => {
-        textareaRef.current?.focus({ preventScroll: true });
+        focusElementIfDesktop(textareaRef.current, { preventScroll: true });
       });
       return;
     }
@@ -3826,8 +3831,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             const target = textareaRef.current;
             if (!target) return;
             const pos = start + normalized.length;
-            target.focus({ preventScroll: true });
-            target.setSelectionRange(pos, pos);
+            if (focusElementIfDesktop(target, { preventScroll: true }) || document.activeElement === target) {
+              target.setSelectionRange(pos, pos);
+            }
           });
           return next;
         }
@@ -3846,7 +3852,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         prev ? `${prev}\n${cleaned}` : cleaned
       );
       window.requestAnimationFrame(() => {
-        textareaRef.current?.focus({ preventScroll: true });
+        focusElementIfDesktop(textareaRef.current, { preventScroll: true });
       });
       showToast('已填入输入框草稿，请核对后手动点击发送。', 'amber');
     },
@@ -3914,8 +3920,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       window.requestAnimationFrame(() => {
         const target = textareaRef.current;
         if (!target) return;
-        if (document.activeElement !== target) {
-          target.focus({ preventScroll: true });
+        const alreadyFocused = document.activeElement === target;
+        if (!alreadyFocused && !focusElementIfDesktop(target, { preventScroll: true })) {
+          return;
         }
         target.setSelectionRange(nextSelectionStart, nextSelectionEnd);
       });
@@ -3929,7 +3936,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       if (isComposingRef.current) {
         pendingSymbolTemplateRef.current = template;
         textareaRef.current?.blur();
-        textareaRef.current?.focus({ preventScroll: true });
+        if (shouldAllowAutoFocus()) {
+          textareaRef.current?.focus({ preventScroll: true });
+        }
         return;
       }
       applySymbolTemplate(template);
@@ -4076,7 +4085,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       // /search 仅填入草稿由用户补充关键词发送
       setInputText('请联网检索关于 ');
       window.requestAnimationFrame(() => {
-        textareaRef.current?.focus({ preventScroll: true });
+        focusElementIfDesktop(textareaRef.current, { preventScroll: true });
       });
     },
     [handlePickAgentDemo, onOpenPluginManager, onOpenStudio]
@@ -4615,7 +4624,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   window.requestAnimationFrame(() => {
                     const el = textareaRef.current;
                     if (!el) return;
-                    el.focus({ preventScroll: true });
+                    if (!focusElementIfDesktop(el, { preventScroll: true })) return;
                     const end = el.value.length;
                     el.setSelectionRange(end, end);
                   });
@@ -5389,8 +5398,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     window.requestAnimationFrame(() => {
                       const target = textareaRef.current;
                       if (!target) return;
-                      target.focus({ preventScroll: true });
-                      target.setSelectionRange(nextSelectionStart, nextSelectionEnd);
+                      if (
+                        document.activeElement === target ||
+                        focusElementIfDesktop(target, { preventScroll: true })
+                      ) {
+                        target.setSelectionRange(nextSelectionStart, nextSelectionEnd);
+                      }
                     });
                   });
                 }

@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   loadSubjects,
   resolveSubjectMeta,
   UNCLASSIFIED_SUBJECT_ID
 } from '../../lib/subjects/subjectStorage';
+import { focusElementIfDesktop } from '../../lib/ui/mobileFocusGuard';
 import type { SubjectType } from '../../types/rag';
 import { SUBJECT_LABELS, type ChatSession } from './chatStorage';
 
@@ -48,6 +49,12 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!editingSessionId) return;
+    focusElementIfDesktop(renameInputRef.current, { preventScroll: true });
+  }, [editingSessionId]);
 
   useEffect(() => {
     if (!open) {
@@ -247,6 +254,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                           {subjectMeta.shortName}
                         </span>
                         <input
+                          ref={renameInputRef}
                           type="text"
                           value={editingTitle}
                           onChange={(e) => setEditingTitle(e.target.value)}
@@ -256,7 +264,6 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                               handleCancelRename();
                             }
                           }}
-                          autoFocus
                           maxLength={40}
                           aria-label="编辑会话标题"
                           className="min-w-0 flex-1 rounded-xl border border-accent/40 bg-canvas px-2.5 py-1.5 text-xs font-medium text-ink focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"

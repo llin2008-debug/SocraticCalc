@@ -41,7 +41,18 @@ import {
   chunkExamWithAiOrFallback
 } from '../src/lib/rag/aiExamChunker.ts';
 import { buildPersonalAgentSystemPrompt } from '../src/lib/prompts/personalAgent.ts';
-import { sanitizePersonalAgentProfile } from '../src/lib/agent/personalAgentProfile.ts';
+import {
+  loadPersonalAgentFullAuto,
+  PERSONAL_AGENT_FULL_AUTO_STORAGE_KEY,
+  sanitizePersonalAgentProfile,
+  savePersonalAgentFullAuto
+} from '../src/lib/agent/personalAgentProfile.ts';
+import {
+  buildPendingActionsSummary,
+  collectPendingConfirmActions,
+  confirmPendingActionEntries,
+  dismissPendingActionEntries
+} from '../src/lib/agent/personalAgentPendingActions.ts';
 import {
   buildCompactToolDigest,
   PERSONAL_AGENT_WINDOW_SIZE,
@@ -59,11 +70,33 @@ import {
   executePersonalAgentUndo,
   type PersonalAgentHostBridge
 } from '../src/lib/agent/personalAgentTools.ts';
+import { resetDexieReadyForReload } from '../src/lib/db/migration.ts';
 import {
+  createFlashcards,
+  listFlashcards
+} from '../src/lib/plugins/flashcardService.ts';
+import {
+  attachUserActivationGuardArmer,
+  isGuardHistoryState,
+  isUserArmedGuardHistoryState,
   MOBILE_BACK_EXIT_WINDOW_MS,
-  resolveMobileBackAction
+  pushGuardHistoryEntry,
+  resolveMobileBackAction,
+  type HistoryLike
 } from '../src/hooks/useMobileBackGuard.ts';
+import {
+  blurActiveElement,
+  focusElementIfDesktop,
+  getDefaultAgentPlanExpanded,
+  isMobileTouchViewport,
+  shouldAllowAutoFocus
+} from '../src/lib/ui/mobileFocusGuard.ts';
+import {
+  loadMistakesWithSync,
+  replaceAllMistakesFromBackup
+} from '../src/services/mistakeStorage.ts';
 import type { MistakeItem } from '../src/types/mistake';
+import type { PersonalAgentMessage } from '../src/types/personalAgent';
 
 describe('chunker subject guards and operator extraction', () => {
   it('guards probability/statistics terms from misclassifying as calculus', () => {
@@ -1106,5 +1139,528 @@ describe('resolveMobileBackAction (mobile back guard 4 branches)', () => {
       }),
       'allow_exit'
     );
+  });
+});
+
+function createMockWindowForAgentTests(initial: Record<string, string> = {}) {
+  const store = new Map<string, string>(Object.entries(initial));
+  const listeners = new Map<string, Set<EventListener>>();
+  const localStorage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      store.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    clear: () => {
+      store.clear();
+    },
+    key: (idx: number) => Array.from(store.keys())[idx] ?? null,
+    get length() {
+      return store.size;
+    }
+  };
+  return {
+    localStorage,
+    dispatchEvent: (event: Event) => {
+      const set = listeners.get(event.type);
+      if (set) {
+        for (const fn of set) fn(event);
+      }
+      return true;
+    },
+    addEventListener: (type: string, fn: EventListener) => {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener: (type: string, fn: EventListener) => {
+      listeners.get(type)?.delete(fn);
+    }
+  };
+}
+
+describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
+  it('arms mobile back guard once on first user activation (capture+passive) and on overlay open without duplicate stack entries', () => {
+    const pushedStates: unknown[] = [];
+    const historyObj: HistoryLike & { state: unknown } = {
+      state: null,
+      pushState(data: unknown) {
+        this.state = data;
+        pushedStates.push(data);
+      }
+    };
+
+    // Mount push (unarmed)
+    assert.equal(pushGuardHistoryEntry({ armedByUser: false, historyObj }), true);
+    assert.equal(isGuardHistoryState(historyObj.state), true);
+    assert.equal(isUserArmedGuardHistoryState(historyObj.state), false);
+    assert.equal(pushedStates.length, 1);
+
+    // Track listener registration/removal
+    const added: Array<{ type: string; options: AddEventListenerOptions | boolean | undefined }> = [];
+    const removed: Array<{ type: string; options: AddEventListenerOptions | boolean | undefined }> = [];
+    const activeListeners = new Map<string, Set<EventListener>>();
+    const target = {
+      addEventListener(type: string, fn: EventListener, options?: AddEventListenerOptions | boolean) {
+        added.push({ type, options });
+        let set = activeListeners.get(type);
+        if (!set) {
+          set = new Set();
+          activeListeners.set(type, set);
+        }
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: EventListener, options?: AddEventListenerOptions | boolean) {
+        removed.push({ type, options });
+        activeListeners.get(type)?.delete(fn);
+      }
+    };
+
+    let guardEnabled = true;
+    const armer = attachUserActivationGuardArmer({
+      target,
+      historyObj,
+      isGuardEnabled: () => guardEnabled
+    });
+
+    // Must attach pointerdown & keydown with capture:true, passive:true
+    assert.equal(added.length, 2);
+    assert.deepEqual(added.map((a) => a.type).sort(), ['keydown', 'pointerdown']);
+    for (const entry of added) {
+      assert.deepEqual(entry.options, { capture: true, passive: true });
+    }
+
+    // Fire first pointerdown -> pushes armedByUser:true once and removes both listeners
+    const pointerHandlers = Array.from(activeListeners.get('pointerdown') ?? []);
+    assert.equal(pointerHandlers.length, 1);
+    pointerHandlers[0]({} as Event);
+
+    assert.equal(pushedStates.length, 2);
+    assert.equal(isUserArmedGuardHistoryState(historyObj.state), true);
+    assert.equal(removed.length, 2);
+    assert.equal(activeListeners.get('pointerdown')?.size ?? 0, 0);
+    assert.equal(activeListeners.get('keydown')?.size ?? 0, 0);
+
+    // Subsequent overlay open MUST NOT push a duplicate entry once already armed
+    assert.equal(armer.armFromOverlayOpen(), false);
+    assert.equal(pushedStates.length, 2);
+
+    // Overlay open BEFORE any pointerdown/keydown arms sentinel once and detaches listeners
+    const historyObj2: HistoryLike & { state: unknown } = {
+      state: { __scBackGuard: true },
+      pushState(data: unknown) {
+        this.state = data;
+      }
+    };
+    const active2 = new Map<string, Set<EventListener>>();
+    const armer2 = attachUserActivationGuardArmer({
+      target: {
+        addEventListener(type, fn) {
+          let set = active2.get(type);
+          if (!set) {
+            set = new Set();
+            active2.set(type, set);
+          }
+          set.add(fn);
+        },
+        removeEventListener(type, fn) {
+          active2.get(type)?.delete(fn);
+        }
+      },
+      historyObj: historyObj2,
+      isGuardEnabled: () => guardEnabled
+    });
+    assert.equal(armer2.armFromOverlayOpen(), true);
+    assert.equal(isUserArmedGuardHistoryState(historyObj2.state), true);
+    assert.equal(active2.get('pointerdown')?.size ?? 0, 0);
+    assert.equal(active2.get('keydown')?.size ?? 0, 0);
+
+    // Desktop (guardEnabled=false) must never push
+    guardEnabled = false;
+    const historyDesktop: HistoryLike & { state: unknown } = {
+      state: null,
+      pushState(data: unknown) {
+        this.state = data;
+      }
+    };
+    const armerDesktop = attachUserActivationGuardArmer({
+      target: {
+        addEventListener() {},
+        removeEventListener() {}
+      },
+      historyObj: historyDesktop,
+      isGuardEnabled: () => guardEnabled
+    });
+    assert.equal(armerDesktop.armFromOverlayOpen(), false);
+    assert.equal(historyDesktop.state, null);
+  });
+
+  it('defaults PersonalAgentPane DDL/todo panel to collapsed on mobile (<768) and blocks mobile autoFocus', () => {
+    assert.equal(getDefaultAgentPlanExpanded(375), false);
+    assert.equal(getDefaultAgentPlanExpanded(767), false);
+    assert.equal(getDefaultAgentPlanExpanded(768), true);
+    assert.equal(getDefaultAgentPlanExpanded(1280), true);
+
+    const finePointer = () => ({ matches: false });
+    const coarsePointer = () => ({ matches: true });
+
+    assert.equal(isMobileTouchViewport({ innerWidth: 375, matchMedia: finePointer }), true);
+    assert.equal(isMobileTouchViewport({ innerWidth: 1024, matchMedia: coarsePointer }), true);
+    assert.equal(isMobileTouchViewport({ innerWidth: 1280, matchMedia: finePointer }), false);
+
+    assert.equal(shouldAllowAutoFocus({ innerWidth: 390, matchMedia: finePointer }), false);
+    assert.equal(shouldAllowAutoFocus({ innerWidth: 1024, matchMedia: coarsePointer }), false);
+    assert.equal(shouldAllowAutoFocus({ innerWidth: 1280, matchMedia: finePointer }), true);
+
+    let focusedCount = 0;
+    const fakeInput = {
+      focus: () => {
+        focusedCount += 1;
+      }
+    };
+    assert.equal(
+      focusElementIfDesktop(fakeInput, { preventScroll: true }, { innerWidth: 375, matchMedia: coarsePointer }),
+      false
+    );
+    assert.equal(focusedCount, 0);
+    assert.equal(
+      focusElementIfDesktop(fakeInput, { preventScroll: true }, { innerWidth: 1280, matchMedia: finePointer }),
+      true
+    );
+    assert.equal(focusedCount, 1);
+
+    let blurred = false;
+    blurActiveElement({
+      activeElement: {
+        blur: () => {
+          blurred = true;
+        }
+      }
+    });
+    assert.equal(blurred, true);
+  });
+
+  it('queries flashcard details (id, front, status, dueAt), deletes flashcards via L3 confirm, and auto-executes in full-auto mode', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const mockWindow = createMockWindowForAgentTests();
+    (globalThis as { window?: unknown }).window = mockWindow;
+    resetDexieReadyForReload();
+
+    try {
+      // Full-auto preference defaults to false and persists to localStorage
+      assert.equal(loadPersonalAgentFullAuto(), false);
+      assert.equal(savePersonalAgentFullAuto(true), true);
+      assert.equal(mockWindow.localStorage.getItem(PERSONAL_AGENT_FULL_AUTO_STORAGE_KEY), 'true');
+      assert.equal(loadPersonalAgentFullAuto(), true);
+      assert.equal(savePersonalAgentFullAuto(false), false);
+      assert.equal(loadPersonalAgentFullAuto(), false);
+
+      // Seed flashcards
+      const created = await createFlashcards([
+        { front: '泰勒展开三阶公式是什么？', back: 'sin x = x - x^3/6 + o(x^3)', subject: 'calculus' },
+        { front: '实对称矩阵不同特征值对应的特征向量关系？', back: '正交', subject: 'linalg' },
+        { front: '分部积分选 u 优先级口诀？', back: '反对幂指三', subject: 'calculus' }
+      ]);
+      assert.equal(created.length, 3);
+
+      let mutatedCount = 0;
+      const bridge: PersonalAgentHostBridge = {
+        getSessions: () => [],
+        getSubjects: () => [],
+        getEnabledGems: () => [],
+        getCurrentThemeId: () => 'parchment-light',
+        getActiveGemId: () => 'builtin-gem-socratic',
+        getPageContext: () => ({
+          activeTab: 'agent',
+          currentThemeId: 'parchment-light',
+          activeGemName: '严格苏格拉底导师',
+          sessionCount: 0,
+          archivedSessionCount: 0,
+          dueFlashcardCount: 3,
+          pendingMistakeCount: 0,
+          demoMode: true
+        }),
+        onNavigateTab: () => {},
+        onSelectSession: () => {},
+        onCreateSession: () => ({
+          id: 's_new',
+          title: '新对话',
+          subject: 'calculus',
+          messages: [],
+          createdAt: '',
+          updatedAt: ''
+        }),
+        onMutateSessions: () => {},
+        onDeleteSessions: () => {},
+        onSelectTheme: () => {},
+        onSelectGem: () => {},
+        onTriggerStudyGuide: () => {},
+        onDataMutated: () => {
+          mutatedCount += 1;
+        }
+      };
+
+      // 1. Query flashcard details
+      const listRes = await executePersonalAgentTool(
+        'manage_flashcards_and_memory',
+        JSON.stringify({ action: 'list_flashcards' }),
+        bridge
+      );
+      assert.equal(listRes.event.status, 'done');
+      const parsedList = JSON.parse(listRes.toolMessageContent) as {
+        total: number;
+        cards: Array<{ id: string; front: string; status: string; dueAt: string }>;
+      };
+      assert.equal(parsedList.total, 3);
+      for (const card of parsedList.cards) {
+        assert.ok(card.id);
+        assert.ok(card.front);
+        assert.ok(card.status === 'due' || card.status === 'scheduled');
+        assert.ok(card.dueAt);
+      }
+
+      // 2. Default mode (fullAutoMode=false): delete_flashcards MUST await confirmation
+      const pendingDel = await executePersonalAgentTool(
+        'delete_flashcards',
+        JSON.stringify({ ids: [created[0].id] }),
+        bridge,
+        { fullAutoMode: false }
+      );
+      assert.equal(pendingDel.event.level, 'L3');
+      assert.equal(pendingDel.event.status, 'awaiting_confirm');
+      assert.equal(pendingDel.event.autoExecuted, undefined);
+      assert.equal(pendingDel.event.confirm?.kind, 'delete_flashcards');
+      assert.equal((await listFlashcards()).length, 3);
+      assert.equal(mutatedCount, 0);
+
+      // Confirm executes Dexie/fallback deletion and refreshes UI via onDataMutated
+      const confirmNote = await executePersonalAgentConfirm(pendingDel.event.confirm!, bridge);
+      assert.match(confirmNote, /已删除 1 张抽认卡/);
+      assert.equal((await listFlashcards()).length, 2);
+      assert.equal(mutatedCount, 1);
+
+      // 3. Full-Auto mode (fullAutoMode=true): delete_flashcards executes immediately with autoExecuted=true
+      const autoDel = await executePersonalAgentTool(
+        'delete_flashcards',
+        JSON.stringify({ ids: [created[1].id, created[2].id] }),
+        bridge,
+        { fullAutoMode: true }
+      );
+      assert.equal(autoDel.event.level, 'L3');
+      assert.equal(autoDel.event.status, 'confirmed');
+      assert.equal(autoDel.event.autoExecuted, true);
+      assert.equal((await listFlashcards()).length, 0);
+      assert.equal(mutatedCount, 2);
+
+      // 4. Prompt includes delete_flashcards, list_flashcards & fullAutoMode awareness
+      const profile = sanitizePersonalAgentProfile({ name: 'agent' });
+      const promptNormal = buildPersonalAgentSystemPrompt({
+        profile,
+        pageContext: bridge.getPageContext(),
+        studyPlan: { deadlines: [], todos: [], updatedAt: '' },
+        fullAutoMode: false
+      });
+      assert.match(promptNormal, /delete_flashcards/);
+      assert.match(promptNormal, /list_flashcards/);
+      assert.match(promptNormal, /待确认操作栏/);
+
+      const promptFullAuto = buildPersonalAgentSystemPrompt({
+        profile,
+        pageContext: bridge.getPageContext(),
+        studyPlan: { deadlines: [], todos: [], updatedAt: '' },
+        fullAutoMode: true
+      });
+      assert.match(promptFullAuto, /完全权限/);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      resetDexieReadyForReload();
+    }
+  });
+
+  it('aggregates bottom Pending Action Bar summary and synchronizes single/batch confirm & dismiss', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const mockWindow = createMockWindowForAgentTests();
+    (globalThis as { window?: unknown }).window = mockWindow;
+    resetDexieReadyForReload();
+
+    try {
+      // Seed 3 mistakes & 2 flashcards
+      await replaceAllMistakesFromBackup([
+        {
+          id: 'm1',
+          subject: 'calculus',
+          topic: '泰勒展开',
+          question: 'q1',
+          correctIdea: 'c1',
+          tags: [],
+          source: 'manual',
+          createdAt: '2026-12-24T00:00:00Z',
+          mastered: false
+        },
+        {
+          id: 'm2',
+          subject: 'calculus',
+          topic: '分部积分',
+          question: 'q2',
+          correctIdea: 'c2',
+          tags: [],
+          source: 'manual',
+          createdAt: '2026-12-24T00:00:00Z',
+          mastered: false
+        },
+        {
+          id: 'm3',
+          subject: 'linalg',
+          topic: '特征值',
+          question: 'q3',
+          correctIdea: 'c3',
+          tags: [],
+          source: 'manual',
+          createdAt: '2026-12-24T00:00:00Z',
+          mastered: false
+        }
+      ]);
+      const cards = await createFlashcards([
+        { front: '卡1', back: '答1', subject: 'calculus' },
+        { front: '卡2', back: '答2', subject: 'linalg' }
+      ]);
+
+      const deletedSessions: string[] = [];
+      let mutatedCount = 0;
+      const bridge: PersonalAgentHostBridge = {
+        getSessions: () => [],
+        getSubjects: () => [],
+        getEnabledGems: () => [],
+        getCurrentThemeId: () => 'parchment-light',
+        getActiveGemId: () => 'builtin-gem-socratic',
+        getPageContext: () => ({
+          activeTab: 'agent',
+          currentThemeId: 'parchment-light',
+          activeGemName: '严格苏格拉底导师',
+          sessionCount: 1,
+          archivedSessionCount: 0,
+          dueFlashcardCount: 2,
+          pendingMistakeCount: 3,
+          demoMode: true
+        }),
+        onNavigateTab: () => {},
+        onSelectSession: () => {},
+        onCreateSession: () => ({
+          id: 's_new',
+          title: '新对话',
+          subject: 'calculus',
+          messages: [],
+          createdAt: '',
+          updatedAt: ''
+        }),
+        onMutateSessions: () => {},
+        onDeleteSessions: (ids) => {
+          deletedSessions.push(...ids);
+        },
+        onSelectTheme: () => {},
+        onSelectGem: () => {},
+        onTriggerStudyGuide: () => {},
+        onDataMutated: () => {
+          mutatedCount += 1;
+        }
+      };
+
+      const messages: PersonalAgentMessage[] = [
+        {
+          id: 'msg_1',
+          role: 'assistant',
+          text: '已为你准备好待清理项目，请确认。',
+          createdAt: '2026-12-24T12:00:00Z',
+          toolEvents: [
+            {
+              id: 'ev_sess',
+              toolName: 'manage_sessions',
+              level: 'L3',
+              label: '确认删除 1 条会话',
+              status: 'awaiting_confirm',
+              summary: '待确认删除 1 条会话：旧会话',
+              confirm: {
+                kind: 'delete_sessions',
+                summary: '待确认删除 1 条会话：旧会话',
+                sessionIds: ['s1'],
+                sessionTitles: ['旧会话']
+              }
+            },
+            {
+              id: 'ev_mis',
+              toolName: 'manage_mistakes_and_guide',
+              level: 'L3',
+              label: '确认删除 3 道错题',
+              status: 'awaiting_confirm',
+              summary: '待确认删除 3 道错题',
+              confirm: {
+                kind: 'delete_mistakes',
+                summary: '待确认删除 3 道错题',
+                mistakeIds: ['m1', 'm2', 'm3'],
+                mistakeTopics: ['泰勒展开', '分部积分', '特征值']
+              }
+            },
+            {
+              id: 'ev_fc',
+              toolName: 'delete_flashcards',
+              level: 'L3',
+              label: '确认删除 2 张抽认卡',
+              status: 'awaiting_confirm',
+              summary: '待确认删除 2 张抽认卡',
+              confirm: {
+                kind: 'delete_flashcards',
+                summary: '待确认删除 2 张抽认卡',
+                flashcardIds: cards.map((c) => c.id),
+                flashcardFronts: cards.map((c) => c.front)
+              }
+            }
+          ]
+        }
+      ];
+
+      const pending = collectPendingConfirmActions(messages);
+      assert.equal(pending.length, 3);
+      assert.equal(
+        buildPendingActionsSummary(pending),
+        '待确认：删除 1 条会话、删除 3 道错题、删除 2 张抽认卡'
+      );
+
+      // Dismiss single entry (session) without executing deletion
+      const afterDismissOne = dismissPendingActionEntries({
+        entries: [pending[0]],
+        messages
+      });
+      assert.deepEqual(deletedSessions, []);
+      assert.equal(afterDismissOne[0].toolEvents?.[0].status, 'dismissed');
+      const remaining = collectPendingConfirmActions(afterDismissOne);
+      assert.equal(remaining.length, 2);
+      assert.equal(
+        buildPendingActionsSummary(remaining),
+        '待确认：删除 3 道错题、删除 2 张抽认卡'
+      );
+
+      // Confirm all remaining entries atomically -> updates upper capsules & collapses bar
+      const confirmed = await confirmPendingActionEntries({
+        entries: remaining,
+        messages: afterDismissOne,
+        bridge
+      });
+      assert.equal(confirmed.executedCount, 2);
+      assert.equal(confirmed.failedCount, 0);
+      assert.equal(collectPendingConfirmActions(confirmed.nextMessages).length, 0);
+      assert.equal(confirmed.nextMessages[0].toolEvents?.[1].status, 'confirmed');
+      assert.equal(confirmed.nextMessages[0].toolEvents?.[2].status, 'confirmed');
+      assert.equal((await loadMistakesWithSync()).length, 0);
+      assert.equal((await listFlashcards()).length, 0);
+      assert.equal(mutatedCount, 2);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      resetDexieReadyForReload();
+    }
   });
 });

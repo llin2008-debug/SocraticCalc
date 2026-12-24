@@ -35,6 +35,8 @@ export interface RunPersonalAgentTurnParams {
   settings: AppSettings;
   bridge: PersonalAgentHostBridge;
   signal: AbortSignal;
+  /** 完全权限模式：开启后收到 L3 高危工具调用直接自动执行 */
+  fullAutoMode?: boolean;
   onDelta?: (accumulated: string) => void;
   onEventsUpdate?: (events: PersonalAgentToolEvent[]) => void;
 }
@@ -49,7 +51,14 @@ const MAX_PERSONAL_AGENT_STEPS = 6;
 async function runDemoPersonalAgentTurn(
   params: RunPersonalAgentTurnParams
 ): Promise<RunPersonalAgentTurnResult> {
-  const { userInput, profile, bridge, onEventsUpdate, onDelta } = params;
+  const {
+    userInput,
+    profile,
+    bridge,
+    fullAutoMode = false,
+    onEventsUpdate,
+    onDelta
+  } = params;
   const text = userInput.trim();
   const events: PersonalAgentToolEvent[] = [];
   const todayKey = getLocalDateKey();
@@ -80,9 +89,51 @@ async function runDemoPersonalAgentTurn(
     return { content: reply, toolEvents: events };
   }
 
-  // 演示 2：删除会话（展示 L3 确认卡片）
+  // 演示 2：删除抽认卡（L3 确认 / 完全权限自动执行）
+  if (/删|清理/.test(text) && /抽认卡|卡片/.test(text)) {
+    const listRes = await executePersonalAgentTool(
+      'manage_flashcards_and_memory',
+      JSON.stringify({ action: 'list_flashcards' }),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(listRes.event);
+    let cardIds: string[] = [];
+    try {
+      const parsed = JSON.parse(listRes.toolMessageContent) as {
+        cards?: Array<{ id?: string }>;
+      };
+      cardIds = (parsed.cards ?? [])
+        .map((c) => c.id)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0)
+        .slice(0, 2);
+    } catch {
+      cardIds = [];
+    }
+    if (cardIds.length === 0) {
+      const reply = `${greetingPrefix}当前没有可清理的抽认卡，卡库很干净。`;
+      onDelta?.(reply);
+      return { content: reply, toolEvents: events };
+    }
+    const delRes = await executePersonalAgentTool(
+      'delete_flashcards',
+      JSON.stringify({ ids: cardIds }),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(delRes.event);
+    const reply = fullAutoMode
+      ? `${greetingPrefix}已开启「完全权限」模式，已自动删除 ${cardIds.length} 张抽认卡并刷新抽认卡列表。`
+      : `${greetingPrefix}已选出 ${cardIds.length} 张抽认卡待删除。删除属于高危操作，请点击下方待确认操作栏中的「确认执行」后才会真正删除。`;
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
+
+  // 演示 3：删除会话（展示 L3 确认卡片 / 完全权限自动执行）
   if (/删|清理/.test(text) && /会话|对话/.test(text)) {
-    const ctxRes = await executePersonalAgentTool('get_app_context', '{}', bridge);
+    const ctxRes = await executePersonalAgentTool('get_app_context', '{}', bridge, {
+      fullAutoMode
+    });
     pushEvent(ctxRes.event);
     const sessions = bridge.getSessions();
     const candidates = sessions.filter((s) => s.messages.length === 0 || s.archived);
@@ -95,10 +146,13 @@ async function runDemoPersonalAgentTurn(
     const delRes = await executePersonalAgentTool(
       'manage_sessions',
       JSON.stringify({ action: 'delete', sessionIds: targets.map((s) => s.id) }),
-      bridge
+      bridge,
+      { fullAutoMode }
     );
     pushEvent(delRes.event);
-    const reply = `${greetingPrefix}已筛选出 ${targets.length} 条会话。删除属于高危操作，请点击上方确认卡片中的「确认执行」后才会真正删除。`;
+    const reply = fullAutoMode
+      ? `${greetingPrefix}已开启「完全权限」模式，已自动清理 ${targets.length} 条会话。`
+      : `${greetingPrefix}已筛选出 ${targets.length} 条会话。删除属于高危操作，请点击下方待确认操作栏中的「确认执行」后才会真正删除。`;
     onDelta?.(reply);
     return { content: reply, toolEvents: events };
   }
@@ -125,16 +179,19 @@ async function runDemoPersonalAgentTurn(
     return { content: reply, toolEvents: events };
   }
 
-  // 演示 4：触发生成三档学案（L3 确认卡）
+  // 演示 4：触发生成三档学案（L3 确认卡 / 完全权限自动执行）
   if (/学案/.test(text)) {
     const size = /精简/.test(text) ? 'compact' : /强化/.test(text) ? 'intensive' : 'standard';
     const guideRes = await executePersonalAgentTool(
       'manage_mistakes_and_guide',
       JSON.stringify({ action: 'trigger_study_guide', guideSize: size }),
-      bridge
+      bridge,
+      { fullAutoMode }
     );
     pushEvent(guideRes.event);
-    const reply = `${greetingPrefix}已准备好为你打开学案工坊并生成对应档位学案，点击上方确认卡片即可立即跳转执行。`;
+    const reply = fullAutoMode
+      ? `${greetingPrefix}已开启「完全权限」模式，已为你直接跳转学案工坊并开始生成对应档位学案。`
+      : `${greetingPrefix}已准备好为你打开学案工坊并生成对应档位学案，点击下方待确认操作栏或确认卡片即可立即跳转执行。`;
     onDelta?.(reply);
     return { content: reply, toolEvents: events };
   }
@@ -223,6 +280,7 @@ export async function runPersonalAgentTurn(
     settings,
     bridge,
     signal,
+    fullAutoMode = false,
     onDelta,
     onEventsUpdate
   } = params;
@@ -250,7 +308,8 @@ export async function runPersonalAgentTurn(
     profile,
     pageContext: bridge.getPageContext(),
     studyPlan,
-    contextSummary: prepared.contextSummary
+    contextSummary: prepared.contextSummary,
+    fullAutoMode
   });
 
   let messages: ChatMessage[] = [
@@ -303,7 +362,8 @@ export async function runPersonalAgentTurn(
       const exec = await executePersonalAgentTool(
         tc.function.name,
         tc.function.arguments,
-        bridge
+        bridge,
+        { fullAutoMode }
       );
       const idx = allEvents.findIndex((e) => e.id === pendingId);
       if (idx !== -1) {

@@ -150,6 +150,12 @@ export type PersonalAgentConfirmAction =
       mistakeTopics: string[];
     }
   | {
+      kind: 'delete_flashcards';
+      summary: string;
+      flashcardIds: string[];
+      flashcardFronts: string[];
+    }
+  | {
       kind: 'trigger_study_guide';
       summary: string;
       size: StudyGuideSize;
@@ -163,6 +169,8 @@ export interface PersonalAgentToolEvent {
   label: string;
   status: 'running' | 'done' | 'error' | 'awaiting_confirm' | 'confirmed' | 'dismissed' | 'undone';
   summary: string;
+  /** 完全权限模式下跳过确认卡直接自动执行的 L3 操作标记 */
+  autoExecuted?: boolean;
   undo?: PersonalAgentUndoAction;
   confirm?: PersonalAgentConfirmAction;
   navigateTo?: {

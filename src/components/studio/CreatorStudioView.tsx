@@ -33,6 +33,7 @@ import { listMemories } from '../../lib/db/memoryRepo';
 import { loadExamDocumentsAsync } from '../../lib/rag/examStorage';
 import { getQuotaLimits } from '../../lib/search/searchConfigStorage';
 import { UNCLASSIFIED_SUBJECT_ID } from '../../lib/subjects/subjectStorage';
+import { focusElementIfDesktop } from '../../lib/ui/mobileFocusGuard';
 import type { LearnerMemoryItem } from '../../types/memory';
 import type {
   DeclarativePlugin,
@@ -194,6 +195,12 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const freeCreateTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (!freeCreateOpen) return;
+    focusElementIfDesktop(freeCreateTextareaRef.current, { preventScroll: true });
+  }, [freeCreateOpen]);
 
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -909,8 +916,8 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                   </button>
                 </div>
                 <textarea
+                  ref={freeCreateTextareaRef}
                   rows={3}
-                  autoFocus
                   data-studio-free-create-input="true"
                   value={freeCreateText}
                   onChange={(e) => {

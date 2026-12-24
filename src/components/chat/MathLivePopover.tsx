@@ -11,6 +11,7 @@ import {
   type MathSymbolGroup,
   type MathSymbolTemplate
 } from './MathSymbolBar';
+import { shouldAllowAutoFocus } from '../../lib/ui/mobileFocusGuard';
 
 export interface MathLivePopoverProps {
   open: boolean;
@@ -390,7 +391,9 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
         setLoadState('ready');
         syncKeyboardGeometry();
         window.requestAnimationFrame(() => {
-          mf?.focus();
+          if (shouldAllowAutoFocus()) {
+            mf?.focus();
+          }
         });
       })
       .catch(() => {
@@ -443,7 +446,10 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
   const handleInsertSlot = (latex: string) => {
     const mf = mathfieldRef.current;
     if (mf && typeof mf.insert === 'function') {
-      mf.insert(latex, { focus: true, selectionMode: 'placeholder' });
+      mf.insert(latex, {
+        focus: shouldAllowAutoFocus(),
+        selectionMode: 'placeholder'
+      });
       setLatexValue(mf.value ?? '');
       return;
     }
