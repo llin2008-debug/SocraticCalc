@@ -753,7 +753,7 @@ describe('v2.1.1 regression guards: RAG recall, 400 fallback priority, LaTeX JSO
 describe('Personal Agent (L0-L3): persona isolation, DDL countdown & undo/confirm guards', () => {
   it('builds persona-driven system prompt completely free of Socratic anti-spoiler rules', () => {
     const profile = sanitizePersonalAgentProfile({
-      name: '林学姐',
+      name: 'agent',
       badge: '⚡',
       userTitle: '学弟',
       style: 'strict',
@@ -801,7 +801,7 @@ describe('Personal Agent (L0-L3): persona isolation, DDL countdown & undo/confir
       }
     });
 
-    assert.ok(prompt.includes('林学姐'));
+    assert.ok(prompt.includes('agent'));
     assert.ok(prompt.includes('学弟'));
     assert.ok(prompt.includes('晚上10点后只刷抽认卡'));
     assert.ok(prompt.includes('高等数学期末考试'));

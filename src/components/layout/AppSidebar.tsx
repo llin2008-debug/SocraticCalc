@@ -114,7 +114,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   subjects,
   demoMode,
   personalizationOpen,
-  personalAgentName = '小助',
+  personalAgentName = 'agent',
   personalAgentBadge = '✦',
   personalAgentOpen = false,
   hasUrgentDdl = false,

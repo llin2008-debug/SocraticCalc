@@ -872,7 +872,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
             onChange={(e) =>
               setProfileDraft((prev) => ({ ...prev, name: e.target.value }))
             }
-            placeholder="如：小助 / 林学姐"
+            placeholder="如：agent / 考前督导"
             className="w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs text-ink focus:border-accent/55 focus:outline-none"
           />
         </label>

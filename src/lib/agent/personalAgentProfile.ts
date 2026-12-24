@@ -20,7 +20,7 @@ export const PERSONAL_AGENT_PRESETS: ReadonlyArray<PersonalAgentPreset> = [
     label: '冷静高效秘书',
     description: '干脆利落、先执行后汇报、不废话',
     profile: {
-      name: '小助',
+      name: 'agent',
       badge: '✦',
       style: 'concise',
       personaPrompt:
