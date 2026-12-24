@@ -86,7 +86,7 @@ export const SubjectBadgePicker: React.FC<SubjectBadgePickerProps> = ({
         <div
           role="listbox"
           aria-label="选择学科分类"
-          className={`absolute top-full z-40 mt-1 min-w-[144px] rounded-xl border border-ink/15 bg-canvas p-1 text-xs shadow-xl ${
+          className={`sc-popover-enter absolute top-full z-40 mt-1 min-w-[144px] rounded-xl border border-ink/15 bg-canvas p-1 text-xs shadow-xl ${
             align === 'right' ? 'right-0' : 'left-0'
           }`}
           onClick={(e) => e.stopPropagation()}

@@ -11,6 +11,7 @@ import {
   Plus,
   Wand2
 } from 'lucide-react';
+import { BrandLogo } from './components/BrandLogo';
 import {
   ChatWorkspace,
   type ChatWorkspaceControlHandle
@@ -278,7 +279,9 @@ export default function App() {
         ...prev,
         themeId: themeStillExists
           ? prev.themeId
-          : DEFAULT_APPEARANCE_CONFIG.themeId,
+          : prev.resolvedThemeCache?.mode === 'dark' || /dark/i.test(prev.themeId)
+            ? 'parchment-dark'
+            : DEFAULT_APPEARANCE_CONFIG.themeId,
         activeGemId: gemStillExists
           ? prev.activeGemId
           : enabledGems.find((g) => g.id === DEFAULT_ACTIVE_GEM_ID)?.id ??
@@ -348,12 +351,16 @@ export default function App() {
       subjectId?: string;
       sessionKind?: 'study' | 'creator';
     }) => {
-      if (chatControlRef.current?.getSendingSessionId()) {
-        chatControlRef.current.abortActiveRequest('session_switch');
+      const target = createSession(params);
+      const currentSending = chatControlRef.current?.getSendingSessionId();
+      if (currentSending && currentSending !== target.id) {
+        chatControlRef.current?.abortActiveRequest('session_switch');
       }
-      createSession(params);
       setActiveTab('chat');
       setMobileSidebarOpen(false);
+      window.requestAnimationFrame(() => {
+        chatControlRef.current?.focusComposer();
+      });
     },
     [createSession]
   );
@@ -471,6 +478,7 @@ export default function App() {
           >
             <Menu className="h-4 w-4" />
           </button>
+          <BrandLogo size={24} className="shrink-0" title="SocraticCalc" />
           <span className="truncate text-xs font-semibold text-ink sm:text-sm">
             {mobileTopTitle}
           </span>
@@ -516,11 +524,11 @@ export default function App() {
           <div
             aria-hidden="true"
             onClick={() => setMobileSidebarOpen(false)}
-            className="fixed inset-0 bg-black/40 backdrop-blur-[1px]"
+            className="sc-modal-backdrop fixed inset-0 bg-black/40 backdrop-blur-[1px]"
           />
           <aside
             data-mobile-drawer="true"
-            className="fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[84vw] flex-col bg-frame text-ink shadow-2xl"
+            className="sc-drawer-panel fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[84vw] flex-col bg-frame text-ink shadow-2xl"
           >
             <AppSidebar
               variant="drawer"
@@ -598,7 +606,7 @@ export default function App() {
 
       {/* 右侧全高 Inset Canvas（移动端铺满、平板留边、桌面贴侧栏融框） */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:px-3 sm:pb-3 lg:px-0 lg:py-2.5 lg:pr-2.5">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas sm:rounded-[22px] sm:border sm:border-ink/10 sm:shadow-sm">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas sm:rounded-[var(--radius-canvas,22px)] sm:border sm:border-border sm:shadow-sm">
           {/*
            * 对话工作区始终挂载，只切换可见性：
            * ChatWorkspace 卸载时会主动 abort 请求并清除草稿/流式状态，因此切到错题本、

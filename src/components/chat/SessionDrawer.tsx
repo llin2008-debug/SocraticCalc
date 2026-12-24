@@ -112,11 +112,11 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="session-drawer-title"
-      className="fixed inset-0 z-40 flex items-end justify-center bg-black/45 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="sc-modal-backdrop fixed inset-0 z-40 flex items-end justify-center bg-black/45 backdrop-blur-[1px] sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-ink/15 bg-frame text-ink shadow-xl sm:rounded-2xl"
+        className="sc-modal-panel flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-ink/15 bg-frame text-ink shadow-xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 顶栏 */}

@@ -2,9 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
-  Calculator,
   ChevronDown,
-  ChevronRight,
   Folder,
   FolderPlus,
   MessageSquare,
@@ -17,6 +15,7 @@ import {
   Trash2,
   X
 } from 'lucide-react';
+import { BrandLogo } from '../BrandLogo';
 import type { ExamSetWithStats } from '../../types/examSet';
 import type {
   SessionGroupBy,
@@ -320,12 +319,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
       >
         {isCollapsed ? (
           <div className="flex flex-col items-center gap-2">
-            <div
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-white shadow-sm"
-              title="SocraticCalc"
-            >
-              <Calculator className="h-4 w-4" />
-            </div>
+            <BrandLogo size={36} title="SocraticCalc" />
             <button
               type="button"
               data-sidebar-toggle="true"
@@ -340,9 +334,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         ) : (
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-sm">
-                <Calculator className="h-4 w-4" />
-              </div>
+              <BrandLogo size={32} title="SocraticCalc" />
               <h1
                 data-brand-title="true"
                 className="truncate text-sm font-bold tracking-tight text-ink"
@@ -492,11 +484,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         className="flex w-full items-center justify-between gap-1 rounded-lg px-1.5 py-1 text-[11px] font-semibold text-muted transition-colors hover:bg-canvas/55 hover:text-ink"
                       >
                         <span className="flex min-w-0 items-center gap-1">
-                          {isGroupCollapsed ? (
-                            <ChevronRight className="h-3 w-3 shrink-0" />
-                          ) : (
-                            <ChevronDown className="h-3 w-3 shrink-0" />
-                          )}
+                          <ChevronDown
+                            className={`h-3 w-3 shrink-0 transition-transform duration-200 ${
+                              isGroupCollapsed ? '-rotate-90' : 'rotate-0'
+                            }`}
+                          />
                           {groupBy === 'subject' && (
                             <Folder className="h-3 w-3 shrink-0 text-accent/80" />
                           )}
@@ -507,11 +499,17 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         </span>
                       </button>
 
-                      {!isGroupCollapsed && (
-                        <div className="space-y-0.5 pl-1">
-                          {group.items.map(renderSessionRow)}
+                      <div
+                        className="sc-collapse"
+                        data-open={isGroupCollapsed ? 'false' : 'true'}
+                        aria-hidden={isGroupCollapsed}
+                      >
+                        <div className="sc-collapse-inner">
+                          <div className="space-y-0.5 pl-1 pt-0.5">
+                            {group.items.map(renderSessionRow)}
+                          </div>
                         </div>
-                      )}
+                      </div>
                     </div>
                   );
                 })}

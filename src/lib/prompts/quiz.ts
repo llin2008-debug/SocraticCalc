@@ -1,6 +1,6 @@
 import type { ChatMessage } from '../../services/llm';
 import type { SubjectType } from '../../types/rag';
-import type { TutorToneConfig, TutorTonePreset } from '../../types/settings';
+import type { TutorToneConfig } from '../../types/settings';
 
 export type QuizOptionKey = 'A' | 'B' | 'C' | 'D';
 
@@ -28,13 +28,6 @@ export type ParseVariantQuizResult =
 const SUBJECT_NAMES: Record<SubjectType, string> = {
   calculus: '《高等数学》',
   linalg: '《线性代数》'
-};
-
-const REMEDIAL_TONE_HINTS: Record<TutorTonePreset, string> = {
-  encouraging: '温和鼓励，先安抚情绪再清晰指出误区',
-  rigorous: '严谨克制，精准强调定理条件与符号规范',
-  concise: '简明直接，去掉寒暄直指核心错因',
-  casual: '轻松亲切，像学长点拨易错坑一样自然'
 };
 
 const MAX_SUMMARY_CHARS = 1200;
@@ -143,15 +136,8 @@ ${subjectDesignFocus}
 export function buildRemedialPrompt(
   quiz: VariantQuiz,
   selectedOption: QuizOptionKey,
-  toneConfig?: TutorToneConfig
+  _toneConfig?: TutorToneConfig
 ): ChatMessage[] {
-  const toneHint = toneConfig
-    ? REMEDIAL_TONE_HINTS[toneConfig.preset] ?? REMEDIAL_TONE_HINTS.encouraging
-    : REMEDIAL_TONE_HINTS.encouraging;
-  const safeCustomNote = toneConfig?.customNote
-    ? Array.from(toneConfig.customNote.trim()).slice(0, 30).join('')
-    : '';
-
   const systemPrompt = `你是 SocraticCalc 大一数理助教。学生刚刚在一道变式单选题中选错了选项，请你输出一段温和、简短、直击误区的定向纠偏。
 【硬性规则】
 1. 严格控制在 3 句话以内（总字数约 90~160 字），绝对不要长篇大论或重新完整抄题。
@@ -160,7 +146,7 @@ export function buildRemedialPrompt(
    - 第 2 句：对比指出通向正确答案 ${quiz.correctOption} 的最关键一步或验算动作；
    - 第 3 句：送学生一句简短的考场防错小口诀并给予鼓励。
 3. 行内公式使用 $...$，独立公式/矩阵使用 $$...$$。
-4. 表达口吻参考：${toneHint}${safeCustomNote ? `（补充口吻仅影响语气：${safeCustomNote}）` : ''}。`;
+4. 表达口吻参考：温和鼓励、简明直击核心误区。`;
 
   const userPrompt = [
     `【变式题干】${quiz.question}`,

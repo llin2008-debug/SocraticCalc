@@ -179,7 +179,7 @@ export const FilterSortPopover: React.FC<FilterSortPopoverProps> = ({
               maxHeight: pos ? `${pos.maxHeight}px` : 'calc(100dvh - 16px)',
               visibility: pos ? 'visible' : 'hidden'
             }}
-            className="fixed z-[60] w-[236px] max-w-[calc(100vw-16px)] space-y-2.5 overflow-y-auto rounded-2xl border border-ink/15 bg-canvas p-2.5 text-xs text-ink shadow-xl"
+            className="sc-popover-enter fixed z-[60] w-[236px] max-w-[calc(100vw-16px)] space-y-2.5 overflow-y-auto rounded-2xl border border-ink/15 bg-canvas p-2.5 text-xs text-ink shadow-xl"
           >
           {groupBy && onChangeGroupBy && (
             <div className="space-y-1">

@@ -19,70 +19,140 @@ export const DEFAULT_ACTIVE_GEM_ID = 'builtin-gem-socratic';
 
 export const BUILTIN_THEME_PRESETS: ReadonlyArray<ThemePresetDefinition> = [
   {
-    id: 'light-warm',
-    name: '暖纸书卷',
-    description: '米白画布配暖赭石（默认）',
+    id: 'parchment-light',
+    name: '书院温润 · 浅',
+    description: '柔和纸感 · 12/16px 圆角',
     mode: 'light',
+    styleGroup: 'parchment',
     colors: {
-      frame: '#efebe2',
-      canvas: '#fbf9f5',
-      surface: '#f5f1e8',
-      ink: '#1c1a17',
-      muted: '#6e675e',
-      accent: '#a65d37',
-      accentHover: '#8f4e2c',
-      accentSoft: '#f3e6db'
+      frame: '#FAF7F2',
+      canvas: '#FFFFFF',
+      surface: '#F3EDE3',
+      border: '#E5DACB',
+      ink: '#1C1917',
+      muted: '#635B52',
+      accent: '#A65D37',
+      accentHover: '#8D4D2C',
+      accentSoft: '#F4E8DE'
+    },
+    brandColors: {
+      bg: '#F9F6F0',
+      ring: '#E8D5C4',
+      integral: '#AD5E38',
+      star: '#332A21'
     }
   },
   {
-    id: 'light-clean',
-    name: '清爽素纸',
-    description: '高对比纯白纸面配暖赭石',
+    id: 'parchment-dark',
+    name: '书院温润 · 深',
+    description: '柔和纸感 · 暖炭夜读',
+    mode: 'dark',
+    styleGroup: 'parchment',
+    colors: {
+      frame: '#181512',
+      canvas: '#221E1A',
+      surface: '#2B2520',
+      border: '#352D26',
+      ink: '#EDE7DE',
+      muted: '#A89E92',
+      accent: '#D98A5C',
+      accentHover: '#E59C72',
+      accentSoft: '#382920'
+    },
+    brandColors: {
+      bg: '#26211C',
+      ring: '#5C4738',
+      integral: '#D98A5C',
+      star: '#F5EFE6'
+    }
+  },
+  {
+    id: 'crisp-light',
+    name: '清爽锐利 · 浅',
+    description: '现代锐利 · 8/10px 圆角',
     mode: 'light',
+    styleGroup: 'crisp',
     colors: {
-      frame: '#f2f2f0',
-      canvas: '#ffffff',
-      surface: '#f6f6f4',
-      ink: '#1c1a17',
-      muted: '#6b6a65',
-      accent: '#a65d37',
-      accentHover: '#8f4e2c',
-      accentSoft: '#f5eae1'
+      frame: '#F8FAFC',
+      canvas: '#FFFFFF',
+      surface: '#F1F5F9',
+      border: '#E2E8F0',
+      ink: '#0F172A',
+      muted: '#526075',
+      accent: '#2563EB',
+      accentHover: '#1D4ED8',
+      accentSoft: '#EFF6FF'
+    },
+    brandColors: {
+      bg: '#EFF6FF',
+      ring: '#BFDBFE',
+      integral: '#2563EB',
+      star: '#0F172A'
     }
   },
   {
-    id: 'dark-warm',
-    name: '暖炭夜读',
-    description: '低眩光暖炭夜读与提亮赭石',
+    id: 'crisp-dark',
+    name: '清爽锐利 · 深',
+    description: '现代锐利 · 清蓝深色',
     mode: 'dark',
+    styleGroup: 'crisp',
     colors: {
-      frame: '#141311',
-      canvas: '#1c1b18',
-      surface: '#24221e',
-      ink: '#e6e0d6',
-      muted: '#a39b8f',
-      accent: '#d0875b',
-      accentHover: '#df996e',
-      accentSoft: '#33251c'
-    }
-  },
-  {
-    id: 'dark-ink',
-    name: '深墨护眼',
-    description: '冷静深墨底色与柔和暖赭石',
-    mode: 'dark',
-    colors: {
-      frame: '#0f1112',
-      canvas: '#16191b',
-      surface: '#1e2225',
-      ink: '#dfe3e6',
-      muted: '#949ea6',
-      accent: '#c98055',
-      accentHover: '#d89268',
-      accentSoft: '#2e221b'
+      frame: '#0F1115',
+      canvas: '#161A22',
+      surface: '#1E2430',
+      border: '#262C38',
+      ink: '#F1F5F9',
+      muted: '#94A3B8',
+      accent: '#60A5FA',
+      accentHover: '#93C5FD',
+      accentSoft: '#1B2840'
+    },
+    brandColors: {
+      bg: '#172033',
+      ring: '#334155',
+      integral: '#60A5FA',
+      star: '#F8FAFC'
     }
   }
 ];
+
+const LEGACY_THEME_MIGRATION_MAP: Record<string, ThemePresetId> = {
+  'light-warm': 'parchment-light',
+  'light-clean': 'parchment-light',
+  'dark-warm': 'parchment-dark',
+  'dark-ink': 'parchment-dark'
+};
+
+export function isBuiltinThemeId(id: string): id is ThemePresetId {
+  return BUILTIN_THEME_PRESETS.some((t) => t.id === id);
+}
+
+/**
+ * 将已保存的旧主题 ID 平滑迁移至 4 套新内置主题 ID；
+ * 自定义 theme 插件 ID 原样保留，交由插件水合后校验。
+ */
+export function migrateLegacyThemeId(
+  rawId: unknown,
+  fallbackMode?: ThemeMode
+): string {
+  if (typeof rawId !== 'string' || !rawId.trim()) {
+    return fallbackMode === 'dark' ? 'parchment-dark' : 'parchment-light';
+  }
+  const trimmed = rawId.trim();
+  if (isBuiltinThemeId(trimmed)) {
+    return trimmed;
+  }
+  if (Object.prototype.hasOwnProperty.call(LEGACY_THEME_MIGRATION_MAP, trimmed)) {
+    return LEGACY_THEME_MIGRATION_MAP[trimmed];
+  }
+  if (trimmed.startsWith('custom-') || trimmed.endsWith(':theme')) {
+    return trimmed;
+  }
+  if (fallbackMode === 'dark' || /dark/i.test(trimmed)) {
+    return 'parchment-dark';
+  }
+  return 'parchment-light';
+}
 
 export const READING_FONT_STACKS: Record<ReadingFontStyle, string> = {
   serif:
@@ -91,7 +161,7 @@ export const READING_FONT_STACKS: Record<ReadingFontStyle, string> = {
 };
 
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
-  themeId: 'light-warm',
+  themeId: 'parchment-light',
   customColors: {},
   fontSize: 16,
   fontWeight: 400,
@@ -217,12 +287,20 @@ export function getBuiltinThemePreset(id: string): ThemePresetDefinition {
 export function resolveAppearanceTheme(
   config: AppearanceConfig,
   customThemes: ThemePresetDefinition[] = []
-): { mode: ThemeMode; colors: ThemeColorTokens; matchedThemeId: string } {
+): {
+  mode: ThemeMode;
+  colors: ThemeColorTokens;
+  matchedThemeId: string;
+  isBuiltin: boolean;
+  hasCustomColors: boolean;
+} {
   const allThemes = [...BUILTIN_THEME_PRESETS, ...customThemes];
   const basePreset =
     allThemes.find((t) => t.id === config.themeId) ?? BUILTIN_THEME_PRESETS[0];
+  const isBuiltin = !basePreset.isCustomPlugin && isBuiltinThemeId(basePreset.id);
 
   const custom = config.customColors ?? {};
+  const hasCustomColors = Object.keys(normalizeCustomColors(custom)).length > 0;
   const canvas = isValidHexColor(custom.canvas)
     ? normalizeHex(custom.canvas)
     : basePreset.colors.canvas;
@@ -245,6 +323,10 @@ export function resolveAppearanceTheme(
   const surface = isValidHexColor(custom.canvas)
     ? deriveSurfaceFromCanvas(canvas, mode === 'dark')
     : basePreset.colors.surface;
+  const border =
+    isValidHexColor(custom.canvas) || isValidHexColor(custom.ink)
+      ? mixHex(canvas, ink, mode === 'dark' ? 0.14 : 0.12)
+      : basePreset.colors.border ?? mixHex(canvas, ink, mode === 'dark' ? 0.14 : 0.12);
   const muted =
     isValidHexColor(custom.ink) || isValidHexColor(custom.canvas)
       ? deriveMutedFromInk(ink, canvas)
@@ -259,11 +341,14 @@ export function resolveAppearanceTheme(
 
   return {
     matchedThemeId: basePreset.id,
+    isBuiltin,
+    hasCustomColors,
     mode,
     colors: {
       frame,
       canvas,
       surface,
+      border,
       ink,
       muted,
       accent,
@@ -291,6 +376,31 @@ export function buildReadingFontStack(
   return parts.join(', ');
 }
 
+const THEME_INLINE_VARS = [
+  '--color-frame',
+  '--color-canvas',
+  '--color-surface',
+  '--color-border',
+  '--color-ink',
+  '--color-muted',
+  '--color-accent',
+  '--color-accent-hover',
+  '--color-accent-soft',
+  '--bg',
+  '--surface',
+  '--surface-muted',
+  '--border',
+  '--text',
+  '--text-muted',
+  '--accent',
+  '--accent-hover',
+  '--accent-soft',
+  '--brand-bg',
+  '--brand-ring',
+  '--brand-integral',
+  '--brand-star'
+] as const;
+
 export function applyAppearanceToDocument(
   config: AppearanceConfig,
   customThemes: ThemePresetDefinition[] = []
@@ -298,22 +408,51 @@ export function applyAppearanceToDocument(
   if (typeof document === 'undefined') return;
   const resolved = resolveAppearanceTheme(config, customThemes);
   const root = document.documentElement;
-  const { colors, mode } = resolved;
+  const { colors, mode, isBuiltin, hasCustomColors, matchedThemeId } = resolved;
 
-  root.style.setProperty('--color-frame', hexToRgbTriplet(colors.frame));
-  root.style.setProperty('--color-canvas', hexToRgbTriplet(colors.canvas));
-  root.style.setProperty('--color-surface', hexToRgbTriplet(colors.surface));
-  root.style.setProperty('--color-ink', hexToRgbTriplet(colors.ink));
-  root.style.setProperty('--color-muted', hexToRgbTriplet(colors.muted));
-  root.style.setProperty('--color-accent', hexToRgbTriplet(colors.accent));
-  root.style.setProperty(
-    '--color-accent-hover',
-    hexToRgbTriplet(colors.accentHover)
-  );
-  root.style.setProperty(
-    '--color-accent-soft',
-    hexToRgbTriplet(colors.accentSoft)
-  );
+  const dataThemeValue = isBuiltin
+    ? matchedThemeId
+    : mode === 'dark'
+      ? 'parchment-dark'
+      : 'parchment-light';
+
+  root.setAttribute('data-theme', dataThemeValue);
+  root.setAttribute('data-theme-mode', mode);
+  root.classList.toggle('dark', mode === 'dark');
+  root.style.colorScheme = mode;
+
+  if (isBuiltin && !hasCustomColors) {
+    // 清除内联覆盖，确保 src/index.css 的 [data-theme="..."] 为唯一权威来源
+    for (const varName of THEME_INLINE_VARS) {
+      root.style.removeProperty(varName);
+    }
+  } else {
+    const borderHex = colors.border ?? mixHex(colors.canvas, colors.ink, mode === 'dark' ? 0.14 : 0.12);
+    root.style.setProperty('--color-frame', hexToRgbTriplet(colors.frame));
+    root.style.setProperty('--color-canvas', hexToRgbTriplet(colors.canvas));
+    root.style.setProperty('--color-surface', hexToRgbTriplet(colors.surface));
+    root.style.setProperty('--color-border', hexToRgbTriplet(borderHex));
+    root.style.setProperty('--color-ink', hexToRgbTriplet(colors.ink));
+    root.style.setProperty('--color-muted', hexToRgbTriplet(colors.muted));
+    root.style.setProperty('--color-accent', hexToRgbTriplet(colors.accent));
+    root.style.setProperty(
+      '--color-accent-hover',
+      hexToRgbTriplet(colors.accentHover)
+    );
+    root.style.setProperty(
+      '--color-accent-soft',
+      hexToRgbTriplet(colors.accentSoft)
+    );
+    root.style.setProperty('--bg', colors.frame);
+    root.style.setProperty('--surface', colors.canvas);
+    root.style.setProperty('--surface-muted', colors.surface);
+    root.style.setProperty('--border', borderHex);
+    root.style.setProperty('--text', colors.ink);
+    root.style.setProperty('--text-muted', colors.muted);
+    root.style.setProperty('--accent', colors.accent);
+    root.style.setProperty('--accent-hover', colors.accentHover);
+    root.style.setProperty('--accent-soft', colors.accentSoft);
+  }
 
   root.style.setProperty('--prose-font-size', `${clampFontSize(config.fontSize)}px`);
   root.style.setProperty(
@@ -328,10 +467,6 @@ export function applyAppearanceToDocument(
     '--font-reading',
     buildReadingFontStack(config)
   );
-
-  root.classList.toggle('dark', mode === 'dark');
-  root.setAttribute('data-theme-mode', mode);
-  root.style.colorScheme = mode;
 
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
@@ -364,11 +499,22 @@ export function loadAppearanceConfig(): AppearanceConfig {
         ? parsed.customFontName.trim()
         : undefined;
 
+    const rawCache =
+      parsed.resolvedThemeCache &&
+      typeof parsed.resolvedThemeCache === 'object' &&
+      !Array.isArray(parsed.resolvedThemeCache)
+        ? (parsed.resolvedThemeCache as Record<string, unknown>)
+        : null;
+    const fallbackMode: ThemeMode | undefined =
+      rawCache?.mode === 'dark'
+        ? 'dark'
+        : rawCache?.mode === 'light'
+          ? 'light'
+          : undefined;
+    const migratedThemeId = migrateLegacyThemeId(parsed.themeId, fallbackMode);
+
     return {
-      themeId:
-        typeof parsed.themeId === 'string' && parsed.themeId.trim()
-          ? parsed.themeId.trim()
-          : DEFAULT_APPEARANCE_CONFIG.themeId,
+      themeId: migratedThemeId,
       customColors: normalizeCustomColors(parsed.customColors),
       fontSize: clampFontSize(parsed.fontSize),
       fontWeight: clampFontWeight(parsed.fontWeight),

@@ -17,6 +17,13 @@ import {
   buildDemoStudyGuide,
   parseStudyGuideJson
 } from '../src/services/studyGuide.ts';
+import {
+  dedupeEmptySessionsOnStartup,
+  findReusableEmptySession,
+  isEmptyDefaultSession,
+  type EmptySessionLike
+} from '../src/lib/session/emptySession.ts';
+import { migrateLegacyThemeId } from '../src/lib/theme/appearanceStorage.ts';
 import type { MistakeItem } from '../src/types/mistake';
 
 describe('chunker subject guards and operator extraction', () => {
@@ -263,5 +270,102 @@ describe('formatLlmErrorMessage', () => {
     });
     assert.ok(!scrubbed.includes(leaked), 'Formatted error must never leak API key');
     assert.ok(scrubbed.includes('[已隐藏]'));
+  });
+});
+
+describe('emptySession reuse and startup deduplication', () => {
+  const makeSession = (overrides: Partial<EmptySessionLike> = {}): EmptySessionLike => ({
+    id: overrides.id ?? 's1',
+    title: overrides.title ?? '新对话',
+    subjectId: overrides.subjectId ?? 'unclassified',
+    archived: overrides.archived,
+    sessionKind: overrides.sessionKind,
+    examSetId: overrides.examSetId,
+    questionId: overrides.questionId,
+    messages: overrides.messages ?? [],
+    updatedAt: overrides.updatedAt ?? '2026-12-24T10:00:00.000Z'
+  });
+
+  it('reuses active empty session or latest unclassified empty session', () => {
+    const activeEmpty = makeSession({ id: 'active-empty', updatedAt: '2026-12-24T09:00:00.000Z' });
+    const newerEmpty = makeSession({ id: 'newer-empty', updatedAt: '2026-12-24T11:00:00.000Z' });
+    const nonEmpty = makeSession({
+      id: 'non-empty',
+      title: '极限计算',
+      messages: [{ role: 'user', text: '求极限' }],
+      updatedAt: '2026-12-24T12:00:00.000Z'
+    });
+    const archivedEmpty = makeSession({ id: 'arch-empty', archived: true, updatedAt: '2026-12-24T13:00:00.000Z' });
+    const creatorEmpty = makeSession({ id: 'creator-empty', sessionKind: 'creator', updatedAt: '2026-12-24T13:30:00.000Z' });
+
+    assert.equal(isEmptyDefaultSession(archivedEmpty), false);
+    assert.equal(isEmptyDefaultSession(creatorEmpty), false);
+
+    // 当前选中的就是空会话时直接复用当前会话
+    assert.equal(
+      findReusableEmptySession([nonEmpty, activeEmpty, newerEmpty], 'active-empty')?.id,
+      'active-empty'
+    );
+
+    // 当前选中的有消息时，复用最近一条未分类空会话（忽略归档/创造空壳）
+    assert.equal(
+      findReusableEmptySession([nonEmpty, activeEmpty, newerEmpty, archivedEmpty, creatorEmpty], 'non-empty')?.id,
+      'newer-empty'
+    );
+  });
+
+  it('returns null when active session has messages and no empty unclassified session exists', () => {
+    const list = [
+      makeSession({ id: 'm1', title: '泰勒展开', messages: [{ role: 'user', text: 'hi' }] }),
+      makeSession({ id: 'm2', title: '新对话', subjectId: 'calculus', messages: [] }),
+      makeSession({ id: 'm3', title: '新对话', examSetId: 'exam-1', messages: [] })
+    ];
+
+    assert.equal(findReusableEmptySession(list, 'm1'), null);
+  });
+
+  it('deduplicates duplicate empty sessions on startup keeping the latest when active is non-empty', () => {
+    const list = [
+      makeSession({ id: 'chat-1', title: '线性方程组', messages: [{ role: 'user', text: 'hi' }], updatedAt: '2026-12-24T10:00:00.000Z' }),
+      makeSession({ id: 'empty-old', updatedAt: '2026-12-24T08:00:00.000Z' }),
+      makeSession({ id: 'empty-mid', updatedAt: '2026-12-24T09:00:00.000Z' }),
+      makeSession({ id: 'empty-new', updatedAt: '2026-12-24T11:00:00.000Z' })
+    ];
+
+    const res = dedupeEmptySessionsOnStartup(list, 'chat-1');
+    assert.deepEqual(res.sessions.map((s) => s.id), ['chat-1', 'empty-new']);
+    assert.deepEqual(res.removedIds.sort(), ['empty-mid', 'empty-old']);
+    assert.equal(res.activeSessionId, 'chat-1');
+  });
+
+  it('prioritizes keeping currently selected empty session during startup deduplication', () => {
+    const list = [
+      makeSession({ id: 'empty-selected', updatedAt: '2026-12-24T08:00:00.000Z' }),
+      makeSession({ id: 'empty-newer', updatedAt: '2026-12-24T11:00:00.000Z' })
+    ];
+
+    const res = dedupeEmptySessionsOnStartup(list, 'empty-selected');
+    assert.deepEqual(res.sessions.map((s) => s.id), ['empty-selected']);
+    assert.deepEqual(res.removedIds, ['empty-newer']);
+    assert.equal(res.activeSessionId, 'empty-selected');
+  });
+});
+
+describe('migrateLegacyThemeId', () => {
+  it('migrates legacy builtin theme IDs to parchment-light/dark and keeps new & plugin IDs', () => {
+    assert.equal(migrateLegacyThemeId('parchment-light'), 'parchment-light');
+    assert.equal(migrateLegacyThemeId('parchment-dark'), 'parchment-dark');
+    assert.equal(migrateLegacyThemeId('crisp-light'), 'crisp-light');
+    assert.equal(migrateLegacyThemeId('crisp-dark'), 'crisp-dark');
+
+    assert.equal(migrateLegacyThemeId('light-warm'), 'parchment-light');
+    assert.equal(migrateLegacyThemeId('light-clean'), 'parchment-light');
+    assert.equal(migrateLegacyThemeId('dark-warm'), 'parchment-dark');
+    assert.equal(migrateLegacyThemeId('dark-ink'), 'parchment-dark');
+
+    assert.equal(migrateLegacyThemeId('unknown-theme', 'dark'), 'parchment-dark');
+    assert.equal(migrateLegacyThemeId('unknown-theme', 'light'), 'parchment-light');
+    assert.equal(migrateLegacyThemeId('custom-theme-bamboo-ink'), 'custom-theme-bamboo-ink');
+    assert.equal(migrateLegacyThemeId('my-bundle:theme'), 'my-bundle:theme');
   });
 });

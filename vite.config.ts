@@ -485,11 +485,17 @@ export default defineConfig({
         short_name: 'SocraticCalc',
         description: '大一高等数学与线性代数苏格拉底防剧透解题与真题复盘助手',
         theme_color: '#a65d37',
-        background_color: '#efebe2',
+        background_color: '#FAF7F2',
         display: 'standalone',
         orientation: 'portrait',
         start_url: '/',
         icons: [
+          {
+            src: '/favicon.svg',
+            sizes: 'any',
+            type: 'image/svg+xml',
+            purpose: 'any'
+          },
           {
             src: '/pwa-192x192.png',
             sizes: '192x192',

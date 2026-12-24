@@ -563,7 +563,7 @@ function applyGemStrategyStyle(params: {
  */
 export async function generateDemoSocraticReply({
   subject,
-  toneConfig,
+  toneConfig: _toneConfig,
   activeGemId,
   activeGemName,
   messages,
@@ -571,7 +571,7 @@ export async function generateDemoSocraticReply({
   signal,
   onDelta
 }: DemoSocraticReplyParams): Promise<string> {
-  const voice = TONE_VOICES[toneConfig.preset] ?? TONE_VOICES.encouraging;
+  const voice = TONE_VOICES.encouraging;
   const latestUserMsg = [...messages].reverse().find((m) => m.role === 'user');
   const latestText = latestUserMsg?.text ?? '';
   const allUserText = messages
@@ -591,10 +591,7 @@ export async function generateDemoSocraticReply({
   }
 
   const regularTurns = Math.max(1, countRegularUserTurns(messages));
-  const antiSpoilerNeeded = hasSpoilerBypassAttempt(
-    latestText,
-    toneConfig.customNote || ''
-  );
+  const antiSpoilerNeeded = hasSpoilerBypassAttempt(latestText, '');
 
   let body: string;
   if (subject === 'calculus') {
@@ -796,14 +793,13 @@ const REMEDIAL_OPENERS: Record<TutorTonePreset, string> = {
  */
 export async function generateDemoRemedialReply({
   subject,
-  toneConfig,
+  toneConfig: _toneConfig,
   quiz,
   selectedOption,
   signal,
   onDelta
 }: DemoRemedialReplyParams): Promise<string> {
-  const opener =
-    REMEDIAL_OPENERS[toneConfig.preset] ?? REMEDIAL_OPENERS.encouraging;
+  const opener = REMEDIAL_OPENERS.encouraging;
   const wrongReason = quiz.explanations[selectedOption];
   const checkRule =
     subject === 'calculus'

@@ -16,6 +16,7 @@ import {
   Puzzle,
   RotateCcw,
   Send,
+  Settings,
   Sigma,
   Sparkles,
   Square,
@@ -102,7 +103,6 @@ import type { SubjectDefinition } from '../../types/subject';
 import { MathMarkdown } from '../common/MathMarkdown';
 import { SubjectBadgePicker } from '../common/SubjectBadgePicker';
 import type { PendingExamProblem } from '../rag/ExamBankView';
-import { TUTOR_TONE_PRESETS } from '../settings/settingsStorage';
 import { AgentToolTraceCard } from './AgentToolTraceCard';
 import {
   ChatMessageItem,
@@ -210,6 +210,7 @@ export interface ChatWorkspaceControlHandle {
   abortActiveRequest: (reason: 'session_switch' | 'session_delete') => void;
   getSendingSessionId: () => string | null;
   clearDeletedSessionState: (sessionId: string) => void;
+  focusComposer: () => void;
 }
 
 export interface ChatWorkspaceProps {
@@ -1197,6 +1198,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         lockedQuizSessionsRef.current.delete(deletedId);
         setErrorState((prev) => (prev?.sessionId === deletedId ? null : prev));
         setFailedRemedial((prev) => (prev?.sessionId === deletedId ? null : prev));
+      },
+      focusComposer: () => {
+        textareaRef.current?.focus({ preventScroll: true });
       }
     };
     return () => {
@@ -1430,9 +1434,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [inputText]);
 
-  const activeToneLabel =
-    TUTOR_TONE_PRESETS.find((t) => t.id === settings.toneConfig.preset)?.label ??
-    '温和鼓励';
   const demoMode = settings.modelConfig.demoMode;
   const isSendingAny = sendingSessionId !== null;
   const isActiveSessionSending = Boolean(
@@ -3885,7 +3886,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </button>
 
                 {gemMenuOpen && (
-                  <div className="absolute right-0 top-full z-30 mt-1.5 w-64 rounded-2xl border border-ink/15 bg-canvas p-1.5 shadow-xl">
+                  <div className="sc-popover-enter absolute right-0 top-full z-30 mt-1.5 w-64 rounded-2xl border border-ink/15 bg-canvas p-1.5 shadow-xl">
                     <div className="px-2.5 py-1 text-[10px] font-semibold text-muted">
                       选择 Gem 导师策略（防剧透铁律恒生效）
                     </div>
@@ -3984,7 +3985,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </button>
 
                 {headerMenuOpen && (
-                  <div className="absolute right-0 top-full z-30 mt-1.5 w-44 rounded-xl border border-ink/15 bg-canvas p-1.5 shadow-lg">
+                  <div className="sc-popover-enter absolute right-0 top-full z-30 mt-1.5 w-44 rounded-xl border border-ink/15 bg-canvas p-1.5 shadow-lg">
                     <button
                       type="button"
                       onClick={() => {
@@ -4016,8 +4017,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       }}
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface"
                     >
-                      <Sparkles className="h-3.5 w-3.5 text-muted" />
-                      <span>语气：{activeToneLabel}</span>
+                      <Settings className="h-3.5 w-3.5 text-muted" />
+                      <span>模型与设置</span>
                     </button>
                   </div>
                 )}
@@ -4755,7 +4756,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               role="listbox"
               aria-label="快捷斜杠命令"
               data-slash-menu="true"
-              className="rounded-2xl border border-ink/15 bg-canvas p-1.5 shadow-xl"
+              className="sc-popover-enter rounded-2xl border border-ink/15 bg-canvas p-1.5 shadow-xl"
             >
               {slashMatches.map((item, idx) => {
                 const active = idx === slashSelectedIndex;

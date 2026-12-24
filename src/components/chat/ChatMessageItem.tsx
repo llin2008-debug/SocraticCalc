@@ -6,7 +6,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   ClipboardCheck,
   Copy,
   Layers,
@@ -93,71 +92,77 @@ export const RagCitationsBar: React.FC<RagCitationsBarProps> = React.memo(
           <span className="shrink-0 rounded-md bg-canvas/90 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
             最高 {Math.round(ragCitations[0].score * 100)}%
           </span>
-          {isExpanded ? (
-            <ChevronUp className="h-3.5 w-3.5 shrink-0 text-accent" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-accent" />
-          )}
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 text-accent transition-transform duration-200 ${
+              isExpanded ? 'rotate-180' : 'rotate-0'
+            }`}
+          />
         </button>
 
-        {isExpanded && (
-          <div className="mt-1.5 space-y-2 rounded-xl border border-ink/10 bg-surface/70 p-2.5 text-xs shadow-sm">
-            {ragCitations.map((citation) => (
-              <div
-                key={citation.chunkId}
-                className="rounded-lg border border-ink/10 bg-canvas/75 p-2"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="min-w-0 break-words font-semibold text-ink">
-                    {citation.chunkTitle}
-                  </span>
-                  <span className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                    匹配度 {Math.round(citation.score * 100)}%
-                  </span>
-                </div>
-                <p className="mt-0.5 truncate text-[10px] text-muted">
-                  来源：{citation.docTitle}
-                  {citation.year ? ` · ${citation.year}` : ''} · 词法{' '}
-                  {citation.breakdown.lexicalScore.toFixed(2)} / 算子{' '}
-                  {citation.breakdown.mathScore.toFixed(2)} / 标签{' '}
-                  {citation.breakdown.tagScore.toFixed(2)}
-                </p>
-                {(citation.matchedOperators.length > 0 ||
-                  citation.matchedTags.length > 0) && (
-                  <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
-                    {citation.matchedOperators.slice(0, 4).map((op) => (
-                      <span
-                        key={op}
-                        className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-emerald-800 dark:text-emerald-300"
-                      >
-                        算子 {op}
-                      </span>
-                    ))}
-                    {citation.matchedTags.slice(0, 4).map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-800 dark:text-amber-300"
-                      >
-                        #{tag}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {citation.hintSummary && (
-                  <div className="mt-1.5 border-t border-ink/10 pt-1.5 text-[11px] text-ink/80">
-                    <span className="font-semibold text-amber-800 dark:text-amber-300">
-                      防剧透思路方向：
+        <div
+          className="sc-collapse"
+          data-open={isExpanded ? 'true' : 'false'}
+          aria-hidden={!isExpanded}
+        >
+          <div className="sc-collapse-inner">
+            <div className="mt-1.5 space-y-2 rounded-xl border border-ink/10 bg-surface/70 p-2.5 text-xs shadow-sm">
+              {ragCitations.map((citation) => (
+                <div
+                  key={citation.chunkId}
+                  className="rounded-lg border border-ink/10 bg-canvas/75 p-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="min-w-0 break-words font-semibold text-ink">
+                      {citation.chunkTitle}
                     </span>
-                    <MathMarkdown
-                      content={citation.hintSummary}
-                      className="mt-0.5 text-[12px] leading-6 text-ink/85"
-                    />
+                    <span className="shrink-0 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      匹配度 {Math.round(citation.score * 100)}%
+                    </span>
                   </div>
-                )}
-              </div>
-            ))}
+                  <p className="mt-0.5 truncate text-[10px] text-muted">
+                    来源：{citation.docTitle}
+                    {citation.year ? ` · ${citation.year}` : ''} · 词法{' '}
+                    {citation.breakdown.lexicalScore.toFixed(2)} / 算子{' '}
+                    {citation.breakdown.mathScore.toFixed(2)} / 标签{' '}
+                    {citation.breakdown.tagScore.toFixed(2)}
+                  </p>
+                  {(citation.matchedOperators.length > 0 ||
+                    citation.matchedTags.length > 0) && (
+                    <div className="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+                      {citation.matchedOperators.slice(0, 4).map((op) => (
+                        <span
+                          key={op}
+                          className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-emerald-800 dark:text-emerald-300"
+                        >
+                          算子 {op}
+                        </span>
+                      ))}
+                      {citation.matchedTags.slice(0, 4).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-800 dark:text-amber-300"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {citation.hintSummary && (
+                    <div className="mt-1.5 border-t border-ink/10 pt-1.5 text-[11px] text-ink/80">
+                      <span className="font-semibold text-amber-800 dark:text-amber-300">
+                        防剧透思路方向：
+                      </span>
+                      <MathMarkdown
+                        content={citation.hintSummary}
+                        className="mt-0.5 text-[12px] leading-6 text-ink/85"
+                      />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
-        )}
+        </div>
       </div>
     );
   }

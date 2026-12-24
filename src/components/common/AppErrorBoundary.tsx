@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, ChevronDown, Download, RotateCw } from 'lucide-react';
 import { sanitizeErrorText } from '../../services/llm';
+import { BrandLogo } from '../BrandLogo';
 
 interface AppErrorBoundaryProps {
   children: React.ReactNode;
@@ -94,8 +95,14 @@ export class AppErrorBoundary extends React.Component<
       <div className="flex min-h-screen w-full items-center justify-center bg-frame p-4 text-ink sm:p-6">
         <div
           role="alert"
-          className="w-full max-w-lg rounded-3xl border border-ink/10 bg-canvas p-6 shadow-sm sm:p-8"
+          className="w-full max-w-lg rounded-2xl border border-border bg-canvas p-6 shadow-sm sm:p-8"
         >
+          <div className="mb-4 flex items-center gap-2">
+            <BrandLogo size={28} />
+            <span className="text-sm font-bold tracking-tight text-ink">
+              SocraticCalc
+            </span>
+          </div>
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300">
               <AlertTriangle className="h-5 w-5" aria-hidden="true" />

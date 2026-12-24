@@ -5,7 +5,20 @@ import {
   saveChatSessionsAsync,
   type ChatSession
 } from '../components/chat/chatStorage';
+import {
+  dedupeEmptySessionsOnStartup,
+  findReusableEmptySession
+} from '../lib/session/emptySession';
 import type { SubjectType } from '../types/rag';
+
+export interface CreateSessionParams {
+  title?: string;
+  subject?: SubjectType;
+  subjectId?: string;
+  sessionKind?: 'study' | 'creator';
+  examSetId?: string;
+  questionId?: string;
+}
 
 export interface UseChatSessionsResult {
   isHydrated: boolean;
@@ -15,14 +28,7 @@ export interface UseChatSessionsResult {
   storageWarning: string | null;
   setSessions: React.Dispatch<React.SetStateAction<ChatSession[]>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string>>;
-  createSession: (params?: {
-    title?: string;
-    subject?: SubjectType;
-    subjectId?: string;
-    sessionKind?: 'study' | 'creator';
-    examSetId?: string;
-    questionId?: string;
-  }) => ChatSession;
+  createSession: (params?: CreateSessionParams) => ChatSession;
   renameSession: (sessionId: string, nextRawTitle: string) => void;
   toggleArchiveSession: (sessionId: string) => void;
   updateSessionSubject: (
@@ -34,10 +40,23 @@ export interface UseChatSessionsResult {
   dismissStorageWarning: () => void;
 }
 
+function isPlainNewChatParams(params?: CreateSessionParams): boolean {
+  if (!params) return true;
+  return (
+    !params.title?.trim() &&
+    params.subject === undefined &&
+    !params.subjectId?.trim() &&
+    params.sessionKind !== 'creator' &&
+    !params.examSetId?.trim() &&
+    !params.questionId?.trim()
+  );
+}
+
 /**
  * 全应用统一的会话状态单一数据源：
  * - 强制等待 Dexie 水合完成才允许写回，避免空白默认会话覆盖历史数据
- * - 供 AppSidebar 左侧栏、移动端顶栏与 ChatWorkspace 共享同一套会话列表与活跃 ID
+ * - 启动时自动清理重复的 0 消息空「新对话」并持久化
+ * - 点击「+ 新建对话」优先复用已有空会话，防止连点堆满空壳
  */
 export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
   const [isHydrated, setIsHydrated] = useState(false);
@@ -48,6 +67,8 @@ export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
   const skipNextPersistRef = useRef(false);
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
 
   useEffect(() => {
     let cancelled = false;
@@ -55,9 +76,16 @@ export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
 
     void loadChatSessionsAsync().then((loaded) => {
       if (cancelled) return;
-      skipNextPersistRef.current = true;
-      setSessions(loaded.sessions);
-      setActiveSessionId(loaded.activeSessionId);
+      const deduped = dedupeEmptySessionsOnStartup(
+        loaded.sessions,
+        loaded.activeSessionId
+      );
+      // 若启动清理了多余空会话，允许下一次持久化立即落盘同步清理 Dexie
+      skipNextPersistRef.current = deduped.removedIds.length === 0;
+      sessionsRef.current = deduped.sessions;
+      activeSessionIdRef.current = deduped.activeSessionId;
+      setSessions(deduped.sessions);
+      setActiveSessionId(deduped.activeSessionId);
       setIsHydrated(true);
     });
 
@@ -97,16 +125,45 @@ export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
   }, [isHydrated, sessions, activeSession]);
 
   const createSession = useCallback(
-    (params?: {
-      title?: string;
-      subject?: SubjectType;
-      subjectId?: string;
-      sessionKind?: 'study' | 'creator';
-      examSetId?: string;
-      questionId?: string;
-    }): ChatSession => {
+    (params?: CreateSessionParams): ChatSession => {
+      if (isPlainNewChatParams(params)) {
+        const reusable = findReusableEmptySession(
+          sessionsRef.current,
+          activeSessionIdRef.current
+        );
+        if (reusable) {
+          activeSessionIdRef.current = reusable.id;
+          setActiveSessionId(reusable.id);
+          return reusable;
+        }
+
+        const created = createChatSession(params);
+        setSessions((prev) => {
+          const existing = findReusableEmptySession(
+            prev,
+            activeSessionIdRef.current
+          );
+          if (existing) {
+            activeSessionIdRef.current = existing.id;
+            setActiveSessionId(existing.id);
+            return prev;
+          }
+          const next = [created, ...prev];
+          sessionsRef.current = next;
+          return next;
+        });
+        activeSessionIdRef.current = created.id;
+        setActiveSessionId(created.id);
+        return created;
+      }
+
       const created = createChatSession(params);
-      setSessions((prev) => [created, ...prev]);
+      setSessions((prev) => {
+        const next = [created, ...prev];
+        sessionsRef.current = next;
+        return next;
+      });
+      activeSessionIdRef.current = created.id;
       setActiveSessionId(created.id);
       return created;
     },
@@ -175,6 +232,8 @@ export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
       const remaining = prev.filter((session) => session.id !== deletedId);
       if (remaining.length === 0) {
         const replacement = createChatSession();
+        sessionsRef.current = [replacement];
+        activeSessionIdRef.current = replacement.id;
         setActiveSessionId(replacement.id);
         return [replacement];
       }
@@ -183,8 +242,10 @@ export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
           (a, b) =>
             new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
         );
+        activeSessionIdRef.current = sorted[0].id;
         setActiveSessionId(sorted[0].id);
       }
+      sessionsRef.current = remaining;
       return remaining;
     });
   }, []);

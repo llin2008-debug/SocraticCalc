@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   ExternalLink,
   Loader2,
   Puzzle,
@@ -175,14 +174,19 @@ export const AgentToolTraceCard: React.FC<AgentToolTraceCardProps> = React.memo(
               待处理
             </span>
           )}
-          {isOpen ? (
-            <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted" />
-          )}
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform duration-200 ${
+              isOpen ? 'rotate-180' : 'rotate-0'
+            }`}
+          />
         </button>
 
-        {isOpen && (
+        <div
+          className="sc-collapse"
+          data-open={isOpen ? 'true' : 'false'}
+          aria-hidden={!isOpen}
+        >
+          <div className="sc-collapse-inner">
           <div className="mt-1.5 space-y-2 rounded-xl border border-ink/10 bg-surface/75 p-2.5 text-xs shadow-sm">
             {toolTrace.map((entry) => {
               const badge = getStatusBadge(entry);
@@ -430,7 +434,8 @@ export const AgentToolTraceCard: React.FC<AgentToolTraceCardProps> = React.memo(
               );
             })}
           </div>
-        )}
+          </div>
+        </div>
       </div>
     );
   }

@@ -10,9 +10,7 @@ import {
   EyeOff,
   Globe,
   Loader2,
-  MessageSquareHeart,
   PlugZap,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Upload,
@@ -40,14 +38,10 @@ import type {
   SearchAndAgentConfig,
   SearchProvider
 } from '../../types/search';
-import type { AppSettings, ModelConfig, TutorTonePreset } from '../../types/settings';
+import type { AppSettings, ModelConfig } from '../../types/settings';
 import {
-  clampCustomNote,
-  countChars,
   detectProviderPresetId,
-  MAX_CUSTOM_TONE_LENGTH,
   MODEL_PROVIDER_PRESETS,
-  TUTOR_TONE_PRESETS,
   type ProviderPresetId
 } from './settingsStorage';
 
@@ -85,7 +79,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
-  const [customNoteDraft, setCustomNoteDraft] = useState(settings.toneConfig.customNote);
+  const [autoDisabledDemo, setAutoDisabledDemo] = useState(false);
   const [proxyBaseUrlDraft, setProxyBaseUrlDraft] = useState(() =>
     getConfiguredApiBaseUrl()
   );
@@ -100,7 +94,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     summary: BackupSummary;
   } | null>(null);
 
-  const isComposingRef = useRef(false);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const probeAbortRef = useRef<AbortController | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -108,7 +103,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (open) {
       setSelectedPreset(detectProviderPresetId(settings.modelConfig.baseUrl));
-      setCustomNoteDraft(settings.toneConfig.customNote);
       setProxyBaseUrlDraft(getConfiguredApiBaseUrl());
       setProxyBaseSavedTip(null);
       return;
@@ -120,6 +114,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setShowApiKey(false);
     setShowSearchKeys(false);
     setTestResult(null);
+    setAutoDisabledDemo(false);
     setPendingRestore(null);
     setBackupNotice(null);
     setProxyBaseSavedTip(null);
@@ -159,13 +154,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   }, [open, storageRevision]);
 
-  // 当非输入法组合态时，保持草稿与外部设置同步
-  useEffect(() => {
-    if (!isComposingRef.current) {
-      setCustomNoteDraft(settings.toneConfig.customNote);
-    }
-  }, [settings.toneConfig.customNote]);
-
   // 支持 ESC 快捷关闭
   useEffect(() => {
     if (!open) return;
@@ -185,6 +173,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const updateModelConfig = (patch: Partial<ModelConfig>, clearProbe = true) => {
     if (clearProbe) {
       setTestResult(null);
+      setAutoDisabledDemo(false);
     }
     onChange({
       ...settings,
@@ -198,6 +187,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSelectProviderPreset = (presetId: ProviderPresetId) => {
     setSelectedPreset(presetId);
     setTestResult(null);
+    setAutoDisabledDemo(false);
 
     if (presetId === 'custom') {
       return;
@@ -222,6 +212,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     setTesting(true);
     setTestResult(null);
+    setAutoDisabledDemo(false);
 
     try {
       const result = await testModelConnection(settings.modelConfig, {
@@ -229,6 +220,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
       if (!controller.signal.aborted) {
         setTestResult(result);
+        const latest = settingsRef.current;
+        if (
+          result.ok &&
+          latest.modelConfig.apiKey.trim().length > 0 &&
+          latest.modelConfig.demoMode
+        ) {
+          onChange({
+            ...latest,
+            modelConfig: {
+              ...latest.modelConfig,
+              demoMode: false
+            }
+          });
+          setAutoDisabledDemo(true);
+        }
       }
     } finally {
       if (probeAbortRef.current === controller) {
@@ -236,54 +242,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setTesting(false);
       }
     }
-  };
-
-  const handleSelectTone = (preset: TutorTonePreset) => {
-    onChange({
-      ...settings,
-      toneConfig: {
-        ...settings.toneConfig,
-        preset
-      }
-    });
-  };
-
-  const commitCustomNote = (raw: string) => {
-    const clamped = clampCustomNote(raw, MAX_CUSTOM_TONE_LENGTH);
-    setCustomNoteDraft(clamped);
-    if (clamped !== settings.toneConfig.customNote) {
-      onChange({
-        ...settings,
-        toneConfig: {
-          ...settings.toneConfig,
-          customNote: clamped
-        }
-      });
-    }
-  };
-
-  const handleCustomNoteChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const nextValue = event.target.value;
-    if (isComposingRef.current) {
-      // 中文输入法组合拼写过程中不截断，避免打断拼音候选
-      setCustomNoteDraft(nextValue);
-      return;
-    }
-    commitCustomNote(nextValue);
-  };
-
-  const handleCompositionStart = () => {
-    isComposingRef.current = true;
-  };
-
-  const handleCompositionEnd = (event: React.CompositionEvent<HTMLInputElement>) => {
-    isComposingRef.current = false;
-    commitCustomNote(event.currentTarget.value);
-  };
-
-  const handleCustomNoteBlur = () => {
-    isComposingRef.current = false;
-    commitCustomNote(customNoteDraft);
   };
 
   const handleSaveProxyBaseUrl = () => {
@@ -376,7 +334,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const customNoteLength = countChars(customNoteDraft);
   const activePresetMeta = MODEL_PROVIDER_PRESETS.find(
     (item) => item.id === selectedPreset
   );
@@ -386,11 +343,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[1px] sm:items-center sm:p-4"
+      className="sc-modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/45 backdrop-blur-[1px] sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-ink/15 bg-frame text-ink shadow-xl sm:rounded-2xl"
+        className="sc-modal-panel flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-ink/15 bg-frame text-ink shadow-xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 弹窗顶栏 */}
@@ -637,7 +594,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="min-w-0 flex-1">
                       <p className="font-medium break-words">{testResult.message}</p>
 
-                      {testResult.ok && settings.modelConfig.demoMode && (
+                      {testResult.ok && autoDisabledDemo && (
+                        <p
+                          data-auto-disabled-demo="true"
+                          className="mt-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200"
+                        >
+                          连接成功，已自动关闭「免 Key 演示模式」，可直接开始真实对话
+                        </p>
+                      )}
+
+                      {testResult.ok && !autoDisabledDemo && settings.modelConfig.demoMode && (
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-500/20 pt-2">
                           <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
                             当前仍处于免 Key 演示模式，可直接切换：
@@ -652,7 +618,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                       )}
 
-                      {testResult.ok && !settings.modelConfig.demoMode && (
+                      {testResult.ok && !autoDisabledDemo && !settings.modelConfig.demoMode && (
                         <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-300">
                           已启用真实模型接口，可直接开始苏格拉底对话。
                         </p>
@@ -664,86 +630,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
-          {/* 区块 2：回答语气与防剧透边界 */}
-          <section className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-                <MessageSquareHeart className="h-4 w-4" />
-              </span>
-              <h3 className="text-sm font-semibold text-ink">
-                回答语气与防剧透边界
-              </h3>
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {TUTOR_TONE_PRESETS.map((tone) => {
-                const isActive = settings.toneConfig.preset === tone.id;
-                return (
-                  <button
-                    key={tone.id}
-                    type="button"
-                    onClick={() => handleSelectTone(tone.id)}
-                    className={`rounded-xl border p-2.5 text-left transition-all ${
-                      isActive
-                        ? 'border-accent bg-accent-soft/70 text-ink ring-1 ring-accent/25'
-                        : 'border-ink/15 bg-surface/55 text-ink/85 hover:bg-surface'
-                    }`}
-                  >
-                    <p
-                      className={`text-xs font-semibold ${
-                        isActive ? 'text-accent' : 'text-ink'
-                      }`}
-                    >
-                      {tone.label}
-                    </p>
-                    <p className="mt-0.5 text-[11px] leading-snug text-muted">
-                      {tone.description}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* 自定义补充（IME 友好 30 字限制） */}
-            <div className="mt-3.5">
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <label
-                  htmlFor="settings-custom-tone"
-                  className="text-xs font-medium text-ink/85"
-                >
-                  自定义语气补充（可选）
-                </label>
-                <span
-                  className={`text-[11px] font-medium tabular-nums ${
-                    customNoteLength >= MAX_CUSTOM_TONE_LENGTH
-                      ? 'text-amber-600 dark:text-amber-400'
-                      : 'text-muted'
-                  }`}
-                >
-                  {customNoteLength}/{MAX_CUSTOM_TONE_LENGTH}
-                </span>
-              </div>
-              <input
-                id="settings-custom-tone"
-                type="text"
-                value={customNoteDraft}
-                onChange={handleCustomNoteChange}
-                onCompositionStart={handleCompositionStart}
-                onCompositionEnd={handleCompositionEnd}
-                onBlur={handleCustomNoteBlur}
-                placeholder="例如：多用生活类比，公式先说清楚变量含义"
-                className="w-full rounded-xl border border-ink/15 bg-surface/65 px-3 py-2 text-xs text-ink placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
-              />
-            </div>
-
-            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
-              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-              <span>
-                <strong>防剧透铁律优先级高于语气设定</strong>
-                ：此处仅调整表达口吻；即使填写“直接给答案”，系统仍只分步引导而不越界剧透。
-              </span>
-            </div>
-          </section>
+          {/* 助教风格轻量引导（已移除旧版语气设置，统一收敛至创造工坊 / Gem） */}
+          <p className="rounded-xl border border-ink/10 bg-surface/60 px-3.5 py-2.5 text-[11px] leading-relaxed text-muted">
+            助教风格与角色设定请前往「创造工坊」或对话顶栏切换
+          </p>
 
           {/* 区块 3：运行与检索偏好 */}
           <section className="divide-y divide-ink/10 rounded-2xl border border-ink/10 bg-canvas px-4 py-1 shadow-sm">

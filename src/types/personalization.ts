@@ -3,10 +3,12 @@
  */
 
 export type ThemePresetId =
-  | 'light-warm'
-  | 'light-clean'
-  | 'dark-warm'
-  | 'dark-ink';
+  | 'parchment-light'
+  | 'parchment-dark'
+  | 'crisp-light'
+  | 'crisp-dark';
+
+export type ThemeStyleGroup = 'parchment' | 'crisp';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -18,11 +20,19 @@ export interface ThemeColorTokens {
   frame: string;
   canvas: string;
   surface: string;
+  border?: string;
   ink: string;
   muted: string;
   accent: string;
   accentHover: string;
   accentSoft: string;
+}
+
+export interface BrandLogoColors {
+  bg: string;
+  ring: string;
+  integral: string;
+  star: string;
 }
 
 export type CustomThemeColors = Partial<
@@ -34,7 +44,9 @@ export interface ThemePresetDefinition {
   name: string;
   description: string;
   mode: ThemeMode;
+  styleGroup?: ThemeStyleGroup;
   colors: ThemeColorTokens;
+  brandColors?: BrandLogoColors;
   isCustomPlugin?: boolean;
 }
 

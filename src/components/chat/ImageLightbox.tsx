@@ -35,7 +35,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="查看题目图片原图"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
+      className="sc-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <button
@@ -50,7 +50,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
         src={resolvedSrc}
         alt="题目截图放大预览"
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[86dvh] max-w-[94vw] rounded-2xl border border-ink/15 bg-white object-contain shadow-2xl"
+        className="sc-modal-panel max-h-[86dvh] max-w-[94vw] rounded-2xl border border-ink/15 bg-white object-contain shadow-2xl"
       />
     </div>
   );

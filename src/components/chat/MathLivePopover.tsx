@@ -361,7 +361,7 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
 
   if (loadState === 'fallback') {
     return (
-      <div className="space-y-1.5 rounded-2xl border border-ink/15 bg-surface/90 p-2 shadow-sm">
+      <div className="sc-popover-enter space-y-1.5 rounded-2xl border border-ink/15 bg-surface/90 p-2 shadow-sm">
         <div className="flex items-center justify-between px-1 text-[11px] text-muted">
           <span>可视化公式组件暂不可用，已切换为轻符号栏</span>
           <button
@@ -388,7 +388,7 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
       role="dialog"
       aria-label="所见即所得公式编辑器"
       data-mathlive-popover="true"
-      className="max-h-[42dvh] w-full min-w-0 space-y-2 overflow-y-auto rounded-2xl border border-ink/15 bg-canvas p-2.5 text-ink shadow-lg"
+      className="sc-popover-enter max-h-[42dvh] w-full min-w-0 space-y-2 overflow-y-auto rounded-2xl border border-ink/15 bg-canvas p-2.5 text-ink shadow-lg"
     >
       {/* 顶栏 */}
       <div className="flex items-center justify-between gap-2">

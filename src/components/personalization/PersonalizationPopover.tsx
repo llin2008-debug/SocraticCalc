@@ -114,9 +114,75 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
 
   if (!open) return null;
 
-  const allThemes = [...BUILTIN_THEME_PRESETS, ...customThemes];
+  const parchmentThemes = BUILTIN_THEME_PRESETS.filter(
+    (p) => p.styleGroup === 'parchment'
+  );
+  const crispThemes = BUILTIN_THEME_PRESETS.filter(
+    (p) => p.styleGroup === 'crisp'
+  );
   const resolved = resolveAppearanceTheme(appearance, customThemes);
   const hasCustomColors = Object.keys(appearance.customColors ?? {}).length > 0;
+
+  const renderPresetCard = (preset: ThemePresetDefinition) => {
+    const isSelected = appearance.themeId === preset.id;
+    const isCrisp = preset.styleGroup === 'crisp';
+    return (
+      <button
+        key={preset.id}
+        type="button"
+        data-theme-preset={preset.id}
+        onClick={() => handleSelectTheme(preset.id)}
+        className={`flex items-start gap-2 rounded-xl border p-2 text-left transition-all ${
+          isSelected
+            ? 'border-accent bg-accent-soft/65 ring-1 ring-accent/30'
+            : 'border-border bg-surface/50 hover:border-ink/25 hover:bg-surface'
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center border shadow-inner ${
+            isCrisp ? 'rounded-md' : 'rounded-xl'
+          }`}
+          style={{
+            backgroundColor: preset.colors.frame,
+            borderColor: preset.colors.border ?? 'rgba(0,0,0,0.14)'
+          }}
+        >
+          <span
+            className={`flex h-4 w-4 items-center justify-center border ${
+              isCrisp ? 'rounded-[3px]' : 'rounded-[6px]'
+            }`}
+            style={{
+              backgroundColor: preset.colors.canvas,
+              borderColor: preset.colors.border ?? 'rgba(0,0,0,0.12)'
+            }}
+          >
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: preset.colors.accent }}
+            />
+          </span>
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-1">
+            <span className="truncate font-semibold text-ink">
+              {preset.isCustomPlugin
+                ? preset.name
+                : preset.mode === 'dark'
+                  ? '深色'
+                  : '浅色'}
+            </span>
+            {isSelected && (
+              <Check className="h-3.5 w-3.5 shrink-0 text-accent" />
+            )}
+          </div>
+          <p className="mt-0.5 truncate text-[10px] text-muted">
+            {preset.isCustomPlugin ? '自定义主题插件' : preset.name}
+          </p>
+        </div>
+      </button>
+    );
+  };
 
   const handleSelectTheme = (themeId: string) => {
     onChange((prev) => ({
@@ -201,7 +267,7 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
       <div
         aria-hidden="true"
         onClick={onClose}
-        className="fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] lg:hidden"
+        className="sc-modal-backdrop fixed inset-0 z-40 bg-black/35 backdrop-blur-[1px] lg:hidden"
       />
 
       <div
@@ -209,7 +275,7 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="个性化外观与插件设置"
-        className={`fixed inset-x-3 top-[52px] z-50 flex max-h-[min(78vh,620px)] flex-col overflow-y-auto rounded-2xl border border-ink/15 bg-canvas text-ink shadow-2xl sm:inset-x-auto sm:right-3 sm:w-[376px] lg:top-auto lg:right-auto lg:bottom-3 ${
+        className={`sc-popover-enter fixed inset-x-3 top-[52px] z-50 flex max-h-[min(78vh,620px)] flex-col overflow-y-auto rounded-2xl border border-border bg-canvas text-ink shadow-2xl sm:inset-x-auto sm:right-3 sm:w-[376px] lg:top-auto lg:right-auto lg:bottom-3 ${
           sidebarCollapsed ? 'lg:left-[72px]' : 'lg:left-[256px]'
         }`}
       >
@@ -231,59 +297,45 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
 
         {/* 主体内容 */}
         <div className="space-y-4 px-4 py-3.5 text-xs">
-          {/* 1. 主题预设（4 套内置 + 自定义 theme 插件） */}
-          <section className="space-y-2">
+          {/* 1. 主题预设（2 套风格 × 明暗 = 4 版 + 自定义 theme 插件） */}
+          <section className="space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-ink">主题色板</span>
               <span className="text-[11px] text-muted">
-                {resolved.mode === 'dark' ? '深色护眼' : '浅色书卷'}
+                {resolved.mode === 'dark' ? '深色模式' : '浅色模式'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              {allThemes.map((preset) => {
-                const isSelected = appearance.themeId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    data-theme-preset={preset.id}
-                    onClick={() => handleSelectTheme(preset.id)}
-                    className={`flex items-start gap-2 rounded-xl border p-2 text-left transition-all ${
-                      isSelected
-                        ? 'border-accent bg-accent-soft/65 ring-1 ring-accent/30'
-                        : 'border-ink/10 bg-surface/50 hover:border-ink/25 hover:bg-surface'
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-black/15 shadow-inner"
-                      style={{ backgroundColor: preset.colors.canvas }}
-                    >
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: preset.colors.accent }}
-                      />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate font-semibold text-ink">
-                          {preset.name}
-                        </span>
-                        {isSelected && (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-accent" />
-                        )}
-                      </div>
-                      <p className="mt-0.5 truncate text-[10px] text-muted">
-                        {preset.isCustomPlugin
-                          ? '自定义主题插件'
-                          : preset.description}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between px-0.5 text-[10px] text-muted">
+                <span className="font-semibold text-ink/80">书院温润</span>
+                <span>柔和纸感 · 12/16px 圆角</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {parchmentThemes.map(renderPresetCard)}
+              </div>
             </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between px-0.5 text-[10px] text-muted">
+                <span className="font-semibold text-ink/80">清爽锐利</span>
+                <span>现代锐利 · 8/10px 圆角</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {crispThemes.map(renderPresetCard)}
+              </div>
+            </div>
+
+            {customThemes.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="px-0.5 text-[10px] font-semibold text-ink/80">
+                  自定义主题插件
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {customThemes.map(renderPresetCard)}
+                </div>
+              </div>
+            )}
 
             {/* 自定义颜色微调 */}
             <div className="rounded-xl border border-ink/10 bg-surface/45 p-2.5">
