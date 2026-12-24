@@ -154,7 +154,7 @@
 | `vendor-dexie` | `99.87 kB` (gzip `32.64 kB`) | `99.69 kB` (gzip `32.61 kB`) | `99.69 kB` (gzip `32.61 kB`) | -0.18 kB |
 | PWA Precache 条目 / 体积 | `69 entries` (`4977.15 KiB`) | `72` / `76 entries` (`5091.39 KiB`) | **`78 entries` (`5263.77 KiB`)** | 含 Batch 1–3、个人 Agent 与全站视觉统一 |
 
-> 注：拆包前构建通过只读临时 `git worktree` 在 `c292752~1` (`ad21ee0`) 实测；合入 `demoScript.ts`（`44.71 kB`）与 `PersonalAgentPane`（`72.05 kB` / gzip `22.28 kB`，含每日简报与三层上下文管理）按需懒加载后，主入口仍较拆包前净降 **29.3%**（gzip **-29.6%**），全套 `node:test` 单测增至 **`66/66`**。
+> 注：拆包前构建通过只读临时 `git worktree` 在 `c292752~1` (`ad21ee0`) 实测；合入 `demoScript.ts`（`44.71 kB`）与 `PersonalAgentPane`（`72.05 kB` / gzip `22.28 kB`，含每日简报与三层上下文管理）按需懒加载后，主入口仍较拆包前净降 **29.3%**（gzip **-29.6%**），全套 `node:test` 单测增至 **`70/70`**。
 
 ### 4.2 懒加载分包体积表（当前 `vite build` 实测，0 错误 / 0 `Circular chunk` 警告）
 
@@ -188,7 +188,7 @@
 | 离线学案模板外链 | **0 个** 非 SVG `http(s)://` | 单测自动排除 `http://www.w3.org/2000/svg` 命名空间，零外链字体/CDN |
 | MathLive 本地预缓存字体 | **20 个** `.woff2` | `dist/mathlive-fonts/`（0 字体 404） |
 | 主站构建 KaTeX woff2 字体 | **19 个** `.woff2` | `dist/assets/KaTeX_*.woff2` |
-| `npm test`（`node:test`） | **66 / 66 通过**（20 suites，0 失败） | 耗时 `~255 ms`（18 → 38 → 54 → 57 → 61 → 64 → 66 条） |
+| `npm test`（`node:test`） | **70 / 70 通过**（21 suites，0 失败） | 耗时 `~300 ms`（18 → 38 → 54 → 57 → 61 → 64 → 66 → 70 条） |
 | `npm run typecheck` | **0 错误** | `tsc --noEmit` |
 | `npm run build` | **0 错误 / 0 `Circular chunk`** | `vite build` 耗时 `4.46 s` |
 | 无头 Chrome CDP 全站双端验收 | **全 7 页通过（0 溢出 / 0 报错）** | `1440×900` & `375×812` 遍历 `home / agent / notebook / rag / flashcards / memory / studio`，`overflowFailures: 0`、`consoleErrors: 0` |

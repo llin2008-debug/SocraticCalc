@@ -59,6 +59,10 @@ import {
   executePersonalAgentUndo,
   type PersonalAgentHostBridge
 } from '../src/lib/agent/personalAgentTools.ts';
+import {
+  MOBILE_BACK_EXIT_WINDOW_MS,
+  resolveMobileBackAction
+} from '../src/hooks/useMobileBackGuard.ts';
 import type { MistakeItem } from '../src/types/mistake';
 
 describe('chunker subject guards and operator extraction', () => {
@@ -1023,5 +1027,84 @@ describe('Personal Agent (L0-L3): persona isolation, DDL countdown & undo/confir
     assert.match(briefing.text, /6 张到期抽认卡/);
     assert.match(briefing.text, /1 项昨日遗留任务/);
     assert.match(briefing.notifySummary, /高等数学期末考试/);
+  });
+});
+
+describe('resolveMobileBackAction (mobile back guard 4 branches)', () => {
+  it('prioritizes closing an open overlay/drawer over tab navigation or exit', () => {
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: true,
+        activeTab: 'memory',
+        lastExitPromptAt: null,
+        nowMs: 1000
+      }),
+      'close_overlay'
+    );
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: true,
+        activeTab: 'home',
+        lastExitPromptAt: 900,
+        nowMs: 1200
+      }),
+      'close_overlay'
+    );
+  });
+
+  it('navigates back to home when no overlay is open and activeTab is not home', () => {
+    for (const tab of ['chat', 'agent', 'notebook', 'rag', 'flashcards', 'memory', 'studio']) {
+      assert.equal(
+        resolveMobileBackAction({
+          hasOpenOverlay: false,
+          activeTab: tab,
+          lastExitPromptAt: null,
+          nowMs: 5000
+        }),
+        'navigate_home'
+      );
+    }
+  });
+
+  it('prompts exit toast on home when first back or previous prompt expired (>2000ms)', () => {
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: false,
+        activeTab: 'home',
+        lastExitPromptAt: null,
+        nowMs: 10_000
+      }),
+      'prompt_exit'
+    );
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: false,
+        activeTab: 'home',
+        lastExitPromptAt: 10_000,
+        nowMs: 10_000 + MOBILE_BACK_EXIT_WINDOW_MS + 1
+      }),
+      'prompt_exit'
+    );
+  });
+
+  it('allows exit on home when second back fires within 2000ms confirmation window', () => {
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: false,
+        activeTab: 'home',
+        lastExitPromptAt: 10_000,
+        nowMs: 10_800
+      }),
+      'allow_exit'
+    );
+    assert.equal(
+      resolveMobileBackAction({
+        hasOpenOverlay: false,
+        activeTab: 'home',
+        lastExitPromptAt: 10_000,
+        nowMs: 10_000 + MOBILE_BACK_EXIT_WINDOW_MS
+      }),
+      'allow_exit'
+    );
   });
 });

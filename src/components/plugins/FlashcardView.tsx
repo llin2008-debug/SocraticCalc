@@ -237,11 +237,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
         {/* 无框平铺筛选与操作工具条 */}
         <section className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-surface/80 p-0.5">
+          <div className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-xl bg-surface/80 p-0.5">
             <button
               type="button"
               onClick={() => setSelectedDeck('all')}
-              className={`tabular-nums min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${
+              className={`tabular-nums min-h-[28px] whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-all ${
                 selectedDeck === 'all'
                   ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                   : 'text-muted hover:text-ink'
@@ -254,7 +254,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 key={d}
                 type="button"
                 onClick={() => setSelectedDeck(d)}
-                className={`min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${
+                className={`min-h-[28px] whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-all ${
                   selectedDeck === d
                     ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                     : 'text-muted hover:text-ink'
@@ -278,7 +278,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
               type="button"
               onClick={() => void handleExportMd()}
               disabled={filteredAllCards.length === 0}
-              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70 disabled:cursor-not-allowed disabled:opacity-45 sm:text-[13px]"
+              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70 disabled:cursor-not-allowed disabled:opacity-45 sm:text-[13px]"
             >
               <Download className="h-3.5 w-3.5" />
               <span>导出 .md</span>
@@ -286,7 +286,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
-              className="sc-btn-primary inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm sm:text-[13px]"
+              className="sc-btn-primary inline-flex min-h-[36px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm sm:text-[13px]"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>新建卡片</span>
@@ -304,73 +304,148 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
           {viewMode === 'review' ? (
             currentReviewCard ? (
               <section className="mx-auto flex w-full max-w-3xl flex-col gap-3.5">
-                {/* 单层纸面可翻转卡片（消除外框套内灰盒的双重嵌套） */}
-                <div
-                  role="button"
-                  tabIndex={0}
-                  aria-label={isFlipped ? '点击翻回正面' : '点击翻转查看背面答案'}
-                  onClick={() => setIsFlipped((prev) => !prev)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setIsFlipped((prev) => !prev);
-                    }
-                  }}
-                  className="w-full cursor-pointer rounded-2xl border border-border/80 bg-canvas p-5 transition-all hover:border-accent/40 sm:p-7"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
-                        {isFlipped ? '背面 · 核心要点' : '正面 · 考前设问'}
-                      </span>
-                      <span className="rounded-md bg-surface px-2 py-0.5 text-[11px] text-muted">
-                        {currentReviewCard.deck}
-                      </span>
-                      {currentReviewCard.tags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] text-muted"
-                        >
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-
-                    <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
-                      <FlipHorizontal2 className="h-3.5 w-3.5" />
-                      <span>{isFlipped ? '点击翻回正面' : '轻点翻转看答案'}</span>
-                    </span>
-                  </div>
-
-                  <div className="min-h-[168px] py-5">
-                    <MathMarkdown
-                      content={
-                        isFlipped ? currentReviewCard.back : currentReviewCard.front
+                {/* 纯 CSS 3D 翻转卡片（Grid 同格叠放防长公式裁切 + key 防切卡剧透闪烁） */}
+                <div key={currentReviewCard.id} className="sc-flip-scene w-full">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    data-flashcard-flip-card="true"
+                    data-flipped={isFlipped ? 'true' : 'false'}
+                    aria-pressed={isFlipped}
+                    aria-label={isFlipped ? '点击翻回正面' : '点击翻转查看背面答案'}
+                    onClick={() => setIsFlipped((prev) => !prev)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setIsFlipped((prev) => !prev);
                       }
-                      className="text-[15px] leading-7 text-ink"
-                    />
-                  </div>
+                    }}
+                    className={`sc-flip-card w-full cursor-pointer text-left focus-visible:rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 ${
+                      isFlipped ? 'is-flipped' : ''
+                    }`}
+                  >
+                    {/* 正面 · 考前设问 */}
+                    <div
+                      aria-hidden={isFlipped}
+                      className={`sc-flip-face sc-flip-face-front sc-content-card flex flex-col rounded-2xl border p-5 transition-colors sm:p-7 ${
+                        isFlipped ? 'pointer-events-none' : ''
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
+                            正面 · 考前设问
+                          </span>
+                          <span className="rounded-md bg-surface px-2 py-0.5 text-[11px] text-muted">
+                            {currentReviewCard.deck}
+                          </span>
+                          {currentReviewCard.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] text-muted"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
 
-                  {currentReviewCard.sourceSessionId && onJumpToSession && (
-                    <div className="flex justify-end border-t border-border/50 pt-3">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onJumpToSession(currentReviewCard.sourceSessionId!);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent"
-                      >
-                        <span>
-                          跳回原对话
-                          {currentReviewCard.sourceSessionTitle
-                            ? `：${currentReviewCard.sourceSessionTitle}`
-                            : ''}
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
+                          <FlipHorizontal2 className="h-3.5 w-3.5" />
+                          <span>轻点翻转看答案</span>
                         </span>
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      </button>
+                      </div>
+
+                      <div className="min-h-[168px] flex-1 py-5">
+                        <MathMarkdown
+                          content={currentReviewCard.front}
+                          className="text-[15px] leading-7 text-ink"
+                        />
+                      </div>
+
+                      {currentReviewCard.sourceSessionId && onJumpToSession && (
+                        <div className="flex justify-end border-t border-border/50 pt-3">
+                          <button
+                            type="button"
+                            tabIndex={isFlipped ? -1 : 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onJumpToSession(currentReviewCard.sourceSessionId!);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent"
+                          >
+                            <span>
+                              跳回原对话
+                              {currentReviewCard.sourceSessionTitle
+                                ? `：${currentReviewCard.sourceSessionTitle}`
+                                : ''}
+                            </span>
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  )}
+
+                    {/* 背面 · 核心要点 */}
+                    <div
+                      aria-hidden={!isFlipped}
+                      className={`sc-flip-face sc-flip-face-back sc-content-card flex flex-col rounded-2xl border p-5 transition-colors sm:p-7 ${
+                        !isFlipped ? 'pointer-events-none' : ''
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
+                            背面 · 核心要点
+                          </span>
+                          <span className="rounded-md bg-surface px-2 py-0.5 text-[11px] text-muted">
+                            {currentReviewCard.deck}
+                          </span>
+                          {currentReviewCard.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] text-muted"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
+                          <FlipHorizontal2 className="h-3.5 w-3.5" />
+                          <span>点击翻回正面</span>
+                        </span>
+                      </div>
+
+                      <div className="min-h-[168px] flex-1 py-5">
+                        <MathMarkdown
+                          content={currentReviewCard.back}
+                          className="text-[15px] leading-7 text-ink"
+                        />
+                      </div>
+
+                      {currentReviewCard.sourceSessionId && onJumpToSession && (
+                        <div className="flex justify-end border-t border-border/50 pt-3">
+                          <button
+                            type="button"
+                            tabIndex={!isFlipped ? -1 : 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onJumpToSession(currentReviewCard.sourceSessionId!);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent"
+                          >
+                            <span>
+                              跳回原对话
+                              {currentReviewCard.sourceSessionTitle
+                                ? `：${currentReviewCard.sourceSessionTitle}`
+                                : ''}
+                            </span>
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 {/* 低饱和克制三档评分按钮 */}
@@ -447,7 +522,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 filteredAllCards.map((card) => (
                   <article
                     key={card.id}
-                    className="rounded-2xl border border-border/80 bg-canvas p-4 transition-colors hover:border-accent/30 sm:p-5"
+                    className="sc-content-card rounded-2xl border p-4 transition-colors sm:p-5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">

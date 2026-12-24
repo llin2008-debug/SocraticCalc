@@ -847,7 +847,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
 
                 {/* 状态筛选（对齐错题本浅灰槽分段） */}
                 <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
-                  <div className="inline-flex flex-wrap rounded-xl bg-surface/80 p-0.5">
+                  <div className="inline-flex max-w-full shrink-0 flex-wrap rounded-xl bg-surface/80 p-0.5">
                     {(
                       [
                         { id: 'all', label: `全部 (${activeQuestions.length})` },
@@ -869,7 +869,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                         key={f.id}
                         type="button"
                         onClick={() => setQuestionFilter(f.id)}
-                        className={`tabular-nums min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${
+                        className={`tabular-nums min-h-[28px] whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-all ${
                           questionFilter === f.id
                             ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                             : 'text-muted hover:text-ink'
@@ -1136,7 +1136,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
             <div
               role="group"
               aria-label="上传试卷学科归属"
-              className="inline-flex items-center rounded-xl bg-surface/80 p-0.5 text-xs font-medium"
+              className="inline-flex max-w-full shrink-0 flex-wrap items-center rounded-xl bg-surface/80 p-0.5 text-xs font-medium"
             >
               {(
                 [
@@ -1149,7 +1149,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => setUploadSubjectMode(opt.id)}
-                  className={`min-h-[28px] rounded-lg px-2.5 transition-all ${
+                  className={`min-h-[28px] whitespace-nowrap rounded-lg px-2.5 transition-all ${
                     uploadSubjectMode === opt.id
                       ? 'bg-canvas font-medium text-ink shadow-sm ring-1 ring-ink/[0.06]'
                       : 'text-muted hover:text-ink'

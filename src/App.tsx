@@ -12,7 +12,6 @@ import {
   Sparkles,
   Wand2
 } from 'lucide-react';
-import { BrandLogo } from './components/BrandLogo';
 import {
   ChatWorkspace,
   type ChatWorkspaceControlHandle
@@ -36,6 +35,7 @@ import {
 import type { StudioSubTab } from './components/studio/CreatorStudioView';
 import { NewSubjectModal } from './components/subjects/NewSubjectModal';
 import { useChatSessions } from './hooks/useChatSessions';
+import { useMobileBackGuard } from './hooks/useMobileBackGuard';
 import {
   ensureDemoExamSet,
   listExamSetsWithStats
@@ -878,6 +878,44 @@ export default function App() {
     return BASE_TABS.find((t) => t.id === activeTab)?.label ?? 'SocraticCalc';
   }, [activeSession?.title, activeTab, agentNavLabel]);
 
+  const hasOpenMobileOverlay =
+    settingsOpen ||
+    newSubjectOpen ||
+    personalizationOpen ||
+    personalAgentDrawerOpen ||
+    mobileSidebarOpen;
+
+  const handleCloseTopOverlay = useCallback(() => {
+    if (settingsOpen) {
+      setSettingsOpen(false);
+    } else if (newSubjectOpen) {
+      setNewSubjectOpen(false);
+    } else if (personalizationOpen) {
+      setPersonalizationOpen(false);
+    } else if (personalAgentDrawerOpen) {
+      setPersonalAgentDrawerOpen(false);
+    } else if (mobileSidebarOpen) {
+      setMobileSidebarOpen(false);
+    }
+  }, [
+    mobileSidebarOpen,
+    newSubjectOpen,
+    personalAgentDrawerOpen,
+    personalizationOpen,
+    settingsOpen
+  ]);
+
+  const handleNavigateHomeFromBack = useCallback(() => {
+    setActiveTab('home');
+  }, []);
+
+  const { exitToastVisible } = useMobileBackGuard({
+    hasOpenOverlay: hasOpenMobileOverlay,
+    activeTab,
+    onCloseTopOverlay: handleCloseTopOverlay,
+    onNavigateHome: handleNavigateHomeFromBack
+  });
+
   const personalAgentHasAlert = unreadBriefing || urgentDdlInfo.hasUrgent;
 
   return (
@@ -902,8 +940,7 @@ export default function App() {
           >
             <Menu className="h-4 w-4" />
           </button>
-          <BrandLogo size={24} className="shrink-0" title="SocraticCalc" />
-          <span className="truncate text-xs font-semibold text-ink sm:text-sm">
+          <span className="truncate text-sm font-semibold text-ink">
             {mobileTopTitle}
           </span>
         </div>
@@ -1475,6 +1512,18 @@ export default function App() {
             }}
           />
         </React.Suspense>
+      )}
+      {exitToastVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-mobile-back-toast="true"
+          className="sc-popover-enter safe-bottom pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex justify-center px-4 lg:hidden"
+        >
+          <div className="rounded-full border border-border bg-ink/90 px-4 py-2 text-xs font-medium text-canvas shadow-lg backdrop-blur-sm">
+            再按一次返回退出
+          </div>
+        </div>
       )}
     </div>
   );

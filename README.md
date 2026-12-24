@@ -16,7 +16,7 @@ BG4L0070 人工智能通识导论课程双人协作项目，基于 Web + PWA 形
 - **MathLive 公式软键盘（含线性代数标签）与实时预览**：按需懒加载 `mathlive` 可视化公式键盘（微积分 / 线性代数 / 通用符号三标签，内置 2×2 & 3×3 矩阵、行列式、增广矩阵、特征值等模板），由 PWA 本地预缓存 20 个 MathLive `.woff2` 字体（零外部 CDN 字体请求）；输入卡内嵌 KaTeX 实时预览。
 - **统一风格错题本与响应式离线 HTML 学案工坊**：错题本采用对齐主工作台的紧凑工具栏与全局 4 主题语义令牌；支持错题筛选、标记掌握、三档题量学案生成（精简速览版 / 标准复盘版 / 强化刷题版），导出**内联 20 个 KaTeX `.woff2` 字体、零外链**的单文件 `.html` 学案，自带答案折叠、窄屏自动堆叠卡片表格（`.rtable` + `data-label` + 公式左对齐防裁切）、表内数学竖线保护与打印恢复表格 `@media print` 样式。
 - **PDF 试卷裁题、AI 试卷切题、SM-2 抽认卡与创造工坊**：懒加载 `pdfjs-dist` 实现整卷 PDF 本地渲染与框选切题（支持 AI 结构化切题与本地回退）；集成 SM-2 抽认卡、受控 Agent 工具链、结构化长期记忆与「创造工坊」（声明式插件与 Skill 管理）。
-- **容错兜底、单测护城河与无密钥演示**：内置顶层 `AppErrorBoundary` 救生舱（含脱敏备份导出出口）与 API 错误中文人话化，配备 **66 条**零依赖 `node:test` 自动化单测；默认开启免 Key 演示模式（AC-6），数据持久化于 Dexie (IndexedDB)。
+- **容错兜底、单测护城河与无密钥演示**：内置顶层 `AppErrorBoundary` 救生舱（含脱敏备份导出出口）与 API 错误中文人话化，配备 **70 条**零依赖 `node:test` 自动化单测；默认开启免 Key 演示模式（AC-6），数据持久化于 Dexie (IndexedDB)。
 
 ---
 
@@ -41,7 +41,7 @@ npm run dev
 ### 自动化单测、类型检查与生产构建
 
 ```bash
-npm test                                    # 66/66 零依赖 node:test 单测
+npm test                                    # 70/70 零依赖 node:test 单测
 npm run typecheck && npm run build && npm run preview
 ```
 
@@ -95,7 +95,7 @@ SocraticCalc/
 │   ├── REPORT_MATERIALS.md      # 课程报告与答辩 PPT 量化素材包
 │   ├── DEMO_SCRIPT.md           # ≤2 分钟录屏分镜、5 分钟答辩路径与 Q&A 口径
 │   └── SESSION_CHANGELOG_2026-12-24.md  # 本轮 UI 统一、个人 Agent 与细节打磨完整变更录
-├── tests/                       # 零依赖 node:test 单测（66/66）与 ts-loader.mjs（支持 ?raw）
+├── tests/                       # 零依赖 node:test 单测（70/70）与 ts-loader.mjs（支持 ?raw）
 ├── public/
 │   └── sample-exams/            # 预置高数、线代 Markdown 示例真题
 ├── src/

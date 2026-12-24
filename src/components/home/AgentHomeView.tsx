@@ -1,11 +1,21 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   ArrowUp,
+  Check,
   ChevronDown,
   ImagePlus,
   Layers,
-  Sigma
+  Sigma,
+  Sparkles
 } from 'lucide-react';
 import { listMemories } from '../../lib/db/memoryRepo';
 import { listDueFlashcards } from '../../lib/plugins/flashcardService';
@@ -92,11 +102,94 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
 
   const [promptDraft, setPromptDraft] = useState('');
   const [selectedGemId, setSelectedGemId] = useState(activeGemId);
+  const [gemMenuOpen, setGemMenuOpen] = useState(false);
+  const [gemMenuPos, setGemMenuPos] = useState<{
+    top: number;
+    left: number;
+    maxHeight: number;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const gemTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const gemMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setSelectedGemId(activeGemId);
   }, [activeGemId]);
+
+  const selectedGem = useMemo(() => {
+    if (enabledGems.length === 0) return null;
+    return (
+      enabledGems.find((g) => g.id === selectedGemId) ?? enabledGems[0]
+    );
+  }, [enabledGems, selectedGemId]);
+
+  const updateGemMenuPosition = useCallback(() => {
+    const triggerEl = gemTriggerRef.current;
+    if (!triggerEl || typeof window === 'undefined') return;
+    const triggerRect = triggerEl.getBoundingClientRect();
+    const menuEl = gemMenuRef.current;
+    const margin = 12;
+    const gap = 6;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const menuWidth = menuEl?.offsetWidth || Math.min(268, vw - margin * 2);
+    const menuHeight = menuEl?.offsetHeight || 240;
+
+    const left = Math.max(
+      margin,
+      Math.min(triggerRect.left, vw - menuWidth - margin)
+    );
+
+    const maxHeight = Math.max(160, vh - margin * 2);
+    const effectiveHeight = Math.min(menuHeight, maxHeight);
+    let top = triggerRect.bottom + gap;
+    if (top + effectiveHeight > vh - margin) {
+      const aboveTop = triggerRect.top - effectiveHeight - gap;
+      if (aboveTop >= margin || triggerRect.top > vh - triggerRect.bottom) {
+        top = aboveTop;
+      }
+    }
+    top = Math.max(margin, Math.min(top, vh - effectiveHeight - margin));
+    setGemMenuPos({ top, left, maxHeight });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!gemMenuOpen) {
+      setGemMenuPos(null);
+      return;
+    }
+    updateGemMenuPosition();
+    window.addEventListener('resize', updateGemMenuPosition);
+    window.addEventListener('scroll', updateGemMenuPosition, true);
+    return () => {
+      window.removeEventListener('resize', updateGemMenuPosition);
+      window.removeEventListener('scroll', updateGemMenuPosition, true);
+    };
+  }, [gemMenuOpen, enabledGems.length, updateGemMenuPosition]);
+
+  useEffect(() => {
+    if (!gemMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (gemTriggerRef.current?.contains(target)) return;
+      if (gemMenuRef.current?.contains(target)) return;
+      setGemMenuOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setGemMenuOpen(false);
+        gemTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [gemMenuOpen]);
 
   const loadLocalSummary = useCallback(async () => {
     try {
@@ -274,26 +367,107 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
               <span>拍题 / PDF</span>
             </button>
 
-            {enabledGems.length > 0 && (
+            {enabledGems.length > 0 && selectedGem && (
               <div className="relative inline-flex items-center">
-                <select
-                  data-home-gem-select="true"
+                <button
+                  ref={gemTriggerRef}
+                  type="button"
+                  data-home-gem-trigger="true"
                   aria-label="选择助教 Gem"
-                  value={selectedGemId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setSelectedGemId(nextId);
-                    onSelectGem(nextId);
-                  }}
-                  className="appearance-none rounded-lg bg-transparent py-1 pl-2 pr-6 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink focus:outline-none focus:ring-1 focus:ring-accent/35"
+                  aria-haspopup="listbox"
+                  aria-expanded={gemMenuOpen}
+                  onClick={() => setGemMenuOpen((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium transition-colors focus:outline-none focus:ring-1 focus:ring-accent/35 ${
+                    gemMenuOpen
+                      ? 'bg-accent-soft/80 text-accent'
+                      : 'text-muted hover:bg-surface hover:text-ink'
+                  }`}
                 >
-                  {enabledGems.map((gem) => (
-                    <option key={gem.id} value={gem.id}>
-                      {gem.name}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-1.5 h-3 w-3 text-muted/80" />
+                  <Sparkles className="h-3 w-3 shrink-0 text-accent" />
+                  <span className="max-w-[128px] truncate sm:max-w-[168px]">
+                    {selectedGem.name}
+                  </span>
+                  <ChevronDown
+                    className={`h-3 w-3 shrink-0 opacity-80 transition-transform duration-150 ${
+                      gemMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {gemMenuOpen &&
+                  typeof document !== 'undefined' &&
+                  createPortal(
+                    <div
+                      ref={gemMenuRef}
+                      role="listbox"
+                      aria-label="选择助教 Gem"
+                      data-home-gem-listbox="true"
+                      style={{
+                        top: gemMenuPos ? `${gemMenuPos.top}px` : '-9999px',
+                        left: gemMenuPos ? `${gemMenuPos.left}px` : '-9999px',
+                        maxHeight: gemMenuPos
+                          ? `${gemMenuPos.maxHeight}px`
+                          : 'calc(100dvh - 24px)',
+                        visibility: gemMenuPos ? 'visible' : 'hidden',
+                        backgroundColor:
+                          'var(--card-bg, rgb(var(--color-canvas)))'
+                      }}
+                      className="sc-popover-enter fixed z-[60] w-[268px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-border p-1.5 text-ink shadow-xl"
+                    >
+                      <div className="px-2.5 py-1 text-[10px] font-semibold text-muted">
+                        选择助教 Gem（防剧透铁律恒生效）
+                      </div>
+                      <div className="space-y-0.5">
+                        {enabledGems.map((gem) => {
+                          const isSelected = gem.id === selectedGem.id;
+                          return (
+                            <button
+                              key={gem.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              data-home-gem-option={gem.id}
+                              onClick={() => {
+                                setSelectedGemId(gem.id);
+                                onSelectGem(gem.id);
+                                setGemMenuOpen(false);
+                              }}
+                              className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                                isSelected
+                                  ? 'bg-accent-soft/85 text-accent'
+                                  : 'text-ink hover:bg-surface/80'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-xs font-semibold">
+                                    {gem.name}
+                                  </span>
+                                  {gem.config.badge && (
+                                    <span className="shrink-0 rounded bg-surface px-1 py-0.5 text-[9px] font-medium text-muted ring-1 ring-ink/10">
+                                      {gem.config.badge}
+                                    </span>
+                                  )}
+                                </div>
+                                {gem.description && (
+                                  <p className="mt-0.5 line-clamp-2 text-[10px] leading-4 text-muted">
+                                    {gem.description}
+                                  </p>
+                                )}
+                              </div>
+                              {isSelected && (
+                                <Check
+                                  aria-hidden="true"
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>,
+                    document.body
+                  )}
               </div>
             )}
           </div>

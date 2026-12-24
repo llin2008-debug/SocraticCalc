@@ -290,8 +290,11 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
         </p>
 
         {/* 无框平铺筛选、搜索与新增工具栏 */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-surface/80 p-0.5 text-xs">
+        <div
+          data-memory-toolbar="true"
+          className="mt-4 flex flex-wrap items-center justify-between gap-2.5"
+        >
+          <div className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-xl bg-surface/80 p-0.5 text-xs">
             {(
               [
                 { id: 'all', label: `全部 (${memories.length})` },
@@ -304,7 +307,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setFilterKind(tab.id)}
-                className={`tabular-nums min-h-[28px] rounded-lg px-2.5 font-medium transition-all ${
+                className={`tabular-nums min-h-[28px] whitespace-nowrap rounded-lg px-2.5 font-medium transition-all ${
                   filterKind === tab.id
                     ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                     : 'text-muted hover:text-ink'
@@ -315,8 +318,8 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
             ))}
           </div>
 
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:flex-initial">
-            <div className="relative min-w-0 flex-1 sm:w-52 sm:flex-initial">
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
+            <div className="relative min-w-[116px] flex-1 sm:w-52 sm:flex-initial">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted" />
               <input
                 type="text"
@@ -327,23 +330,25 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
                 className="min-h-[36px] w-full rounded-xl border border-border bg-surface/40 py-1.5 pr-3 pl-9 text-xs text-ink placeholder:text-muted/65 focus:border-accent/55 focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/10 sm:text-sm"
               />
             </div>
-            <FilterSortPopover
-              subjects={subjects}
-              selectedSubjectId={subjectFilterId}
-              onChangeSelectedSubjectId={setSubjectFilterId}
-              buttonLabel="学科筛选"
-              compact={false}
-              testId="memory"
-            />
-            <button
-              type="button"
-              data-memory-add-btn="true"
-              onClick={() => setCreateOpen((prev) => !prev)}
-              className="sc-btn-primary inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm sm:text-[13px]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>新增记忆</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <FilterSortPopover
+                subjects={subjects}
+                selectedSubjectId={subjectFilterId}
+                onChangeSelectedSubjectId={setSubjectFilterId}
+                buttonLabel="学科筛选"
+                compact={false}
+                testId="memory"
+              />
+              <button
+                type="button"
+                data-memory-add-btn="true"
+                onClick={() => setCreateOpen((prev) => !prev)}
+                className="sc-btn-primary inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm sm:text-[13px]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>新增记忆</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -431,8 +436,8 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
           </form>
         )}
 
-        {/* 记忆列表（单层纸面卡片，统一错题本留白与行距） */}
-        <div className="mt-4">
+        {/* 记忆列表（独立卡片语义层，明确筛选区与内容区层级） */}
+        <div className="mt-4 border-t border-border/80 pt-4">
           {loading ? (
             <div className="rounded-2xl border border-border/80 bg-surface/40 p-5 text-xs text-muted">
               正在读取本地长期记忆…
@@ -446,7 +451,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               {filteredMemories.map((item) => {
                 const meta = KIND_META[item.kind];
                 const isEditing = editingId === item.id;
@@ -456,7 +461,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
                     data-memory-item={item.id}
                     className={`rounded-2xl border p-4 transition-colors sm:p-5 ${
                       item.enabled
-                        ? 'border-border/80 bg-canvas hover:border-accent/30'
+                        ? 'sc-content-card'
                         : 'border-border/60 bg-surface/35 opacity-75'
                     }`}
                   >

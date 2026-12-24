@@ -605,9 +605,9 @@ export function NotebookView({
               </div>
             </section>
 
-            {/* 多选操作条（无重边框） */}
+            {/* 多选操作条（无重边框，与上方筛选区留出清晰呼吸间距） */}
             {filteredMistakes.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-y border-border/70 py-2 text-xs">
+              <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-y border-border/80 py-2.5 text-xs">
                 <label className="inline-flex cursor-pointer select-none items-center gap-2 font-semibold text-ink">
                   <input ref={selectAllRef} type="checkbox" className="h-4 w-4 accent-accent" checked={allVisibleSelected} onChange={toggleVisibleSelection} />
                   全选当前结果（{filteredMistakes.length}）
@@ -632,7 +632,7 @@ export function NotebookView({
             )}
 
             {/* 错题列表 / 空状态 */}
-            <div className="mt-3.5">
+            <div className={filteredMistakes.length > 0 ? 'mt-4' : 'mt-4 border-t border-border/80 pt-4'}>
               {mistakes.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-border bg-surface/55 px-5 py-10 text-center">
                   <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-accent-soft text-accent"><BookOpen className="h-7 w-7" aria-hidden="true" /></span>
@@ -651,13 +651,13 @@ export function NotebookView({
                   <button type="button" className={`${SECONDARY_BUTTON} mt-3.5`} onClick={resetFilters}><RotateCcw className="h-4 w-4" aria-hidden="true" />重置筛选</button>
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                   {filteredMistakes.map((item, index) => {
                     const isSelected = selectedIds.has(item.id);
                     const mastered = Boolean(item.mastered);
                     const confirming = pendingDeleteId === item.id;
                     return (
-                      <article key={item.id} className={`rounded-2xl border bg-canvas p-4 transition-colors sm:p-5 ${isSelected ? 'border-accent/55 ring-1 ring-accent/15' : 'border-border/80 hover:border-border'}`}>
+                      <article key={item.id} data-selected={isSelected ? 'true' : 'false'} className={`sc-content-card rounded-2xl border p-4 transition-colors sm:p-5 ${isSelected ? 'ring-1 ring-accent/20' : ''}`}>
                         <div className="flex items-start gap-3">
                           <input type="checkbox" checked={isSelected} onChange={() => { setSelectedIds((prev) => { const next = new Set(prev); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; }); setConfirmBulkDelete(false); }} aria-label={`选择第 ${index + 1} 题：${item.topic}`} className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-accent" />
                           <div className="min-w-0 flex-1">

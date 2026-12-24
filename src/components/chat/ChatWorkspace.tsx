@@ -5,6 +5,7 @@ import {
   ArrowDown,
   BookOpen,
   Brain,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -4218,6 +4219,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <div ref={gemMenuRef} className="relative">
                 <button
                   type="button"
+                  aria-haspopup="listbox"
                   aria-expanded={gemMenuOpen}
                   aria-label="切换 Gem 导师策略"
                   onClick={() => setGemMenuOpen((prev) => !prev)}
@@ -4232,25 +4234,37 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </button>
 
                 {gemMenuOpen && (
-                  <div className="sc-popover-enter absolute right-0 top-full z-30 mt-1.5 w-64 rounded-2xl border border-ink/15 bg-canvas p-1.5 shadow-xl">
+                  <div
+                    style={{
+                      backgroundColor:
+                        'var(--card-bg, rgb(var(--color-canvas)))'
+                    }}
+                    className="sc-popover-enter absolute right-0 top-full z-30 mt-1.5 w-64 max-w-[calc(100vw-24px)] rounded-2xl border border-border p-1.5 shadow-xl"
+                  >
                     <div className="px-2.5 py-1 text-[10px] font-semibold text-muted">
                       选择 Gem 导师策略（防剧透铁律恒生效）
                     </div>
-                    <div className="max-h-56 space-y-0.5 overflow-y-auto">
+                    <div
+                      role="listbox"
+                      aria-label="选择 Gem 导师策略"
+                      className="max-h-56 space-y-0.5 overflow-y-auto"
+                    >
                       {enabledGems.map((gem) => {
                         const isSelected = gem.id === activeGem?.id;
                         return (
                           <button
                             key={gem.id}
                             type="button"
+                            role="option"
+                            aria-selected={isSelected}
                             onClick={() => {
                               onSelectGem?.(gem.id);
                               setGemMenuOpen(false);
                             }}
                             className={`flex w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
                               isSelected
-                                ? 'bg-accent-soft/80 text-accent'
-                                : 'text-ink hover:bg-surface'
+                                ? 'bg-accent-soft/85 text-accent'
+                                : 'text-ink hover:bg-surface/80'
                             }`}
                           >
                             <div className="min-w-0 flex-1">
@@ -4259,7 +4273,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   {gem.name}
                                 </span>
                                 {gem.config.badge && (
-                                  <span className="rounded bg-canvas px-1 py-0.5 text-[9px] font-medium text-muted ring-1 ring-ink/10">
+                                  <span className="shrink-0 rounded bg-surface px-1 py-0.5 text-[9px] font-medium text-muted ring-1 ring-ink/10">
                                     {gem.config.badge}
                                   </span>
                                 )}
@@ -4270,6 +4284,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 </p>
                               )}
                             </div>
+                            {isSelected && (
+                              <Check
+                                aria-hidden="true"
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent"
+                              />
+                            )}
                           </button>
                         );
                       })}
