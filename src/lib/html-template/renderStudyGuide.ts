@@ -6,6 +6,11 @@ import type {
   StudyGuidePracticeItem,
   StudyGuideSize
 } from '../../types/mistake';
+import {
+  repairGluedGfmTables,
+  splitMarkdownTableBlocks,
+  type GfmTableBlock
+} from '../markdown/gfmTable';
 import { KATEX_OFFLINE_CSS } from './katexStyles.generated';
 import studyGuideCss from './studyGuide.css?raw';
 import { escapeHtml, texToHtml } from './texToHtml';
@@ -70,110 +75,153 @@ export function renderInlineKatex(text: string | null | undefined): string {
   return parts.join('');
 }
 
+function plainHeaderLabel(header: string): string {
+  return String(header ?? '')
+    .replace(/\*\*|`/g, '')
+    .replace(/\$\$(.+?)\$\$/gs, '$1')
+    .replace(/\$(.+?)\$/gs, '$1')
+    .trim();
+}
+
+function renderGfmTableHtml(block: GfmTableBlock): string {
+  const useCards = block.headers.length >= 3;
+  const wrapCls = useCards ? 'tbl-wrap tbl-wrap-r' : 'tbl-wrap';
+  const tblCls = useCards ? 'dist rtable' : 'dist';
+  const labels = block.headers.map((h) => plainHeaderLabel(h));
+  const alignAttr = (idx: number): string => {
+    const a = block.alignments[idx];
+    return a ? ` style="text-align:${a}"` : '';
+  };
+  const headHtml = block.headers
+    .map((h, idx) => `<th${alignAttr(idx)}>${renderInlineKatex(h)}</th>`)
+    .join('');
+  const bodyHtml = block.rows
+    .map(
+      (row) =>
+        `<tr>${row
+          .map(
+            (cell, idx) =>
+              `<td data-label="${escapeHtml(labels[idx] ?? '')}"${alignAttr(idx)}>${renderInlineKatex(cell)}</td>`
+          )
+          .join('')}</tr>`
+    )
+    .join('');
+  return `<div class="${wrapCls}"><table class="${tblCls}"><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></div>`;
+}
+
 /**
  * 学案/错题块级 Markdown + LaTeX：
+ * 支持 GFM 表格（含数学感知 `|` 保护、响应式 `.rtable` 与 `data-label`）、
  * 段落、独立成行 `$$...$$` / `$...$`、`###` 小标题、无序列表（兼容 `- **A.**`）、
  * 有序列表、引用提示、粗体、行内代码。所有非公式文本先转义，禁止直接注入 HTML。
  */
 export function renderRichText(text: string | null | undefined): string {
-  const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const normalized = repairGluedGfmTables(String(text ?? '').replace(/\r\n?/g, '\n'));
+  const blocks = splitMarkdownTableBlocks(normalized);
   const out: string[] = [];
-  let i = 0;
-  const blockStart = (line: string): boolean => {
-    const t = line.trim();
-    return !t || /^(#{1,4}\s|[-*]\s|\d+\.\s|>\s?|\$\$)/.test(t) || /^(?:\$\$(.+?)\$\$|\$([^$]+)\$)[。，；：]?$/s.test(t);
-  };
-  while (i < lines.length) {
-    const line = lines[i].trim();
-    if (!line) { i += 1; continue; }
-    // 独立 display math，支持 $$...$$ 单行或跨多行。
-    if (line.startsWith('$$')) {
-      const rest = line.slice(2);
-      let body = '';
-      let closed = false;
-      const firstClose = rest.lastIndexOf('$$');
-      if (firstClose >= 0) {
-        body = rest.slice(0, firstClose);
-        closed = true;
-      } else {
-        const chunks = [rest];
-        i += 1;
-        while (i < lines.length) {
-          const next = lines[i];
-          const close = next.lastIndexOf('$$');
-          if (close >= 0) {
-            chunks.push(next.slice(0, close));
-            closed = true;
-            break;
+  for (const block of blocks) {
+    if (block.type === 'table') {
+      out.push(renderGfmTableHtml(block));
+      continue;
+    }
+    const lines = block.content.split('\n');
+    let i = 0;
+    const blockStart = (line: string): boolean => {
+      const t = line.trim();
+      return !t || /^(#{1,4}\s|[-*]\s|\d+\.\s|>\s?|\$\$)/.test(t) || /^(?:\$\$(.+?)\$\$|\$([^$]+)\$)[。，；：]?$/s.test(t);
+    };
+    while (i < lines.length) {
+      const line = lines[i].trim();
+      if (!line) { i += 1; continue; }
+      // 独立 display math，支持 $$...$$ 单行或跨多行。
+      if (line.startsWith('$$')) {
+        const rest = line.slice(2);
+        let body = '';
+        let closed = false;
+        const firstClose = rest.lastIndexOf('$$');
+        if (firstClose >= 0) {
+          body = rest.slice(0, firstClose);
+          closed = true;
+        } else {
+          const chunks = [rest];
+          i += 1;
+          while (i < lines.length) {
+            const next = lines[i];
+            const close = next.lastIndexOf('$$');
+            if (close >= 0) {
+              chunks.push(next.slice(0, close));
+              closed = true;
+              break;
+            }
+            chunks.push(next);
+            i += 1;
           }
-          chunks.push(next);
+          body = chunks.join('\n');
+        }
+        if (closed) {
+          out.push(`<p class="meq">${renderTex(body, true)}</p>`);
+          i += 1;
+          continue;
+        }
+        // 不闭合则按普通文本安全显示，避免吞掉后文。
+        out.push(`<p>${renderInlineKatex(line)}</p>`);
+        i += 1;
+        continue;
+      }
+      const heading = /^(#{1,4})\s+(.+)$/.exec(line);
+      if (heading) {
+        const level = Math.max(3, heading[1].length);
+        out.push(`<h${level} class="sub">${renderInlineKatex(heading[2])}</h${level}>`);
+        i += 1;
+        continue;
+      }
+      const wholeLine = /^(?:\$\$(.+?)\$\$|\$([^$]+)\$)[。，；：]?$/s.exec(line);
+      if (wholeLine) {
+        out.push(`<p class="meq">${renderTex(wholeLine[1] ?? wholeLine[2] ?? '', true)}</p>`);
+        i += 1;
+        continue;
+      }
+      if (/^[-*]\s+/.test(line)) {
+        const items: string[] = [];
+        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*[-*]\s+/, ''));
           i += 1;
         }
-        body = chunks.join('\n');
-      }
-      if (closed) {
-        out.push(`<p class="meq">${renderTex(body, true)}</p>`);
-        i += 1;
+        out.push(`<ul>${items.map((item) => `<li>${renderInlineKatex(item)}</li>`).join('')}</ul>`);
         continue;
       }
-      // 不闭合则按普通文本安全显示，避免吞掉后文。
-      out.push(`<p>${renderInlineKatex(line)}</p>`);
-      i += 1;
-      continue;
-    }
-    const heading = /^(#{1,4})\s+(.+)$/.exec(line);
-    if (heading) {
-      const level = Math.max(3, heading[1].length);
-      out.push(`<h${level} class="sub">${renderInlineKatex(heading[2])}</h${level}>`);
-      i += 1;
-      continue;
-    }
-    const wholeLine = /^(?:\$\$(.+?)\$\$|\$([^$]+)\$)[。，；：]?$/s.exec(line);
-    if (wholeLine) {
-      out.push(`<p class="meq">${renderTex(wholeLine[1] ?? wholeLine[2] ?? '', true)}</p>`);
-      i += 1;
-      continue;
-    }
-    if (/^[-*]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*]\s+/, ''));
-        i += 1;
-      }
-      out.push(`<ul>${items.map((item) => `<li>${renderInlineKatex(item)}</li>`).join('')}</ul>`);
-      continue;
-    }
-    if (/^\d+\.\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
-        i += 1;
-      }
-      out.push(`<ol>${items.map((item) => `<li>${renderInlineKatex(item)}</li>`).join('')}</ol>`);
-      continue;
-    }
-    if (/^>\s?/.test(line)) {
-      const quote: string[] = [];
-      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-        quote.push(lines[i].replace(/^\s*>\s?/, ''));
-        i += 1;
-      }
-      out.push(`<div class="tip">${renderInlineKatex(quote.join(' '))}</div>`);
-      continue;
-    }
-    const buf: string[] = [];
-    while (i < lines.length && !(buf.length > 0 && blockStart(lines[i]))) {
-      if (!lines[i].trim()) {
-        if (buf.length) break;
-        i += 1;
+      if (/^\d+\.\s+/.test(line)) {
+        const items: string[] = [];
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
+          i += 1;
+        }
+        out.push(`<ol>${items.map((item) => `<li>${renderInlineKatex(item)}</li>`).join('')}</ol>`);
         continue;
       }
-      buf.push(lines[i].trim());
-      i += 1;
+      if (/^>\s?/.test(line)) {
+        const quote: string[] = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          quote.push(lines[i].replace(/^\s*>\s?/, ''));
+          i += 1;
+        }
+        out.push(`<div class="tip">${renderInlineKatex(quote.join(' '))}</div>`);
+        continue;
+      }
+      const buf: string[] = [];
+      while (i < lines.length && !(buf.length > 0 && blockStart(lines[i]))) {
+        if (!lines[i].trim()) {
+          if (buf.length) break;
+          i += 1;
+          continue;
+        }
+        buf.push(lines[i].trim());
+        i += 1;
+      }
+      // 逐行做行内渲染后再拼 <br>：绝不能对已生成的 KaTeX HTML 做全局换行替换，
+      // 否则内联 SVG 根号/括号的 d 属性里的换行会被换成 <br>，破坏矢量路径。
+      if (buf.length) out.push(`<p>${buf.map((line) => renderInlineKatex(line)).join('<br>')}</p>`);
     }
-    // 逐行做行内渲染后再拼 <br>：绝不能对已生成的 KaTeX HTML 做全局换行替换，
-    // 否则内联 SVG 根号/括号的 d 属性里的换行会被换成 <br>，破坏矢量路径。
-    if (buf.length) out.push(`<p>${buf.map((line) => renderInlineKatex(line)).join('<br>')}</p>`);
   }
   return out.join('');
 }
@@ -321,11 +369,11 @@ export function renderStudyGuideHtml(payload: StudyGuidePayload): string {
     : '<p class="empty-note">本份学案未单列考点，请结合下方错题诊断归纳。</p>';
 
   const formulasHtml = formulas.length
-    ? `<div class="formula-scroll"><table class="formula-table"><thead><tr><th>公式 / 模型</th><th>表达式</th><th>使用时机与易错点</th></tr></thead><tbody>${formulas.map((f) => {
+    ? `<div class="tbl-wrap tbl-wrap-r"><table class="formula-table rtable"><thead><tr><th>公式 / 模型</th><th>表达式</th><th>使用时机与易错点</th></tr></thead><tbody>${formulas.map((f) => {
         let expr = asText(f.expression).trim();
         if (expr.startsWith('$$') && expr.endsWith('$$')) expr = expr.slice(2, -2);
         else if (expr.startsWith('$') && expr.endsWith('$')) expr = expr.slice(1, -1);
-        return `<tr><td><span class="formula-name">${renderInlineKatex(asText(f.name))}</span></td><td><div class="formula-expr">${renderTex(expr)}</div></td><td class="formula-tip">${renderInlineKatex(asText(f.usageTip))}</td></tr>`;
+        return `<tr><td data-label="公式 / 模型"><span class="formula-name">${renderInlineKatex(asText(f.name))}</span></td><td data-label="表达式"><div class="formula-expr">${renderTex(expr)}</div></td><td data-label="使用时机与易错点" class="formula-tip">${renderInlineKatex(asText(f.usageTip))}</td></tr>`;
       }).join('')}</tbody></table></div>`
     : '<p class="empty-note">本份学案暂无公式速查条目。</p>';
 
@@ -339,7 +387,7 @@ export function renderStudyGuideHtml(payload: StudyGuidePayload): string {
 
   const handoffRows = problems.map((problem, index) => {
     const first = firstLine(problem.hint);
-    return `<tr><td class="c">${index + 1}</td><td>${first ? renderInlineKatex(first) : '<span class="tex-error">先补写起手式</span>'}</td></tr>`;
+    return `<tr><td class="c" data-label="题">${index + 1}</td><td data-label="第一行写什么">${first ? renderInlineKatex(first) : '<span class="tex-error">先补写起手式</span>'}</td></tr>`;
   }).join('');
   const selfcheckRows = problems.map((_, index) => `<tr><td class="c">${index + 1}</td><td></td><td></td><td></td><td></td></tr>`).join('');
 
@@ -398,10 +446,10 @@ ${studyGuideCss}
       <h2>附录 · 起手式速查与回炉自评</h2>
       <h2 class="apx">附 1 · 起手式速查表</h2>
       <p class="apx-desc">合上详解，只看题号，先写出第一行「识别信号 → 第一步」。写不出＝未通。</p>
-      ${total > 0 ? `<table class="dist handoff-table"><thead><tr><th class="c" style="width:56px">题</th><th>第一行写什么（自动提取自每题 hint）</th></tr></thead><tbody>${handoffRows}</tbody></table>` : '<p class="empty-note">暂无练习题，故无起手式速查。</p>'}
+      ${total > 0 ? `<div class="tbl-wrap"><table class="dist handoff-table"><thead><tr><th class="c" style="width:56px">题</th><th>第一行写什么（自动提取自每题 hint）</th></tr></thead><tbody>${handoffRows}</tbody></table></div>` : '<p class="empty-note">暂无练习题，故无起手式速查。</p>'}
       <h2 class="apx">附 2 · 回炉自评表</h2>
       <p class="apx-desc">起手式写不出＝未通，答案碰巧对也不算；归因填 概（概念）/ 步（步骤）/ 粗（粗心）/ 审（审题）。</p>
-      ${total > 0 ? `<table class="dist selfcheck-table"><thead><tr><th class="c" style="width:46px">题</th><th class="c" style="width:16%">起手式写出</th><th class="c" style="width:13%">答案对</th><th class="c" style="width:18%">用时 / 限时</th><th>归因（概/步/粗/审）与回炉动作</th></tr></thead><tbody>${selfcheckRows}</tbody></table>` : ''}
+      ${total > 0 ? `<div class="tbl-wrap"><table class="dist selfcheck-table"><thead><tr><th class="c" style="width:46px">题</th><th class="c" style="width:16%">起手式写出</th><th class="c" style="width:13%">答案对</th><th class="c" style="width:18%">用时 / 限时</th><th>归因（概/步/粗/审）与回炉动作</th></tr></thead><tbody>${selfcheckRows}</tbody></table></div>` : ''}
     </section>
   </main>
   <footer class="foot">

@@ -18,6 +18,10 @@ import {
   parseStudyGuideJson
 } from '../src/services/studyGuide.ts';
 import {
+  renderRichText,
+  renderStudyGuideHtml
+} from '../src/lib/html-template/renderStudyGuide.ts';
+import {
   dedupeEmptySessionsOnStartup,
   findReusableEmptySession,
   isEmptyDefaultSession,
@@ -521,5 +525,83 @@ describe('aiExamChunker JSON parsing and fallback (Batch 2)', () => {
     });
     assert.equal(fallback.usedAi, false);
     assert.ok(fallback.markdown.includes('# 样卷'));
+  });
+});
+
+describe('studyGuide responsive tables, pipe guard and offline safety (Batch 3)', () => {
+  it('protects single-line $$|x|$$ and $\\big|_a^b$ inside GFM table cells', () => {
+    const md = [
+      '| 模型 | 表达式 | 易错点 |',
+      '| --- | --- | --- |',
+      '| 绝对值 | $$|x|$$ | 注意符号 |',
+      '| 定积分 | $F(x)\\big|_a^b$ | 先代上限再代下限 |'
+    ].join('\n');
+
+    const blocks = splitMarkdownTableBlocks(md);
+    const table = blocks.find((b) => b.type === 'table');
+    assert.ok(table);
+    assert.deepEqual(table.headers, ['模型', '表达式', '易错点']);
+    assert.equal(table.rows.length, 2);
+    assert.deepEqual(table.rows[0], ['绝对值', '$$|x|$$', '注意符号']);
+    assert.deepEqual(table.rows[1], ['定积分', '$F(x)\\big|_a^b$', '先代上限再代下限']);
+  });
+
+  it('renders responsive rtable with data-label, print restore rules, and zero external URLs', () => {
+    const sampleMistake: MistakeItem = {
+      id: 'b3-m1',
+      subject: 'calculus',
+      topic: '泰勒展开与积分竖线',
+      question: '求极限 $\\lim_{x\\to 0}\\frac{x-\\sin x}{x^3}$',
+      wrongAttempt: '直接将 sin x 等价为 x',
+      correctIdea: '展开至三阶并留意 $|x|$ 边界',
+      tags: ['泰勒展开'],
+      source: 'variant-wrong',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      mastered: false
+    };
+
+    const html = renderStudyGuideHtml(buildDemoStudyGuide([sampleMistake], 'standard'));
+
+    assert.ok(html.includes('<div class="tbl-wrap'), 'Expected .tbl-wrap wrapper');
+    assert.ok(html.includes('class="formula-table rtable"'), 'Expected rtable class on formula table');
+    assert.ok(html.includes('data-label="公式 / 模型"'), 'Expected data-label for column 1');
+    assert.ok(html.includes('data-label="表达式"'), 'Expected data-label for column 2');
+    assert.ok(html.includes('data-label="使用时机与易错点"'), 'Expected data-label for column 3');
+    assert.match(html, /@media\s*\(max-width:\s*680px\)/, 'Expected 680px mobile media query');
+    assert.ok(html.includes('attr(data-label)'), 'Expected data-label pseudo-element rule');
+    assert.match(html, /\.rtable\{display:table!important/, 'Expected print restore rule for .rtable');
+    assert.match(html, /\.rtable thead\{display:table-header-group!important\}/);
+    assert.match(html, /\.rtable tr\{display:table-row!important/);
+    assert.match(html, /\.rtable td\{display:table-cell!important/);
+    assert.match(html, /\.rtable td::before\{display:none!important/);
+    const nonSvgUrls = (html.match(/https?:\/\/[^"'\s)>]+/gi) ?? []).filter(
+      (u) => u !== 'http://www.w3.org/2000/svg'
+    );
+    assert.deepEqual(
+      nonSvgUrls,
+      [],
+      'Offline study guide HTML must contain 0 external URLs (ignoring SVG xmlns)'
+    );
+  });
+
+  it('parses 3-column Markdown tables in renderRichText without splitting math pipes', () => {
+    const md = [
+      '| 考点 | 公式 | 提醒 |',
+      '| --- | --- | --- |',
+      '| 绝对值积分 | $\\int \\frac{dx}{x} = \\ln|x| + C$ | 别漏绝对值 |',
+      '| 牛顿-莱布尼茨 | $F(x)\\big|_a^b$ | 上限减下限 |',
+      '| 双美元范数 | $$|y|$$ | 非负性 |'
+    ].join('\n');
+
+    const rendered = renderRichText(md);
+    assert.ok(rendered.includes('<div class="tbl-wrap tbl-wrap-r"><table class="dist rtable">'));
+    const thMatches = rendered.match(/<th(?:\s|>)/g) ?? [];
+    const tdMatches = rendered.match(/<td(?:\s|>)/g) ?? [];
+    assert.equal(thMatches.length, 3);
+    assert.equal(tdMatches.length, 9);
+    assert.ok(rendered.includes('data-label="考点"'));
+    assert.ok(rendered.includes('data-label="公式"'));
+    assert.ok(rendered.includes('data-label="提醒"'));
+    assert.ok(rendered.includes('katex'));
   });
 });

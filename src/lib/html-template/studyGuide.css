@@ -80,7 +80,7 @@ section.grp .gnote{font-size:13px;color:var(--ink2);background:#fff;border:1px s
 .card .qh .tg.e{background:var(--soft);color:var(--brand);font-weight:700}
 .card .stmt{font-size:15px;line-height:1.8}
 .card .stmt p{margin:6px 0}
-.meq{text-align:center;margin:10px 0!important;overflow-x:auto}
+.meq{text-align:left;max-width:100%;margin:10px 0!important;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
 .card .box p.meq{margin:9px 0!important}
 
 /* 折叠答案 */
@@ -175,15 +175,19 @@ code{font-family:Consolas,monospace;font-size:.9em;background:#f3f5f9;border-rad
 .knowledge-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:7px;margin:7px 0 12px;padding:0;list-style:none;font-family:var(--sans);font-size:13px}
 .knowledge-list li{background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px;color:var(--ink2)}
 .knowledge-list li::before{content:"◆";color:var(--brand);font-size:9px;margin-right:6px;vertical-align:1px}
-.formula-table{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border:1px solid var(--line);border-radius:9px;overflow:hidden;margin:7px 0 4px;table-layout:fixed}
-.formula-table th{font-family:var(--sans);background:#f4f6f9;color:var(--ink2);font-size:11.5px;text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}
-.formula-table td{padding:9px 10px;border-bottom:1px solid #eef0f4;vertical-align:middle}
+.tbl-wrap{width:100%;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:10px 0 14px;border:1px solid var(--line);border-radius:9px;background:#fff}
+.tbl-wrap>table{margin:0;border:none;border-radius:0;overflow:visible}
+.formula-table{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border:1px solid var(--line);border-radius:9px;margin:7px 0 4px;table-layout:auto}
+.formula-table th{font-family:var(--sans);background:#f4f6f9;color:var(--ink2);font-size:11.5px;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.formula-table td{padding:9px 10px;border-bottom:1px solid #eef0f4;vertical-align:top;min-width:0}
 .formula-table tr:last-child td{border-bottom:none}
-.formula-table th:first-child,.formula-table td:first-child{width:21%}
-.formula-table th:last-child,.formula-table td:last-child{width:35%}
+.formula-table th:first-child,.formula-table td:first-child{width:20%}
+.formula-table th:last-child,.formula-table td:last-child{width:32%}
 .formula-name{font-family:var(--sans);font-weight:700;color:var(--ink)}
-.formula-expr{overflow-x:auto;overflow-y:hidden;text-align:center;font-size:15px;padding:3px 4px}
+.formula-expr,.formula-table td .katex-display,.katex-display{max-width:100%;overflow-x:auto;overflow-y:hidden;text-align:left;-webkit-overflow-scrolling:touch}
+.formula-expr{font-size:15px;padding:3px 2px}
 .formula-expr .katex-display{margin:.15em 0}
+.katex-display>.katex{text-align:left}
 .formula-tip{font-size:12.5px;color:var(--ink2);line-height:1.75}
 .review-card{border-left:3px solid #d9a13b}
 .review-card .qh .n{background:var(--warnsoft);color:var(--warn)}
@@ -215,27 +219,35 @@ code{font-family:Consolas,monospace;font-size:.9em;background:#f3f5f9;border-rad
 .katex-error{color:#a11d1d!important}
 .tex-error{background:#fee;color:#a11d1d;border-radius:3px;padding:0 3px;font-family:Consolas,monospace;font-size:.9em}
 @page{size:A4;margin:14mm 13mm}
-@media (max-width:640px){
-  .wrap{padding:20px 12px 50px}
+@media (max-width: 680px){
+  .wrap{padding:18px 12px 50px;width:100%;max-width:100%}
   .bar{margin-left:-12px;margin-right:-12px;padding:8px 12px}
-  .selfcheck-table{font-size:10.5px}
+  .bar .jump{display:none}
+  h1{font-size:22px}
+  .method{padding:12px;max-width:100%}
+  .selfcheck-table{font-size:10.5px;min-width:440px}
   .selfcheck-table th{font-size:10.5px;line-height:1.55;white-space:normal}
   .selfcheck-table td{height:30px}
-  .formula-table{display:block;overflow-x:auto}
-  .formula-table thead,.formula-table tbody,.formula-table tr{display:table;width:100%;table-layout:fixed}
-  .formula-table th:first-child,.formula-table td:first-child{width:24%}
-  .formula-table th:last-child,.formula-table td:last-child{width:34%}
-  .formula-table td{padding:8px 6px}
   .knowledge-list{grid-template-columns:1fr}
-  .review-card{padding:14px 13px 11px}
-  .practice-card{padding:14px 13px 11px}
+  .review-card,.practice-card{padding:14px 13px 11px;max-width:100%}
   .card .qh{flex-wrap:wrap}
   .card .stmt{font-size:14.5px}
   .card .box{font-size:14px;padding:8px 10px}
   .card .hand{font-size:13px;padding:7px 9px}
+  .card .stmt,.card .box,.card .hand,.card .pit,.method p,.method li,.tip{overflow-wrap:anywhere;max-width:100%}
   .handoff-table td:first-child{width:42px}
-  .dist{font-size:11px}
+  .dist{font-size:11.5px}
   .bar .cnt{font-size:11px}
+  /* 移动端窄屏下三列及以上速查/方法表自动转为堆叠卡片，彻底避免公式被挤裁切 */
+  .tbl-wrap-r{border:none;background:transparent;overflow:visible;margin:8px 0 12px}
+  .rtable,.rtable tbody{display:block;width:100%}
+  .rtable thead{display:none}
+  .rtable tr{display:block;width:100%;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:0 0 12px;background:#fff;box-shadow:0 1px 2px rgba(20,23,28,.03)}
+  .rtable td{display:block;width:100%!important;padding:6px 0;border:none;border-bottom:1px dashed #eef0f4;text-align:left!important;overflow-wrap:anywhere}
+  .rtable td:first-child{padding-top:2px}
+  .rtable td:last-child{border-bottom:none;padding-bottom:2px}
+  .rtable td::before{content:attr(data-label);display:block;font-family:var(--sans);font-size:12px;font-weight:600;color:var(--ink3);opacity:.72;margin-bottom:4px;line-height:1.35}
+  .rtable .formula-expr{max-width:100%;overflow-x:auto;overflow-y:hidden;text-align:left;padding:2px 0}
 }
 @media print{
   html{scroll-behavior:auto}
@@ -256,6 +268,13 @@ code{font-family:Consolas,monospace;font-size:.9em;background:#f3f5f9;border-rad
   details.ans>.body{display:block!important;padding-top:4px}
   details.ans:not([open])>.body{display:block!important}
   .apx{break-after:avoid;margin-top:15px}
+  .tbl-wrap,.tbl-wrap-r{overflow:visible!important;border:1px solid var(--line);background:#fff}
+  .rtable{display:table!important;width:100%!important}
+  .rtable thead{display:table-header-group!important}
+  .rtable tbody{display:table-row-group!important}
+  .rtable tr{display:table-row!important;border:none!important;border-radius:0!important;padding:0!important;margin:0!important;box-shadow:none!important}
+  .rtable td{display:table-cell!important;width:auto!important;padding:7px 9px!important;border-bottom:1px solid #eef0f4!important}
+  .rtable td::before{display:none!important;content:none!important}
   table.dist,.formula-table{break-inside:avoid;page-break-inside:avoid}
   a{color:inherit;text-decoration:none}
   .no-print{display:none!important}

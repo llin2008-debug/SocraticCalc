@@ -11,6 +11,7 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
   Circle,
   Download,
   Eye,
@@ -95,15 +96,15 @@ const SIZE_OPTIONS: Array<{
 ];
 
 const PRIMARY_BUTTON =
-  'inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm';
 const SECONDARY_BUTTON =
-  'inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-ink/15 bg-surface px-3.5 py-2 text-sm font-semibold text-ink transition-colors hover:border-accent/30 hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm';
 const SOFT_BUTTON =
-  'inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-transparent bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:border-accent/20 hover:bg-accent hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-transparent bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:border-accent/25 hover:bg-accent hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
 const DANGER_SOFT_BUTTON =
-  'inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:border-rose-500/50 hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-500/20';
+  'inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:border-rose-500/50 hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-500/20';
 const DANGER_BUTTON =
-  'inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50';
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -149,6 +150,7 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
   const [generating, setGenerating] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [guideError, setGuideError] = useState<string | null>(null);
+  const [guideTipsOpen, setGuideTipsOpen] = useState(false);
   const [guideSourceNote, setGuideSourceNote] = useState(
     demoMode ? '演示模式 · 内置示例数据' : '专属生成 · 仅使用你错题本中的题目'
   );
@@ -436,62 +438,85 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
     : filteredMistakes.length > 0 ? filteredMistakes.length : mistakes.length;
 
   return (
-    <div className="min-h-full bg-canvas text-ink">
-      <div className="mx-auto w-full max-w-6xl px-3 pb-12 pt-3 sm:px-6 sm:pt-5 lg:px-8">
-        {/* 书卷式抬头 */}
-        <header className="relative overflow-hidden rounded-2xl border border-ink/10 bg-surface p-4 shadow-sm sm:p-6">
-          <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-14 h-44 w-44 rounded-full border-[20px] border-accent-soft/70 opacity-70" />
-          <div aria-hidden="true" className="pointer-events-none absolute right-20 top-8 h-24 w-24 rotate-12 rounded-2xl border border-accent/15 bg-accent-soft/40" />
-          <div className="relative flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div className="min-w-0">
-              <p className="font-sans text-[11px] font-bold uppercase tracking-[0.2em] text-accent">SocraticCalc · 学习复盘</p>
-              <div className="mt-2 flex items-start gap-3">
-                <span className="mt-0.5 grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent text-white shadow-sm">
-                  <BookOpen className="h-6 w-6" aria-hidden="true" />
+    <div data-notebook-view="true" className="min-h-full bg-canvas text-ink">
+      <div className="mx-auto w-full max-w-6xl px-3 pb-10 pt-3 sm:px-5 sm:pt-4">
+        {/* 紧凑工具栏（对齐主工作台，接入全局语义令牌） */}
+        <header className="rounded-2xl border border-border bg-surface/75 px-3.5 py-3 shadow-sm sm:px-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent">
+                  <BookOpen className="h-4 w-4" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
-                  <h1 className="font-serif text-2xl font-bold leading-tight tracking-tight sm:text-3xl">错题本与学案工坊</h1>
-                  <p className="mt-1.5 font-sans text-sm leading-6 text-muted">把每一次卡壳，折成下一次的起手式。<span className="hidden sm:inline">错题在对话中自动收录，复盘与打印都在这里完成。</span></p>
+                  <h1 className="truncate text-base font-bold leading-tight tracking-tight text-ink sm:text-lg">
+                    错题本与学案工坊
+                  </h1>
+                  <p className="text-[11px] leading-4 text-muted">
+                    本地浏览器存储，不上传云端
+                  </p>
                 </div>
               </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                <span className="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2 py-1 text-muted">
+                  全部 <b className="font-mono text-ink">{mistakes.length}</b>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-amber-800 dark:text-amber-300">
+                  待复习 <b className="font-mono">{pendingCount}</b>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-emerald-800 dark:text-emerald-300">
+                  已掌握 <b className="font-mono">{masteredCount}</b>
+                </span>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 font-sans lg:justify-end">
-              <div className="rounded-xl border border-ink/10 bg-canvas/70 px-3 py-2">
-                <p className="text-[11px] text-muted">全部错题</p>
-                <p className="text-lg font-bold leading-tight text-ink">{mistakes.length}</p>
-              </div>
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
-                <p className="text-[11px] text-amber-800 dark:text-amber-300">待复习</p>
-                <p className="text-lg font-bold leading-tight text-amber-800 dark:text-amber-300">{pendingCount}</p>
-              </div>
-              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2">
-                <p className="text-[11px] text-emerald-800 dark:text-emerald-300">已掌握</p>
-                <p className="text-lg font-bold leading-tight text-emerald-800 dark:text-emerald-300">{masteredCount}</p>
-              </div>
-              <span className={`ml-0 w-full rounded-full border px-3 py-1.5 text-center text-xs font-semibold sm:ml-1 sm:w-auto ${demoMode ? 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300' : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'}`}>
-                {demoMode ? '演示开 · 免 API Key' : '真实模式 · 使用我的错题'}
-              </span>
+
+            <div
+              className="inline-flex w-full shrink-0 gap-1 rounded-xl border border-border bg-canvas p-1 sm:w-auto"
+              role="group"
+              aria-label="错题本功能切换"
+            >
+              <button
+                type="button"
+                aria-pressed={viewMode === 'mistakes'}
+                onClick={() => setViewMode('mistakes')}
+                className={`inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-colors sm:flex-none ${
+                  viewMode === 'mistakes'
+                    ? 'bg-accent text-white shadow-sm'
+                    : 'text-muted hover:bg-accent-soft hover:text-accent'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>错题管理</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'guide'}
+                onClick={() => setViewMode('guide')}
+                className={`inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition-colors sm:flex-none ${
+                  viewMode === 'guide'
+                    ? 'bg-accent text-white shadow-sm'
+                    : 'text-muted hover:bg-accent-soft hover:text-accent'
+                }`}
+              >
+                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>学案工坊</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] ${
+                    viewMode === 'guide'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-accent-soft text-accent'
+                  }`}
+                >
+                  三档
+                </span>
+              </button>
             </div>
           </div>
         </header>
 
-        {/* 功能切换 */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex w-full gap-1 rounded-2xl border border-ink/10 bg-surface p-1.5 shadow-sm sm:w-auto" role="group" aria-label="错题本功能切换">
-            <button type="button" aria-pressed={viewMode === 'mistakes'} onClick={() => setViewMode('mistakes')} className={`inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 font-sans text-sm font-bold transition-colors sm:flex-none ${viewMode === 'mistakes' ? 'bg-accent text-white shadow-sm' : 'text-muted hover:bg-accent-soft hover:text-accent'}`}>
-              <BookOpen className="h-4 w-4" aria-hidden="true" />错题管理
-              <span className={`rounded-full px-2 py-0.5 text-[11px] ${viewMode === 'mistakes' ? 'bg-black/10 text-white' : 'bg-accent-soft text-accent'}`}>{mistakes.length}</span>
-            </button>
-            <button type="button" aria-pressed={viewMode === 'guide'} onClick={() => setViewMode('guide')} className={`inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 font-sans text-sm font-bold transition-colors sm:flex-none ${viewMode === 'guide' ? 'bg-accent text-white shadow-sm' : 'text-muted hover:bg-accent-soft hover:text-accent'}`}>
-              <Printer className="h-4 w-4" aria-hidden="true" />学案工坊
-              <span className={`rounded-full px-2 py-0.5 text-[11px] ${viewMode === 'guide' ? 'bg-black/10 text-white' : 'bg-accent-soft text-accent'}`}>三档</span>
-            </button>
-          </div>
-          <p className="hidden items-center gap-1.5 font-sans text-xs text-muted sm:flex"><Circle className="h-2 w-2 fill-emerald-500 text-emerald-500" aria-hidden="true" />错题保存在本机浏览器，不会上传云端</p>
-        </div>
-
         {feedback && (
-          <div role={feedback.tone === 'error' ? 'alert' : 'status'} className={`mt-3 flex items-start gap-2.5 rounded-xl border px-3.5 py-3 font-sans text-sm leading-6 ${feedbackClass(feedback.tone)}`}>
+          <div role={feedback.tone === 'error' ? 'alert' : 'status'} className={`sc-popover-enter mt-3 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm leading-6 ${feedbackClass(feedback.tone)}`}>
             {feedback.tone === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> : feedback.tone === 'error' ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /> : <FileText className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
             <span className="min-w-0 flex-1 break-words">{feedback.text}</span>
             <button type="button" aria-label="关闭提示" onClick={() => setFeedback(null)} className="rounded-md p-0.5 opacity-70 transition hover:bg-ink/5 hover:opacity-100"><X className="h-4 w-4" aria-hidden="true" /></button>
@@ -499,14 +524,14 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
         )}
 
         {viewMode === 'mistakes' ? (
-          <div className="mt-4">
+          <div className="mt-3.5">
             {/* 工具栏 */}
-            <section aria-label="错题筛选与备份" className="rounded-2xl border border-ink/10 bg-surface p-3.5 shadow-sm sm:p-4">
-              <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+            <section aria-label="错题筛选与备份" className="rounded-2xl border border-border bg-surface/65 p-3 shadow-sm sm:p-3.5">
+              <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
                 <label className="relative block min-w-0 flex-1 xl:max-w-sm">
                   <span className="sr-only">搜索错题</span>
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
-                  <input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setConfirmBulkDelete(false); }} placeholder="搜索题目、主题、标签…" className="min-h-[42px] w-full rounded-xl border border-ink/15 bg-canvas/50 py-2 pl-9 pr-3 font-sans text-sm text-ink outline-none transition placeholder:text-muted/70 focus:border-accent focus:ring-2 focus:ring-accent/15" />
+                  <input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setConfirmBulkDelete(false); }} placeholder="搜索题目、主题、标签…" className="min-h-[38px] w-full rounded-xl border border-border bg-canvas py-1.5 pl-9 pr-3 text-sm text-ink outline-none transition placeholder:text-muted/70 focus:border-accent focus:ring-2 focus:ring-accent/15" />
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   <input ref={fileInputRef} type="file" accept=".json,application/json" className="hidden" aria-label="选择错题备份 JSON 文件" onChange={(event) => { void handleImportFile(event); }} />
@@ -522,22 +547,22 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
                   </button>
                 </div>
               </div>
-              <div className="mt-3 flex flex-col gap-2.5 border-t border-dashed border-ink/10 pt-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="mt-2.5 flex flex-col gap-2 border-t border-border pt-2.5 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-sans text-xs font-bold text-muted">学科</span>
-                  <div className="inline-flex rounded-xl bg-canvas/70 p-1" role="group" aria-label="按学科筛选">
+                  <span className="text-xs font-semibold text-muted">学科</span>
+                  <div className="inline-flex rounded-xl border border-border bg-canvas p-0.5" role="group" aria-label="按学科筛选">
                     {([['all', '全部', subjectCounts.all], ['calculus', '高数', subjectCounts.calculus], ['linalg', '线代', subjectCounts.linalg]] as Array<[SubjectFilter, string, number]>).map(([value, label, count]) => (
-                      <button key={value} type="button" aria-pressed={subjectFilter === value} onClick={() => { setSubjectFilter(value); setConfirmBulkDelete(false); setPendingDeleteId(null); }} className={`min-h-[34px] rounded-lg px-3 font-sans text-xs font-semibold transition-colors ${subjectFilter === value ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-ink'}`}>
+                      <button key={value} type="button" aria-pressed={subjectFilter === value} onClick={() => { setSubjectFilter(value); setConfirmBulkDelete(false); setPendingDeleteId(null); }} className={`min-h-[30px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${subjectFilter === value ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-ink'}`}>
                         {label}<span className="ml-1 opacity-70">{count}</span>
                       </button>
                     ))}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-sans text-xs font-bold text-muted">状态</span>
-                  <div className="inline-flex rounded-xl bg-canvas/70 p-1" role="group" aria-label="按掌握状态筛选">
+                  <span className="text-xs font-semibold text-muted">状态</span>
+                  <div className="inline-flex rounded-xl border border-border bg-canvas p-0.5" role="group" aria-label="按掌握状态筛选">
                     {([['all', '全部'], ['pending', '待复习'], ['mastered', '已掌握']] as Array<[StatusFilter, string]>).map(([value, label]) => (
-                      <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => { setStatusFilter(value); setConfirmBulkDelete(false); setPendingDeleteId(null); }} className={`min-h-[34px] rounded-lg px-3 font-sans text-xs font-semibold transition-colors ${statusFilter === value ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-ink'}`}>{label}</button>
+                      <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => { setStatusFilter(value); setConfirmBulkDelete(false); setPendingDeleteId(null); }} className={`min-h-[30px] rounded-lg px-2.5 text-xs font-semibold transition-colors ${statusFilter === value ? 'bg-accent text-white shadow-sm' : 'text-muted hover:text-ink'}`}>{label}</button>
                     ))}
                   </div>
                 </div>
@@ -546,22 +571,22 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
 
             {/* 多选操作条 */}
             {filteredMistakes.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-ink/10 bg-surface/70 px-3.5 py-2.5 font-sans text-xs">
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-surface/55 px-3.5 py-2 text-xs">
                 <label className="inline-flex cursor-pointer select-none items-center gap-2 font-semibold text-ink">
                   <input ref={selectAllRef} type="checkbox" className="h-4 w-4 accent-accent" checked={allVisibleSelected} onChange={toggleVisibleSelection} />
                   全选当前结果（{filteredMistakes.length}）
                 </label>
                 {selectedIds.size > 0 && (
                   <>
-                    <span className="rounded-full bg-accent-soft px-2.5 py-1 font-bold text-accent">已选 {selectedIds.size} 题</span>
-                    <button type="button" disabled={activeBusy} onClick={() => { setSelectedIds(new Set()); setConfirmBulkDelete(false); }} className="min-h-[32px] rounded-lg px-2 text-muted underline decoration-dotted underline-offset-4 transition hover:text-ink disabled:opacity-50">清空选择</button>
+                    <span className="rounded-full bg-accent-soft px-2.5 py-0.5 font-semibold text-accent">已选 {selectedIds.size} 题</span>
+                    <button type="button" disabled={activeBusy} onClick={() => { setSelectedIds(new Set()); setConfirmBulkDelete(false); }} className="min-h-[30px] rounded-lg px-2 text-muted underline decoration-dotted underline-offset-4 transition hover:text-ink disabled:opacity-50">清空选择</button>
                     {!confirmBulkDelete ? (
                       <button type="button" disabled={activeBusy} onClick={() => { setConfirmBulkDelete(true); setPendingDeleteId(null); }} className={DANGER_SOFT_BUTTON}><Trash2 className="h-3.5 w-3.5" aria-hidden="true" />批量删除</button>
                     ) : (
-                      <span className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-rose-700 dark:text-rose-200">
+                      <span className="sc-popover-enter inline-flex flex-wrap items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-rose-700 dark:text-rose-200">
                         <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />确认删除选中的 {selectedIds.size} 题？此操作不可撤销
                         <button type="button" disabled={activeBusy} onClick={handleDeleteSelected} className={DANGER_BUTTON}>{busyAction === 'delete-bulk' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}确认删除</button>
-                        <button type="button" disabled={activeBusy} onClick={() => setConfirmBulkDelete(false)} className="min-h-[32px] rounded-lg px-2 font-semibold hover:bg-rose-500/15">取消</button>
+                        <button type="button" disabled={activeBusy} onClick={() => setConfirmBulkDelete(false)} className="min-h-[30px] rounded-lg px-2 font-semibold hover:bg-rose-500/15">取消</button>
                       </span>
                     )}
                   </>
@@ -571,72 +596,72 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
             )}
 
             {/* 错题列表 / 空状态 */}
-            <div className="mt-4">
+            <div className="mt-3.5">
               {mistakes.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-ink/20 bg-surface px-5 py-12 text-center">
-                  <span className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-accent-soft text-accent"><BookOpen className="h-8 w-8" aria-hidden="true" /></span>
-                  <h2 className="mt-4 font-serif text-xl font-bold">错题本还是空的</h2>
-                  <p className="mx-auto mt-2 max-w-md font-sans text-sm leading-6 text-muted">在「解题对话」里答错变式题会被自动收录，手动收藏的题也会出现在这里。也可以先载入示例错题，看看复盘卡片和打印学案长什么样。</p>
-                  <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                <div className="rounded-2xl border border-dashed border-border bg-surface/55 px-5 py-10 text-center">
+                  <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-accent-soft text-accent"><BookOpen className="h-7 w-7" aria-hidden="true" /></span>
+                  <h2 className="mt-3.5 text-lg font-bold text-ink">错题本还是空的</h2>
+                  <p className="mx-auto mt-1.5 max-w-md text-sm leading-6 text-muted">在「解题对话」里答错变式题会被自动收录，手动收藏的题也会出现在这里。也可以先载入示例错题，看看复盘卡片和打印学案长什么样。</p>
+                  <div className="mt-4 flex flex-wrap justify-center gap-2.5">
                     <button type="button" className={PRIMARY_BUTTON} disabled={activeBusy} onClick={handleLoadMock}><RefreshCw className={`h-4 w-4 ${busyAction === 'load-mock' ? 'animate-spin' : ''}`} aria-hidden="true" />载入示例错题</button>
                     <button type="button" className={SECONDARY_BUTTON} onClick={() => setViewMode('guide')}><FileText className="h-4 w-4" aria-hidden="true" />看看示例学案</button>
                   </div>
                 </div>
               ) : filteredMistakes.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-ink/20 bg-surface px-5 py-10 text-center">
-                  <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-accent-soft text-accent"><Search className="h-7 w-7" aria-hidden="true" /></span>
-                  <h2 className="mt-3 font-serif text-lg font-bold">没有符合当前条件的错题</h2>
-                  <p className="mt-1.5 font-sans text-sm text-muted">换一个关键词，或清空筛选看看全部 {mistakes.length} 道错题。</p>
-                  <button type="button" className={`${SECONDARY_BUTTON} mt-4`} onClick={resetFilters}><RotateCcw className="h-4 w-4" aria-hidden="true" />重置筛选</button>
+                <div className="rounded-2xl border border-dashed border-border bg-surface/55 px-5 py-9 text-center">
+                  <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-accent-soft text-accent"><Search className="h-6 w-6" aria-hidden="true" /></span>
+                  <h2 className="mt-3 text-base font-bold text-ink">没有符合当前条件的错题</h2>
+                  <p className="mt-1 text-sm text-muted">换一个关键词，或清空筛选看看全部 {mistakes.length} 道错题。</p>
+                  <button type="button" className={`${SECONDARY_BUTTON} mt-3.5`} onClick={resetFilters}><RotateCcw className="h-4 w-4" aria-hidden="true" />重置筛选</button>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-3">
                   {filteredMistakes.map((item, index) => {
                     const isSelected = selectedIds.has(item.id);
                     const mastered = Boolean(item.mastered);
                     const confirming = pendingDeleteId === item.id;
                     return (
-                      <article key={item.id} className={`rounded-2xl border bg-surface p-4 shadow-sm transition-shadow sm:p-5 ${isSelected ? 'border-accent/40 shadow-md ring-1 ring-accent/10' : 'border-ink/10 hover:shadow-md'}`}>
+                      <article key={item.id} className={`rounded-2xl border bg-canvas p-4 shadow-sm transition-all sm:p-4 ${isSelected ? 'border-accent/50 ring-1 ring-accent/15' : 'border-border hover:border-accent/30'}`}>
                         <div className="flex items-start gap-3">
-                          <input type="checkbox" checked={isSelected} onChange={() => { setSelectedIds((prev) => { const next = new Set(prev); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; }); setConfirmBulkDelete(false); }} aria-label={`选择第 ${index + 1} 题：${item.topic}`} className="mt-1.5 h-4 w-4 shrink-0 cursor-pointer accent-accent" />
+                          <input type="checkbox" checked={isSelected} onChange={() => { setSelectedIds((prev) => { const next = new Set(prev); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; }); setConfirmBulkDelete(false); }} aria-label={`选择第 ${index + 1} 题：${item.topic}`} className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-accent" />
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5 font-sans text-[11px] font-semibold">
-                              <span className="rounded-full bg-accent-soft px-2.5 py-1 text-accent">{SUBJECT_LABELS[item.subject]}</span>
-                              <span className="rounded-full border border-ink/10 bg-canvas/60 px-2.5 py-1 text-muted">{SOURCE_LABELS[item.source] ?? '错题收录'}</span>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                              <span className="rounded-md bg-accent-soft px-2 py-0.5 text-accent">{SUBJECT_LABELS[item.subject]}</span>
+                              <span className="rounded-md border border-border bg-surface/65 px-2 py-0.5 text-muted">{SOURCE_LABELS[item.source] ?? '错题收录'}</span>
                               {mastered ? (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-800 dark:text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />已掌握</span>
+                                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-800 dark:text-emerald-300"><CheckCircle2 className="h-3 w-3" aria-hidden="true" />已掌握</span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-amber-800 dark:text-amber-300"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />待复习</span>
+                                <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-800 dark:text-amber-300"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />待复习</span>
                               )}
                             </div>
-                            <h2 className="mt-2 break-words font-sans text-base font-bold leading-6 text-ink sm:text-lg">{item.topic}</h2>
+                            <h2 className="mt-1.5 break-words text-sm font-bold leading-6 text-ink sm:text-base">{item.topic}</h2>
                             {item.tags.length > 0 && (
-                              <div className="mt-2 flex flex-wrap gap-1.5" aria-label="考点标签">
-                                {item.tags.map((tag) => <span key={tag} className="rounded-md border border-ink/10 bg-canvas/50 px-2 py-0.5 font-sans text-[11px] text-muted">#{tag}</span>)}
+                              <div className="mt-1.5 flex flex-wrap gap-1.5" aria-label="考点标签">
+                                {item.tags.map((tag) => <span key={tag} className="rounded-md border border-border bg-surface/50 px-1.5 py-0.5 text-[11px] text-muted">#{tag}</span>)}
                               </div>
                             )}
                           </div>
                         </div>
 
-                        <div className="mt-3 space-y-2.5 sm:mt-4">
-                          <section className="rounded-xl border border-ink/10 bg-canvas/45 px-3.5 py-3 sm:px-4">
-                            <h3 className="mb-1.5 font-sans text-[11px] font-bold tracking-[0.16em] text-muted">原题</h3>
-                            <MathMarkdown content={item.question} className="text-[15px] text-ink" />
+                        <div className="mt-3 space-y-2">
+                          <section className="rounded-xl border border-border bg-surface/55 px-3.5 py-2.5">
+                            <h3 className="mb-1 text-[11px] font-semibold tracking-wider text-muted">原题</h3>
+                            <MathMarkdown content={item.question} className="text-[15px] leading-7 text-ink" />
                           </section>
                           {item.wrongAttempt && (
-                            <section className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-3 sm:px-4">
-                              <h3 className="mb-1 flex items-center gap-1.5 font-sans text-xs font-bold text-amber-800 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />当时的错解与卡点</h3>
-                              <MathMarkdown content={item.wrongAttempt} className="text-sm text-amber-900 dark:text-amber-100 sm:text-[15px]" />
+                            <section className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3.5 py-2.5">
+                              <h3 className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />当时的错解与卡点</h3>
+                              <MathMarkdown content={item.wrongAttempt} className="text-sm leading-7 text-amber-900 dark:text-amber-100" />
                             </section>
                           )}
-                          <section className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-3 sm:px-4">
-                            <h3 className="mb-1 flex items-center gap-1.5 font-sans text-xs font-bold text-emerald-800 dark:text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />正确思路与关键回代</h3>
-                            <MathMarkdown content={item.correctIdea} className="text-sm text-ink sm:text-[15px]" />
+                          <section className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5">
+                            <h3 className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />正确思路与关键回代</h3>
+                            <MathMarkdown content={item.correctIdea} className="text-sm leading-7 text-ink" />
                           </section>
                         </div>
 
-                        <div className="mt-3.5 flex flex-col gap-3 border-t border-dashed border-ink/10 pt-3 sm:flex-row sm:items-center sm:justify-between">
-                          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 font-sans text-[11px] text-muted">
+                        <div className="mt-3 flex flex-col gap-2.5 border-t border-border pt-2.5 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
                             <span>收录于 {formatDate(item.createdAt)}</span>
                             {item.sessionTitle && <span className="max-w-full truncate">来源：{item.sessionTitle}</span>}
                             {item.relatedExamTitle && <span className="inline-flex max-w-full items-center gap-1"><FileText className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">关联真题：{item.relatedExamTitle}</span></span>}
@@ -653,12 +678,12 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
                                 </button>
                               </>
                             ) : (
-                              <span className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 font-sans text-xs text-rose-700 dark:text-rose-200">
+                              <span className="sc-popover-enter inline-flex flex-wrap items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-700 dark:text-rose-200">
                                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />确认删除这道错题？
                                 <button type="button" className={DANGER_BUTTON} disabled={activeBusy} onClick={() => handleDeleteOne(item.id)}>
                                   {busyAction === 'delete-one' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}确认删除
                                 </button>
-                                <button type="button" disabled={activeBusy} onClick={() => setPendingDeleteId(null)} className="min-h-[32px] rounded-lg px-2 font-semibold hover:bg-rose-500/15">取消</button>
+                                <button type="button" disabled={activeBusy} onClick={() => setPendingDeleteId(null)} className="min-h-[30px] rounded-lg px-2 font-semibold hover:bg-rose-500/15">取消</button>
                               </span>
                             )}
                           </div>
@@ -666,9 +691,9 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
                       </article>
                     );
                   })}
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 font-sans text-xs text-muted">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 text-xs text-muted">
                     <span>当前显示 {filteredMistakes.length} / {mistakes.length} 道错题</span>
-                    <button type="button" className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 font-semibold text-accent transition hover:bg-accent-soft disabled:opacity-50" disabled={activeBusy} onClick={handleLoadMock}>
+                    <button type="button" className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 font-semibold text-accent transition hover:bg-accent-soft disabled:opacity-50" disabled={activeBusy} onClick={handleLoadMock}>
                       <RefreshCw className={`h-3.5 w-3.5 ${busyAction === 'load-mock' ? 'animate-spin' : ''}`} aria-hidden="true" />补充示例错题（不覆盖真实收录）
                     </button>
                   </div>
@@ -678,101 +703,119 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
           </div>
         ) : (
           /* 学案工坊 */
-          <div className="mt-4 grid items-start gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
-            <section aria-label="学案配置" className="rounded-2xl border border-ink/10 bg-surface p-4 shadow-sm sm:p-5 xl:sticky xl:top-4">
+          <div className="mt-3.5 grid items-start gap-4 xl:grid-cols-[316px_minmax(0,1fr)]">
+            <section aria-label="学案配置" className="rounded-2xl border border-border bg-surface/65 p-3.5 shadow-sm sm:p-4 xl:sticky xl:top-3">
               <div className="flex items-center gap-2">
-                <span className="grid h-9 w-9 place-items-center rounded-xl bg-accent-soft text-accent"><GraduationCap className="h-5 w-5" aria-hidden="true" /></span>
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent"><GraduationCap className="h-4 w-4" aria-hidden="true" /></span>
                 <div>
-                  <h2 className="font-serif text-lg font-bold leading-tight">选择学案档位</h2>
-                  <p className="font-sans text-xs text-muted">题量固定为 2 / 3 / 5 题，不会无上限堆题</p>
+                  <h2 className="text-sm font-bold leading-tight text-ink sm:text-base">选择学案档位</h2>
+                  <p className="text-[11px] text-muted">题量固定为 2 / 3 / 5 题，不会无上限堆题</p>
                 </div>
               </div>
 
-              <div className="mt-4 space-y-2" role="radiogroup" aria-label="学案三档">
+              <div className="mt-3 space-y-2" role="radiogroup" aria-label="学案三档">
                 {SIZE_OPTIONS.map((option) => {
                   const checked = guideSize === option.value;
                   return (
-                    <button key={option.value} type="button" role="radio" aria-checked={checked} onClick={() => { setGuideSize(option.value); setGuideError(null); }} className={`flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${checked ? 'border-accent/50 bg-accent-soft' : 'border-ink/10 bg-canvas/35 hover:border-accent/25 hover:bg-accent-soft/50'}`}>
+                    <button key={option.value} type="button" role="radio" aria-checked={checked} onClick={() => { setGuideSize(option.value); setGuideError(null); }} className={`flex w-full items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${checked ? 'border-accent/55 bg-accent-soft' : 'border-border bg-canvas hover:border-accent/30 hover:bg-accent-soft/50'}`}>
                       {checked ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-accent" aria-hidden="true" /> : <Circle className="mt-0.5 h-4 w-4 shrink-0 text-muted/60" aria-hidden="true" />}
                       <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-baseline justify-between gap-x-2 font-sans">
-                          <span className={`text-sm font-bold ${checked ? 'text-accent' : 'text-ink'}`}>{option.name}</span>
+                        <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+                          <span className={`text-xs font-bold sm:text-sm ${checked ? 'text-accent' : 'text-ink'}`}>{option.name}</span>
                           <span className="text-[11px] text-muted">{option.desc}</span>
                         </span>
-                        <span className="mt-0.5 block font-sans text-[11.5px] leading-5 text-muted">{option.detail}</span>
+                        <span className="mt-0.5 block text-[11px] leading-4 text-muted">{option.detail}</span>
                       </span>
                     </button>
                   );
                 })}
               </div>
 
-              <div className="mt-4 rounded-xl border border-accent/15 bg-accent-soft/60 px-3 py-2.5 font-sans text-xs leading-5 text-ink">
-                <span className="font-bold text-accent">{demoMode ? '演示模式生成依据：' : '专属生成范围：'}</span>
+              <div className="mt-3 rounded-xl border border-accent/20 bg-accent-soft/60 px-3 py-2 text-xs leading-5 text-ink">
+                <span className="font-semibold text-accent">{demoMode ? '演示模式生成依据：' : '专属生成范围：'}</span>
                 {selectedIds.size > 0 ? `已勾选的 ${nonDemoScopeCount} 道错题` : `当前筛选的 ${nonDemoScopeCount} 道错题`}（未勾选时优先使用当前筛选结果）。
-                {demoMode ? '使用真实服务的 demo 分支，不调用模型。' : modelConfig.model ? `模型：${modelConfig.model}` : '由成员 A 的学案服务处理模型配置。'}
-              </div>
-
-              <div className="mt-3 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 font-sans text-[11.5px] leading-5 text-amber-800 dark:text-amber-200">
-                {demoMode
-                  ? '演示模式由统一 generateStudyGuide 的内置示例分支生成，不调用大模型、不需要 API Key；按当前错题范围自动确定学科，全部勾选/筛选同样生效。'
-                  : '学案只通过网络隔离的 generateStudyGuide 服务生成；错题全文不会在本组件里直接发送。若生成失败可保留当前数据并点击重试。'}
+                {demoMode ? '使用真实服务的 demo 分支，不调用模型。' : modelConfig.model ? `模型：${modelConfig.model}` : '由学案服务处理模型配置。'}
               </div>
 
               {guideError && (
-                <div role="alert" className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 font-sans text-xs leading-5 text-rose-700 dark:text-rose-200">
+                <div role="alert" className="sc-popover-enter mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs leading-5 text-rose-700 dark:text-rose-200">
                   <p className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span className="min-w-0 break-words">学案生成失败：{guideError}</span></p>
-                  <button type="button" disabled={generating} onClick={() => { void handleGenerateGuide(); }} className="mt-2 inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-rose-500/30 bg-surface px-3 font-semibold text-rose-700 transition hover:bg-rose-500/15 disabled:opacity-50 dark:text-rose-200">
+                  <button type="button" disabled={generating} onClick={() => { void handleGenerateGuide(); }} className="mt-2 inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-rose-500/30 bg-canvas px-3 font-semibold text-rose-700 transition hover:bg-rose-500/15 disabled:opacity-50 dark:text-rose-200">
                     <RefreshCw className={`h-3.5 w-3.5 ${generating ? 'animate-spin' : ''}`} aria-hidden="true" />点击重试
                   </button>
                 </div>
               )}
 
-              <button type="button" className={`${PRIMARY_BUTTON} mt-4 w-full`} disabled={generating || exporting || activeBusy} onClick={() => { void handleGenerateGuide(); }}>
+              <button type="button" className={`${PRIMARY_BUTTON} mt-3.5 w-full`} disabled={generating || exporting || activeBusy} onClick={() => { void handleGenerateGuide(); }}>
                 {generating ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
                 {generating ? '正在整理方法、错因与变式…' : `生成「${SIZE_OPTIONS.find((o) => o.value === guideSize)?.name ?? ''}」`}
               </button>
-              <button type="button" className={`${SECONDARY_BUTTON} mt-2.5 w-full border-accent/30 bg-accent-soft/60 text-accent hover:bg-accent hover:text-white`} disabled={!guide || !previewHtml || exporting || generating} onClick={() => { void handleExportGuide(); }}>
+              <button type="button" className={`${SECONDARY_BUTTON} mt-2 w-full border-accent/35 bg-accent-soft/60 text-accent hover:bg-accent hover:text-white`} disabled={!guide || !previewHtml || exporting || generating} onClick={() => { void handleExportGuide(); }}>
                 {exporting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Download className="h-4 w-4" aria-hidden="true" />}
                 {exporting ? '正在打包离线 HTML…' : '导出可打印 HTML 学案'}
               </button>
-              <p className="mt-2 text-center font-sans text-[11px] leading-5 text-muted">导出文件名自动带科目前缀：高数_ / 线代_ / 数理_</p>
+              <p className="mt-2 text-center text-[11px] leading-4 text-muted">导出文件名自动带科目前缀：高数_ / 线代_ / 数理_</p>
 
-              <ol className="mt-4 space-y-2 border-t border-dashed border-ink/10 pt-3.5 font-sans text-xs leading-5 text-muted">
-                <li className="flex gap-2"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-soft text-[11px] font-bold text-accent">1</span><span><b className="font-semibold text-ink">方法置顶：</b>先读诊断总评、考点与公式速查，再动笔。</span></li>
-                <li className="flex gap-2"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-soft text-[11px] font-bold text-accent">2</span><span><b className="font-semibold text-ink">先合后看：</b>默认收起的答案区含米黄「起手式」和浅灰详解。</span></li>
-                <li className="flex gap-2"><span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-accent-soft text-[11px] font-bold text-accent">3</span><span><b className="font-semibold text-ink">离线可打印：</b>内联 KaTeX 样式与字体，支持全展/全收、<kbd className="rounded border border-ink/15 bg-canvas px-1 text-[10px]">J/K/O</kbd> 快捷键与打印防截断。</span></li>
-              </ol>
+              <div className="mt-3 border-t border-border pt-2.5">
+                <button
+                  type="button"
+                  aria-expanded={guideTipsOpen}
+                  onClick={() => setGuideTipsOpen((prev) => !prev)}
+                  className="flex w-full items-center justify-between rounded-lg px-1 py-1 text-left text-xs font-semibold text-muted transition-colors hover:text-ink"
+                >
+                  <span>使用说明与离线特性</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                      guideTipsOpen ? 'rotate-180' : 'rotate-0'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+                <div
+                  className="sc-collapse"
+                  data-open={guideTipsOpen ? 'true' : 'false'}
+                  aria-hidden={!guideTipsOpen}
+                >
+                  <div className="sc-collapse-inner">
+                    <ol className="space-y-1.5 pb-1 pt-2 text-xs leading-5 text-muted">
+                      <li className="flex gap-2"><span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-accent-soft text-[10px] font-bold text-accent">1</span><span><b className="font-semibold text-ink">方法置顶：</b>先读诊断总评、考点与公式速查，再动笔。</span></li>
+                      <li className="flex gap-2"><span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-accent-soft text-[10px] font-bold text-accent">2</span><span><b className="font-semibold text-ink">先合后看：</b>答案默认收起，窄屏公式自动卡片化防裁切。</span></li>
+                      <li className="flex gap-2"><span className="grid h-4 w-4 shrink-0 place-items-center rounded-full bg-accent-soft text-[10px] font-bold text-accent">3</span><span><b className="font-semibold text-ink">离线可打印：</b>内联 KaTeX 样式与字体，支持 <kbd className="rounded border border-border bg-canvas px-1 text-[10px]">J/K/O</kbd> 与打印自动恢复表格。</span></li>
+                    </ol>
+                  </div>
+                </div>
+              </div>
             </section>
 
-            <section aria-label="学案实时预览" className="min-w-0 rounded-2xl border border-ink/10 bg-surface p-3 shadow-sm sm:p-4">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-0.5">
+            <section aria-label="学案实时预览" className="min-w-0 rounded-2xl border border-border bg-surface/65 p-3 shadow-sm sm:p-3.5">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent"><Eye className="h-4 w-4" aria-hidden="true" /></span>
                   <div className="min-w-0">
-                    <h2 className="font-serif text-base font-bold leading-tight">所见即所得预览</h2>
-                    <p className="truncate font-sans text-[11px] text-muted">{guideSourceNote}</p>
+                    <h2 className="text-sm font-bold leading-tight text-ink sm:text-base">所见即所得预览</h2>
+                    <p className="truncate text-[11px] text-muted">{guideSourceNote}</p>
                   </div>
                 </div>
                 {guide && (
-                  <div className="flex flex-wrap gap-1.5 font-sans text-[11px] font-semibold">
-                    <span className="rounded-full bg-accent-soft px-2.5 py-1 text-accent">{STUDY_GUIDE_SUBJECT_LABELS[guide.subject]}</span>
-                    <span className="rounded-full border border-ink/10 bg-canvas/60 px-2.5 py-1 text-muted">{sizeLabelOf(guide.size)}</span>
-                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-800 dark:text-emerald-300">{guide.practiceProblems.length} 题 · {guide.mistakeReviews.length} 诊断</span>
+                  <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                    <span className="rounded-md bg-accent-soft px-2 py-0.5 text-accent">{STUDY_GUIDE_SUBJECT_LABELS[guide.subject]}</span>
+                    <span className="rounded-md border border-border bg-canvas px-2 py-0.5 text-muted">{sizeLabelOf(guide.size)}</span>
+                    <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-800 dark:text-emerald-300">{guide.practiceProblems.length} 题 · {guide.mistakeReviews.length} 诊断</span>
                   </div>
                 )}
               </div>
               {previewHtml ? (
-                <iframe title="SocraticCalc 学案实时预览" srcDoc={previewHtml} className="block h-[540px] w-full rounded-xl border border-ink/10 bg-surface sm:h-[660px] xl:h-[780px]" />
+                <iframe title="SocraticCalc 学案实时预览" srcDoc={previewHtml} className="block h-[540px] w-full rounded-xl border border-border bg-canvas sm:h-[660px] xl:h-[780px]" />
               ) : (
-                <div className="flex h-[420px] flex-col items-center justify-center rounded-xl border border-dashed border-ink/15 bg-canvas/40 px-5 text-center sm:h-[560px] xl:h-[680px]">
-                  {generating ? <Loader2 className="h-9 w-9 animate-spin text-accent" aria-hidden="true" /> : <GraduationCap className="h-10 w-10 text-accent/70" aria-hidden="true" />}
-                  <h3 className="mt-3 font-serif text-lg font-bold">{generating ? '正在生成专属学案…' : '准备好后，点击左侧「生成」'}</h3>
-                  <p className="mt-1.5 max-w-sm font-sans text-sm leading-6 text-muted">生成后会在这里直接显示离线可打印的完整学案，可展开答案、跳转模块、打印或导出单文件 HTML。</p>
+                <div className="flex h-[420px] flex-col items-center justify-center rounded-xl border border-dashed border-border bg-canvas px-5 text-center sm:h-[560px] xl:h-[680px]">
+                  {generating ? <Loader2 className="h-8 w-8 animate-spin text-accent" aria-hidden="true" /> : <GraduationCap className="h-9 w-9 text-accent/70" aria-hidden="true" />}
+                  <h3 className="mt-3 text-base font-bold text-ink">{generating ? '正在生成专属学案…' : '准备好后，点击左侧「生成」'}</h3>
+                  <p className="mt-1.5 max-w-sm text-sm leading-6 text-muted">生成后会在这里直接显示离线可打印的完整学案，可展开答案、跳转模块、打印或导出单文件 HTML。</p>
                 </div>
               )}
-              <p className="mt-3 flex items-start gap-1.5 px-0.5 font-sans text-[11px] leading-5 text-muted">
+              <p className="mt-2.5 flex items-start gap-1.5 px-0.5 text-[11px] leading-5 text-muted">
                 <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                预览与导出来自同一份 HTML：内含完整 KaTeX 样式、20 个嵌入字体、折叠脚本与打印自动展开，不引用任何 CDN 或外部链接，断网仍可阅读。
+                预览与导出来自同一份 HTML：内含完整 KaTeX 样式、20 个嵌入字体、响应式表格与打印自动恢复，不引用任何 CDN 或外部链接，断网仍可阅读。
               </p>
             </section>
           </div>

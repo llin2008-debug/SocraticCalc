@@ -194,7 +194,7 @@ function splitTableRowCells(line: string): string[] | null {
   const cells: string[] = [];
   let current = '';
   let inCode = false;
-  let inDollar = false;
+  let mathDelim: '$' | '$$' | null = null;
 
   for (let i = 1; i < trimmed.length - 1; i += 1) {
     const ch = trimmed[i];
@@ -203,17 +203,34 @@ function splitTableRowCells(line: string): string[] | null {
       i += 1;
       continue;
     }
-    if (ch === '`' && !inDollar) {
+    if (ch === '`' && mathDelim === null) {
       inCode = !inCode;
       current += ch;
       continue;
     }
     if (ch === '$' && !inCode) {
-      inDollar = !inDollar;
-      current += ch;
+      if (mathDelim === null) {
+        if (trimmed[i + 1] === '$') {
+          mathDelim = '$$';
+          current += '$$';
+          i += 1;
+        } else {
+          mathDelim = '$';
+          current += '$';
+        }
+      } else if (mathDelim === '$$' && trimmed[i + 1] === '$') {
+        mathDelim = null;
+        current += '$$';
+        i += 1;
+      } else if (mathDelim === '$') {
+        mathDelim = null;
+        current += '$';
+      } else {
+        current += ch;
+      }
       continue;
     }
-    if (ch === '|' && !inCode && !inDollar) {
+    if (ch === '|' && !inCode && mathDelim === null) {
       cells.push(current.trim());
       current = '';
       continue;

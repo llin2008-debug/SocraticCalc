@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -35,16 +35,30 @@ registerHooks({
       (specifier.startsWith('./') || specifier.startsWith('../')) &&
       context.parentURL?.startsWith('file://')
     ) {
+      const isRaw = specifier.endsWith('?raw');
+      const cleanSpecifier = isRaw ? specifier.slice(0, -4) : specifier;
       const parentDir = path.dirname(fileURLToPath(context.parentURL));
-      const candidate = path.resolve(parentDir, specifier);
+      const candidate = path.resolve(parentDir, cleanSpecifier);
       const resolved = tryResolveFile(candidate);
       if (resolved) {
         return {
           shortCircuit: true,
-          url: pathToFileURL(resolved).href
+          url: `${pathToFileURL(resolved).href}${isRaw ? '?raw' : ''}`
         };
       }
     }
     return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url.endsWith('?raw') && url.startsWith('file://')) {
+      const filePath = fileURLToPath(url.slice(0, -4));
+      const content = readFileSync(filePath, 'utf8');
+      return {
+        shortCircuit: true,
+        format: 'module',
+        source: `export default ${JSON.stringify(content)};`
+      };
+    }
+    return nextLoad(url, context);
   }
 });
