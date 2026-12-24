@@ -40,8 +40,21 @@ import {
   ensureDemoExamSet,
   listExamSetsWithStats
 } from './lib/db/examSetRepo';
+import {
+  getLocalDateKey,
+  getUrgentDeadlines,
+  loadStudyPlan,
+  sortActiveDeadlines
+} from './lib/db/studyPlanRepo';
+import {
+  loadPersonalAgentProfile,
+  PERSONAL_AGENT_PROFILE_CHANGE_EVENT
+} from './lib/agent/personalAgentProfile';
+import type { PersonalAgentHostBridge } from './lib/agent/personalAgentTools';
 import { ensureDemoFlashcards, listDueFlashcards } from './lib/plugins/flashcardService';
 import { ensureDemoMemories } from './lib/db/memoryRepo';
+import { loadMistakesWithSync } from './services/mistakeStorage';
+import { resolveSubjectMeta } from './lib/subjects/subjectStorage';
 import {
   loadSearchConfig,
   saveSearchConfig
@@ -67,7 +80,12 @@ import type {
   ExamSetWithStats,
   PendingExamQuestionLaunch
 } from './types/examSet';
-import type { AppearanceConfig } from './types/personalization';
+import type { AppearanceConfig, ThemePresetId } from './types/personalization';
+import type {
+  PersonalAgentProfile,
+  StudyPlanData
+} from './types/personalAgent';
+import type { PendingStudyGuideLaunch } from './components/notebook/NotebookView';
 import type { DeclarativePlugin } from './types/plugin';
 import type { SubjectType } from './types/rag';
 import type { SearchAndAgentConfig } from './types/search';
@@ -100,6 +118,11 @@ const LazyCreatorStudioView = React.lazy(() =>
 const LazySettingsModal = React.lazy(() =>
   import('./components/settings/SettingsModal').then((m) => ({
     default: m.SettingsModal
+  }))
+);
+const LazyPersonalAgentPane = React.lazy(() =>
+  import('./components/agent/PersonalAgentPane').then((m) => ({
+    default: m.PersonalAgentPane
   }))
 );
 
@@ -204,6 +227,20 @@ export default function App() {
   const [externalMistakeRevision, setExternalMistakeRevision] = useState(0);
   const combinedAuxRevision = storageRevision + auxDataRevision;
 
+  // 个人学习管家 Agent 状态（形态 3：右侧抽屉 ⇄ 全屏双栏工作台，Ctrl+K 呼出）
+  const [personalAgentOpen, setPersonalAgentOpen] = useState(false);
+  const [personalAgentExpanded, setPersonalAgentExpanded] = useState(false);
+  const [personalAgentProfile, setPersonalAgentProfile] =
+    useState<PersonalAgentProfile>(() => loadPersonalAgentProfile());
+  const [studyPlanSnapshot, setStudyPlanSnapshot] = useState<StudyPlanData>({
+    deadlines: [],
+    todos: [],
+    updatedAt: ''
+  });
+  const [pendingMistakeCount, setPendingMistakeCount] = useState(0);
+  const [pendingStudyGuideLaunch, setPendingStudyGuideLaunch] =
+    useState<PendingStudyGuideLaunch | null>(null);
+
   const handleChatStorageMutated = useCallback(() => {
     setAuxDataRevision((prev) => prev + 1);
     setExternalMistakeRevision((prev) => prev + 1);
@@ -299,12 +336,25 @@ export default function App() {
     };
   }, [appearance.flashcardPluginEnabled, combinedAuxRevision]);
 
-  // 严格零空壳：仅当用户切入「对话」且当前确实 0 会话时才懒创建 1 条空会话
+  // 严格零空壳：仅当用户切入「对话」且当前确实 0 会话（且非外部携带题干跳转）时才懒创建 1 条空会话
   useEffect(() => {
-    if (isHydrated && activeTab === 'chat' && sessions.length === 0) {
+    if (
+      isHydrated &&
+      activeTab === 'chat' &&
+      sessions.length === 0 &&
+      !pendingExamProblem &&
+      !pendingExamQuestion
+    ) {
       createSession();
     }
-  }, [activeTab, createSession, isHydrated, sessions.length]);
+  }, [
+    activeTab,
+    createSession,
+    isHydrated,
+    pendingExamProblem,
+    pendingExamQuestion,
+    sessions.length
+  ]);
 
   useEffect(() => {
     if (demoMode && storageRevision === 0) {
@@ -550,6 +600,199 @@ export default function App() {
     setExamSetsRevision((prev) => prev + 1);
   }, []);
 
+  useEffect(() => {
+    const syncProfile = () =>
+      setPersonalAgentProfile(loadPersonalAgentProfile());
+    window.addEventListener(PERSONAL_AGENT_PROFILE_CHANGE_EVENT, syncProfile);
+    return () =>
+      window.removeEventListener(
+        PERSONAL_AGENT_PROFILE_CHANGE_EVENT,
+        syncProfile
+      );
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([loadStudyPlan(), loadMistakesWithSync()]).then(
+      ([plan, mistakes]) => {
+        if (cancelled) return;
+        setStudyPlanSnapshot(plan);
+        setPendingMistakeCount(mistakes.filter((m) => !m.mastered).length);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [combinedAuxRevision]);
+
+  const handleTogglePersonalAgent = useCallback(() => {
+    setPersonalAgentOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        chatControlRef.current?.closeCanvasSplitPane();
+        setMobileSidebarOpen(false);
+      } else {
+        setPersonalAgentExpanded(false);
+      }
+      return next;
+    });
+  }, []);
+
+  // 全局 Ctrl+K / Cmd+K 快捷呼出个人学习管家抽屉
+  useEffect(() => {
+    const handleGlobalShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        handleTogglePersonalAgent();
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
+  }, [handleTogglePersonalAgent]);
+
+  const urgentDdlInfo = useMemo(() => {
+    const todayKey = getLocalDateKey();
+    const activeDeadlines = sortActiveDeadlines(
+      studyPlanSnapshot.deadlines,
+      todayKey
+    );
+    const urgentDeadlines = getUrgentDeadlines(
+      studyPlanSnapshot.deadlines,
+      personalAgentProfile.ddlAlertDays,
+      todayKey
+    );
+    const todayTodos = studyPlanSnapshot.todos.filter(
+      (t) => t.date === todayKey
+    );
+    const pendingTodoCount = todayTodos.filter((t) => !t.completed).length;
+    const nearest = urgentDeadlines[0] ?? activeDeadlines[0] ?? null;
+    const hasUrgent = urgentDeadlines.length > 0;
+    const shouldShowHomeLink =
+      hasUrgent || todayTodos.length > 0 || activeDeadlines.length > 0;
+
+    return {
+      hasUrgent,
+      homeSummary: shouldShowHomeLink
+        ? {
+            agentName: personalAgentProfile.name,
+            nearestDdlTitle: nearest?.title,
+            nearestDdlDaysLeft: nearest?.daysLeft ?? undefined,
+            pendingTodoCount,
+            totalTodoCount: todayTodos.length
+          }
+        : null
+    };
+  }, [
+    personalAgentProfile.ddlAlertDays,
+    personalAgentProfile.name,
+    studyPlanSnapshot.deadlines,
+    studyPlanSnapshot.todos
+  ]);
+
+  const agentBridgeStateRef = useRef({
+    sessions,
+    subjects,
+    enabledGems,
+    activeTab,
+    activeSession,
+    appearance,
+    activeGem,
+    dueFlashcardCount,
+    pendingMistakeCount,
+    demoMode
+  });
+  agentBridgeStateRef.current = {
+    sessions,
+    subjects,
+    enabledGems,
+    activeTab,
+    activeSession,
+    appearance,
+    activeGem,
+    dueFlashcardCount,
+    pendingMistakeCount,
+    demoMode
+  };
+
+  const personalAgentBridge = useMemo<PersonalAgentHostBridge>(
+    () => ({
+      getSessions: () => agentBridgeStateRef.current.sessions,
+      getSubjects: () => agentBridgeStateRef.current.subjects,
+      getEnabledGems: () => agentBridgeStateRef.current.enabledGems,
+      getCurrentThemeId: () => agentBridgeStateRef.current.appearance.themeId,
+      getActiveGemId: () =>
+        agentBridgeStateRef.current.activeGem?.id ??
+        agentBridgeStateRef.current.appearance.activeGemId,
+      getPageContext: () => {
+        const s = agentBridgeStateRef.current;
+        const activeSubjName = s.activeSession
+          ? resolveSubjectMeta(
+              s.subjects,
+              s.activeSession.subjectId,
+              s.activeSession.subject
+            ).name
+          : undefined;
+        return {
+          activeTab: s.activeTab,
+          activeSessionId: s.activeSession?.id,
+          activeSessionTitle: s.activeSession?.title,
+          activeSessionSubject: activeSubjName,
+          currentThemeId: s.appearance.themeId,
+          activeGemName: s.activeGem?.name ?? '严格苏格拉底导师',
+          sessionCount: s.sessions.length,
+          archivedSessionCount: s.sessions.filter((x) => x.archived).length,
+          dueFlashcardCount: s.dueFlashcardCount,
+          pendingMistakeCount: s.pendingMistakeCount,
+          demoMode: s.demoMode
+        };
+      },
+      onNavigateTab: (tab) => {
+        setActiveTab(tab);
+        setPersonalAgentExpanded(false);
+        setMobileSidebarOpen(false);
+      },
+      onSelectSession: (sessionId) => {
+        handleSelectSession(sessionId);
+        setPersonalAgentExpanded(false);
+      },
+      onCreateSession: (params) => {
+        const created = createSession(params);
+        setActiveTab('chat');
+        setPersonalAgentExpanded(false);
+        return created;
+      },
+      onMutateSessions: (updater) => {
+        setSessions(updater);
+      },
+      onDeleteSessions: (sessionIds) => {
+        for (const id of sessionIds) {
+          handleDeleteSession(id);
+        }
+      },
+      onSelectTheme: (themeId: ThemePresetId) => {
+        setAppearance((prev) => ({ ...prev, themeId, customColors: {} }));
+      },
+      onSelectGem: (gemId: string) => {
+        setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
+      },
+      onTriggerStudyGuide: ({ size, subjectFilter }) => {
+        setPendingStudyGuideLaunch({
+          size,
+          subjectFilter,
+          nonce: Date.now()
+        });
+        setActiveTab('notebook');
+        setPersonalAgentExpanded(false);
+        setMobileSidebarOpen(false);
+      },
+      onDataMutated: () => {
+        setAuxDataRevision((prev) => prev + 1);
+        setExternalMistakeRevision((prev) => prev + 1);
+      }
+    }),
+    [createSession, handleDeleteSession, handleSelectSession, setSessions]
+  );
+
   const mobileTopTitle = useMemo(() => {
     if (activeTab === 'chat') {
       return activeSession?.title || '对话';
@@ -591,10 +834,31 @@ export default function App() {
             aria-label="新建对话"
             title="新建对话"
             onClick={() => handleCreateSession()}
-            className="inline-flex h-8 items-center gap-1 rounded-xl bg-accent px-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+            className="sc-btn-primary inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold shadow-sm"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>新建</span>
+          </button>
+
+          <button
+            type="button"
+            data-personal-agent-trigger="true"
+            aria-label={`呼出个人学习管家 ${personalAgentProfile.name}`}
+            title={`呼出 ${personalAgentProfile.name}（Ctrl+K）`}
+            onClick={handleTogglePersonalAgent}
+            className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border text-xs font-semibold transition-colors ${
+              personalAgentOpen
+                ? 'border-accent bg-accent-soft text-accent'
+                : 'border-ink/10 bg-canvas/75 text-accent hover:bg-canvas'
+            }`}
+          >
+            <span aria-hidden="true">{personalAgentProfile.badge}</span>
+            {urgentDdlInfo.hasUrgent && !personalAgentOpen && (
+              <span
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-rose-500"
+              />
+            )}
           </button>
 
           <button
@@ -643,6 +907,10 @@ export default function App() {
               examSets={examSets}
               demoMode={demoMode}
               personalizationOpen={personalizationOpen}
+              personalAgentName={personalAgentProfile.name}
+              personalAgentBadge={personalAgentProfile.badge}
+              personalAgentOpen={personalAgentOpen}
+              hasUrgentDdl={urgentDdlInfo.hasUrgent}
               onToggleCollapse={handleToggleSidebarCollapse}
               onCloseDrawer={() => setMobileSidebarOpen(false)}
               onSelectTab={(tab) => {
@@ -650,6 +918,7 @@ export default function App() {
                 setMobileSidebarOpen(false);
               }}
               onCreateSession={() => handleCreateSession()}
+              onTogglePersonalAgent={handleTogglePersonalAgent}
               onSelectSession={handleSelectSession}
               onToggleArchiveSession={toggleArchiveSession}
               onDeleteSession={handleDeleteSession}
@@ -691,9 +960,14 @@ export default function App() {
           examSets={examSets}
           demoMode={demoMode}
           personalizationOpen={personalizationOpen}
+          personalAgentName={personalAgentProfile.name}
+          personalAgentBadge={personalAgentProfile.badge}
+          personalAgentOpen={personalAgentOpen}
+          hasUrgentDdl={urgentDdlInfo.hasUrgent}
           onToggleCollapse={handleToggleSidebarCollapse}
           onSelectTab={(tab) => setActiveTab(tab)}
           onCreateSession={() => handleCreateSession()}
+          onTogglePersonalAgent={handleTogglePersonalAgent}
           onSelectSession={handleSelectSession}
           onToggleArchiveSession={toggleArchiveSession}
           onDeleteSession={handleDeleteSession}
@@ -705,9 +979,16 @@ export default function App() {
         />
       </aside>
 
-      {/* 右侧全高 Inset Canvas（移动端铺满、平板留边、桌面贴侧栏融框） */}
+      {/* 右侧全高 Inset Canvas（移动端铺满、平板留边、桌面贴侧栏融框；支持右侧个人管家分屏抽屉 ⇄ 全屏工作台） */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:px-3 sm:pb-3 lg:px-0 lg:py-2.5 lg:pr-2.5">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas sm:rounded-[var(--radius-canvas,22px)] sm:border sm:border-border sm:shadow-sm">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-canvas sm:rounded-[var(--radius-canvas,22px)] sm:border sm:border-border sm:shadow-sm">
+          <div
+            className={
+              personalAgentOpen && personalAgentExpanded
+                ? 'hidden'
+                : 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+            }
+          >
           {/*
            * 对话工作区始终挂载，只切换可见性：
            * ChatWorkspace 卸载时会主动 abort 请求并清除草稿/流式状态，因此切到错题本、
@@ -792,11 +1073,17 @@ export default function App() {
               {activeTab === 'home' && (
                 <AgentHomeView
                   sessions={sessions}
+                  subjects={subjects}
                   enabledGems={enabledGems}
                   activeGemId={activeGem?.id ?? appearance.activeGemId}
                   flashcardEnabled={appearance.flashcardPluginEnabled}
                   demoMode={demoMode}
                   storageRevision={combinedAuxRevision}
+                  urgentDdlSummary={urgentDdlInfo.homeSummary}
+                  onOpenPersonalAgent={() => {
+                    chatControlRef.current?.closeCanvasSplitPane();
+                    setPersonalAgentOpen(true);
+                  }}
                   onStartChatWithGem={handleStartChatWithGem}
                   onSelectGem={(gemId) =>
                     setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
@@ -862,6 +1149,10 @@ export default function App() {
                     demoMode={demoMode}
                     storageRevision={storageRevision + externalMistakeRevision}
                     onMistakesMutated={handleMistakesMutated}
+                    pendingStudyGuideLaunch={pendingStudyGuideLaunch}
+                    onConsumeStudyGuideLaunch={() =>
+                      setPendingStudyGuideLaunch(null)
+                    }
                   />
                 </React.Suspense>
               )}
@@ -991,6 +1282,35 @@ export default function App() {
               )}
             </main>
             </div>
+          )}
+          </div>
+
+          {personalAgentOpen && (
+            <React.Suspense
+              fallback={
+                <aside className="hidden h-full w-[380px] shrink-0 items-center justify-center gap-2 border-l border-ink/[0.06] bg-canvas text-xs text-muted lg:flex">
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                  <span>正在唤醒{personalAgentProfile.name}…</span>
+                </aside>
+              }
+            >
+              <LazyPersonalAgentPane
+                open={personalAgentOpen}
+                expanded={personalAgentExpanded}
+                profile={personalAgentProfile}
+                settings={settings}
+                bridge={personalAgentBridge}
+                planRevision={combinedAuxRevision}
+                onProfileChange={setPersonalAgentProfile}
+                onToggleExpanded={() =>
+                  setPersonalAgentExpanded((prev) => !prev)
+                }
+                onClose={() => {
+                  setPersonalAgentOpen(false);
+                  setPersonalAgentExpanded(false);
+                }}
+              />
+            </React.Suspense>
           )}
         </div>
       </div>

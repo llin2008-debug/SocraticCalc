@@ -212,6 +212,7 @@ export interface ChatWorkspaceControlHandle {
   focusComposer: () => void;
   openFormulaKeyboard: () => void;
   attachImageFile: (file: File) => void;
+  closeCanvasSplitPane: () => void;
 }
 
 export interface ChatWorkspaceProps {
@@ -292,6 +293,7 @@ interface StreamingDraftState {
   sessionId: string;
   rawText: string;
   reasoningText?: string;
+  gemName?: string;
   isDemo: boolean;
   isRemedial?: boolean;
   continuingMessageId?: string;
@@ -1130,6 +1132,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         role: 'assistant',
         text: cleanPartial || '（思考尚未完成即中断，可点击下方继续生成）',
         reasoning: cleanReasoning,
+        gemName: draft.gemName || activeGem?.name || undefined,
         stopped: true,
         interrupted,
         interruptedMessage,
@@ -1225,6 +1228,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       },
       attachImageFile: (file: File) => {
         void handleImageFileRef.current?.(file, 'upload');
+      },
+      closeCanvasSplitPane: () => {
+        setActiveCanvas(null);
+        setCanvasFullscreen(false);
       }
     };
     return () => {
@@ -1635,6 +1642,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         id: draftId,
         sessionId: targetSessionId,
         rawText: '',
+        gemName: activeGem?.name,
         isDemo: settings.modelConfig.demoMode,
         ragCitations: activeCitations.length > 0 ? activeCitations : undefined,
         relatedExamTitle: ragOutcome.relatedExamTitle
@@ -1837,6 +1845,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           role: 'assistant',
           text: stripped.cleanContent,
           reasoning: finalReasoning.trim() || undefined,
+          gemName: activeGem?.name || undefined,
           readyForQuiz: stripped.readyForQuiz ? true : undefined,
           fullSolutionUnlocked: isUnlockFullSolutionTurn ? true : undefined,
           isDemo: isDemoReply ? true : undefined,
@@ -2233,6 +2242,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         id: draftId,
         sessionId: targetSessionId,
         rawText: '',
+        gemName: activeGem?.name,
         isDemo: settings.modelConfig.demoMode,
         isRemedial: true
       };
@@ -2311,6 +2321,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           id: draftId,
           role: 'assistant',
           text: remedialText,
+          gemName: activeGem?.name || undefined,
           isRemedial: true,
           isDemo: isDemoReply ? true : undefined,
           createdAt: new Date().toISOString()
@@ -4676,6 +4687,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         isEditDisabled={isSendingAny || isCompressingImage}
                         isActionDisabled={isSendingAny || isCompressingImage}
                         canUnlockFullSolution={canUnlockFullSolution}
+                        defaultGemName={activeGem?.name ?? '严格苏格拉底导师'}
                         isEditing={editingMsgId === msg.id}
                         editingDraft={editingMsgId === msg.id ? editingDraft : ''}
                         quizReady={activeQuizState?.status === 'ready'}
@@ -4770,12 +4782,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         />
                         <div className="min-w-0 w-full py-1.5">
                           <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+                            <span
+                              data-assistant-gem-label="true"
+                              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted"
+                            >
                               <span
                                 aria-hidden="true"
                                 className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
                               />
-                              <span>苏格拉底助教</span>
+                              <span>
+                                {activeStreamingDraft.gemName ||
+                                  activeGem?.name ||
+                                  '严格苏格拉底导师'}
+                              </span>
                             </span>
                             {activeStreamingDraft.isRemedial && (
                               <span className="rounded-md bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">

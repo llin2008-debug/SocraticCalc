@@ -40,6 +40,19 @@ import {
   splitExamTextIntoSegments,
   chunkExamWithAiOrFallback
 } from '../src/lib/rag/aiExamChunker.ts';
+import { buildPersonalAgentSystemPrompt } from '../src/lib/prompts/personalAgent.ts';
+import { sanitizePersonalAgentProfile } from '../src/lib/agent/personalAgentProfile.ts';
+import {
+  computeDaysUntilDeadline,
+  getUrgentDeadlines,
+  sortActiveDeadlines
+} from '../src/lib/db/studyPlanRepo.ts';
+import {
+  executePersonalAgentConfirm,
+  executePersonalAgentTool,
+  executePersonalAgentUndo,
+  type PersonalAgentHostBridge
+} from '../src/lib/agent/personalAgentTools.ts';
 import type { MistakeItem } from '../src/types/mistake';
 
 describe('chunker subject guards and operator extraction', () => {
@@ -734,5 +747,159 @@ describe('v2.1.1 regression guards: RAG recall, 400 fallback priority, LaTeX JSO
     const reasoning = splitThinkBlocks('<reasoning>展开泰勒</reasoning>保留三阶');
     assert.equal(reasoning.reasoning, '展开泰勒');
     assert.equal(reasoning.content, '保留三阶');
+  });
+});
+
+describe('Personal Agent (L0-L3): persona isolation, DDL countdown & undo/confirm guards', () => {
+  it('builds persona-driven system prompt completely free of Socratic anti-spoiler rules', () => {
+    const profile = sanitizePersonalAgentProfile({
+      name: '林学姐',
+      badge: '⚡',
+      userTitle: '学弟',
+      style: 'strict',
+      personaPrompt: '逻辑极强，直击重点，不废话。',
+      customHabits: '晚上10点后只刷抽认卡',
+      ddlAlertDays: 5
+    });
+
+    const prompt = buildPersonalAgentSystemPrompt({
+      profile,
+      todayKey: '2026-12-24',
+      pageContext: {
+        activeTab: 'notebook',
+        currentThemeId: 'parchment-light',
+        activeGemName: '证明题挑刺官',
+        sessionCount: 5,
+        archivedSessionCount: 1,
+        dueFlashcardCount: 4,
+        pendingMistakeCount: 3,
+        demoMode: false
+      },
+      studyPlan: {
+        updatedAt: '2026-12-24T00:00:00Z',
+        deadlines: [
+          {
+            id: 'ddl_1',
+            title: '高等数学期末考试',
+            dueDate: '2026-12-29',
+            priority: 'high',
+            createdAt: '2026-12-24T00:00:00Z',
+            updatedAt: '2026-12-24T00:00:00Z'
+          }
+        ],
+        todos: [
+          {
+            id: 'todo_1',
+            date: '2026-12-24',
+            title: '复盘泰勒错题',
+            estimatedMinutes: 20,
+            completed: false,
+            createdAt: '2026-12-24T00:00:00Z',
+            updatedAt: '2026-12-24T00:00:00Z'
+          }
+        ]
+      }
+    });
+
+    assert.ok(prompt.includes('林学姐'));
+    assert.ok(prompt.includes('学弟'));
+    assert.ok(prompt.includes('晚上10点后只刷抽认卡'));
+    assert.ok(prompt.includes('高等数学期末考试'));
+    assert.ok(prompt.includes('剩 5 天'));
+    assert.ok(prompt.includes('错题本与学案工坊'));
+    assert.equal(prompt.includes('绝对防剧透'), false);
+    assert.equal(prompt.includes('[READY_FOR_QUIZ]'), false);
+  });
+
+  it('computes DDL countdowns and filters urgent deadlines accurately', () => {
+    assert.equal(computeDaysUntilDeadline('2026-12-24', '2026-12-24'), 0);
+    assert.equal(computeDaysUntilDeadline('2026-12-29', '2026-12-24'), 5);
+    assert.equal(computeDaysUntilDeadline('2026-12-22', '2026-12-24'), -2);
+    assert.equal(computeDaysUntilDeadline('invalid', '2026-12-24'), null);
+
+    const list = [
+      { id: 'far', title: '寒假大作业', dueDate: '2027-01-20', priority: 'low' as const, createdAt: '', updatedAt: '' },
+      { id: 'near', title: '高数期末', dueDate: '2026-12-27', priority: 'high' as const, createdAt: '', updatedAt: '' },
+      { id: 'done', title: '已考完', dueDate: '2026-12-25', priority: 'high' as const, completed: true, createdAt: '', updatedAt: '' }
+    ];
+    const sorted = sortActiveDeadlines(list, '2026-12-24');
+    assert.deepEqual(sorted.map((d) => d.id), ['near', 'far']);
+    const urgent = getUrgentDeadlines(list, 5, '2026-12-24');
+    assert.deepEqual(urgent.map((d) => d.id), ['near']);
+  });
+
+  it('enforces L2 undoable archive and L3 confirmation gate for session deletion', async () => {
+    let sessions = [
+      {
+        id: 's1',
+        title: '旧会话A',
+        subject: 'calculus' as const,
+        messages: [],
+        createdAt: '2026-12-20T00:00:00Z',
+        updatedAt: '2026-12-20T00:00:00Z'
+      }
+    ];
+    const deletedIds: string[] = [];
+
+    const bridge: PersonalAgentHostBridge = {
+      getSessions: () => sessions,
+      getSubjects: () => [],
+      getEnabledGems: () => [],
+      getCurrentThemeId: () => 'parchment-light',
+      getActiveGemId: () => 'builtin-gem-socratic',
+      getPageContext: () => ({
+        activeTab: 'home',
+        currentThemeId: 'parchment-light',
+        activeGemName: '严格苏格拉底导师',
+        sessionCount: sessions.length,
+        archivedSessionCount: 0,
+        dueFlashcardCount: 0,
+        pendingMistakeCount: 0,
+        demoMode: true
+      }),
+      onNavigateTab: () => {},
+      onSelectSession: () => {},
+      onCreateSession: () => sessions[0],
+      onMutateSessions: (updater) => {
+        sessions = updater(sessions);
+      },
+      onDeleteSessions: (ids) => {
+        deletedIds.push(...ids);
+        sessions = sessions.filter((s) => !ids.includes(s.id));
+      },
+      onSelectTheme: () => {},
+      onSelectGem: () => {},
+      onTriggerStudyGuide: () => {},
+      onDataMutated: () => {}
+    };
+
+    // L2 archive executes immediately and can be undone
+    const arc = await executePersonalAgentTool(
+      'manage_sessions',
+      JSON.stringify({ action: 'archive', sessionId: 's1' }),
+      bridge
+    );
+    assert.equal(arc.event.status, 'done');
+    assert.equal(sessions[0].archived, true);
+    assert.ok(arc.event.undo);
+    await executePersonalAgentUndo(arc.event.undo!, bridge);
+    assert.equal(sessions[0].archived, undefined);
+
+    // L3 delete MUST NOT delete directly — must emit awaiting_confirm card
+    const del = await executePersonalAgentTool(
+      'manage_sessions',
+      JSON.stringify({ action: 'delete', sessionId: 's1' }),
+      bridge
+    );
+    assert.equal(del.event.level, 'L3');
+    assert.equal(del.event.status, 'awaiting_confirm');
+    assert.equal(deletedIds.length, 0);
+    assert.equal(sessions.length, 1);
+    assert.equal(del.event.confirm?.kind, 'delete_sessions');
+
+    // Only executes deletion after explicit user confirm
+    await executePersonalAgentConfirm(del.event.confirm!, bridge);
+    assert.deepEqual(deletedIds, ['s1']);
+    assert.equal(sessions.length, 0);
   });
 });

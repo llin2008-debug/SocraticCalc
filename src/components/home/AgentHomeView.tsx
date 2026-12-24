@@ -13,7 +13,9 @@ import { loadMistakesWithSync } from '../../services/mistakeStorage';
 import type { FlashcardItem } from '../../types/flashcard';
 import type { LearnerMemoryItem } from '../../types/memory';
 import type { GemPlugin } from '../../types/plugin';
-import type { ChatSession } from '../chat/chatStorage';
+import { SUBJECT_LABELS, type ChatSession } from '../chat/chatStorage';
+import type { SubjectDefinition } from '../../types/subject';
+import { resolveSubjectMeta } from '../../lib/subjects/subjectStorage';
 
 export const DAILY_REVIEW_SKIP_STORAGE_KEY =
   'socraticcalc_daily_review_skip_v1';
@@ -38,28 +40,22 @@ function formatRelativeTime(iso: string): string {
   return iso.slice(0, 10);
 }
 
-/**
- * 剥离预览文本中的原始 $$...$$ / \begin{...}...\end{...} / Markdown 标记，避免主页「近期」列表出现丑陋源码
- */
-function stripRawLatexPreview(raw: string): string {
-  return (raw || '')
-    .replace(/\$\$[\s\S]*?\$\$/g, ' [公式] ')
-    .replace(/\\begin\{[a-zA-Z*]+\}[\s\S]*?\\end\{[a-zA-Z*]+\}/g, ' [公式] ')
-    .replace(/\$([^$\n]+)\$/g, '$1')
-    .replace(/\\[a-zA-Z]+/g, ' ')
-    .replace(/[#*_`>~]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 56);
-}
-
 export interface AgentHomeViewProps {
   sessions: ChatSession[];
+  subjects?: ReadonlyArray<SubjectDefinition>;
   enabledGems: GemPlugin[];
   activeGemId: string;
   flashcardEnabled: boolean;
   demoMode: boolean;
   storageRevision?: number;
+  urgentDdlSummary?: {
+    agentName: string;
+    nearestDdlTitle?: string;
+    nearestDdlDaysLeft?: number;
+    pendingTodoCount: number;
+    totalTodoCount: number;
+  } | null;
+  onOpenPersonalAgent?: () => void;
   onStartChatWithGem: (gemId: string) => void;
   onSubmitPrompt: (text: string, gemId: string) => void;
   onOpenFormulaInChat: (gemId: string) => void;
@@ -75,10 +71,13 @@ export interface AgentHomeViewProps {
 
 export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
   sessions,
+  subjects = [],
   enabledGems,
   activeGemId,
   flashcardEnabled,
   storageRevision = 0,
+  urgentDdlSummary = null,
+  onOpenPersonalAgent,
   onSubmitPrompt,
   onOpenFormulaInChat,
   onUploadMedia,
@@ -312,30 +311,69 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
         </div>
       </section>
 
-      {/* 3. 安静的「今日热身」单行超链接入口（取消厚重卡片，不与提问框争抢注意力） */}
-      {flashcardEnabled && hydrated && (
-        <div className="flex items-center justify-center">
-          <button
-            type="button"
-            data-home-warmup-link="true"
-            onClick={() => onNavigateTab('flashcards')}
-            className="group inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
-          >
-            <Layers className="h-3.5 w-3.5 shrink-0 text-accent/85" />
-            <span className="tabular-nums">
-              {dueCards.length > 0
-                ? `今日热身 · ${dueCards.length} 张抽认卡待巩固`
-                : '今日热身 · 到期抽认卡已全部清零'}
-            </span>
-            <span className="inline-flex items-center gap-0.5 font-medium text-accent underline-offset-4 group-hover:underline">
-              <span>{dueCards.length > 0 ? '前往复习' : '查看卡片'}</span>
-              <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
-            </span>
-          </button>
+      {/* 3. 安静的「今日热身」& 按需「DDL/待办」单行超链接入口 */}
+      {hydrated && (flashcardEnabled || urgentDdlSummary) && (
+        <div className="flex flex-col items-center gap-1">
+          {flashcardEnabled && (
+            <button
+              type="button"
+              data-home-warmup-link="true"
+              onClick={() => onNavigateTab('flashcards')}
+              className="group inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+            >
+              <Layers className="h-3.5 w-3.5 shrink-0 text-accent/85" />
+              <span className="tabular-nums">
+                {dueCards.length > 0
+                  ? `今日热身 · ${dueCards.length} 张抽认卡待巩固`
+                  : '今日热身 · 到期抽认卡已全部清零'}
+              </span>
+              <span className="inline-flex items-center gap-0.5 font-medium text-accent underline-offset-4 group-hover:underline">
+                <span>{dueCards.length > 0 ? '前往复习' : '查看卡片'}</span>
+                <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+              </span>
+            </button>
+          )}
+
+          {urgentDdlSummary && onOpenPersonalAgent && (
+            <button
+              type="button"
+              data-home-ddl-link="true"
+              onClick={onOpenPersonalAgent}
+              className="group inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+            >
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  typeof urgentDdlSummary.nearestDdlDaysLeft === 'number' &&
+                  urgentDdlSummary.nearestDdlDaysLeft <= 3
+                    ? 'bg-rose-500'
+                    : 'bg-accent'
+                }`}
+              />
+              <span className="tabular-nums">
+                {urgentDdlSummary.nearestDdlTitle
+                  ? typeof urgentDdlSummary.nearestDdlDaysLeft === 'number'
+                    ? urgentDdlSummary.nearestDdlDaysLeft < 0
+                      ? `DDL「${urgentDdlSummary.nearestDdlTitle}」已逾期 ${Math.abs(urgentDdlSummary.nearestDdlDaysLeft)} 天`
+                      : urgentDdlSummary.nearestDdlDaysLeft === 0
+                        ? `「${urgentDdlSummary.nearestDdlTitle}」今日截止`
+                        : `距离「${urgentDdlSummary.nearestDdlTitle}」剩 ${urgentDdlSummary.nearestDdlDaysLeft} 天`
+                    : `临近「${urgentDdlSummary.nearestDdlTitle}」`
+                  : '今日复习计划'}
+                {urgentDdlSummary.totalTodoCount > 0
+                  ? ` · 待办 ${urgentDdlSummary.pendingTodoCount}/${urgentDdlSummary.totalTodoCount}`
+                  : ''}
+              </span>
+              <span className="inline-flex items-center gap-0.5 font-medium text-accent underline-offset-4 group-hover:underline">
+                <span>找{urgentDdlSummary.agentName}安排</span>
+                <ArrowRight className="h-3 w-3 transition-transform duration-150 group-hover:translate-x-0.5" />
+              </span>
+            </button>
+          )}
         </div>
       )}
 
-      {/* 4. 底部无边框「近期」文字链（无历史会话时直接不渲染，绝不占空框） */}
+      {/* 4. 底部无边框「近期」极简文字链（去除杂乱正文预览，仅留标题 + 学科轻标 + 相对时间） */}
       {recentNonEmptySessions.length > 0 && (
         <section
           data-home-recent-sessions="true"
@@ -344,21 +382,25 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
           <h3 className="text-xs font-medium text-muted">近期</h3>
           <div className="divide-y divide-border/70">
             {recentNonEmptySessions.map((session) => {
-              const lastMsg = session.messages[session.messages.length - 1];
-              const preview = stripRawLatexPreview(lastMsg?.text || '');
+              const subjectLabel =
+                subjects.length > 0
+                  ? resolveSubjectMeta(subjects, session.subjectId, session.subject).name
+                  : SUBJECT_LABELS[session.subject]?.short ?? '未分类';
               return (
                 <button
                   key={session.id}
                   type="button"
                   data-home-recent-session={session.id}
                   onClick={() => onSelectSession(session.id)}
-                  className="group flex w-full items-baseline justify-between gap-3 py-2 text-left transition-colors hover:text-accent"
+                  className="group flex w-full items-center justify-between gap-3 py-2 text-left transition-colors hover:text-accent"
                 >
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-ink/90 group-hover:text-accent">
-                    <span className="font-medium">{session.title}</span>
-                    {preview && (
-                      <span className="ml-2 text-xs text-muted">{preview}</span>
-                    )}
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="truncate text-[13px] font-medium text-ink/90 group-hover:text-accent">
+                      {session.title}
+                    </span>
+                    <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                      {subjectLabel}
+                    </span>
                   </span>
                   <span className="tabular-nums shrink-0 font-mono text-[11px] text-muted/80">
                     {formatRelativeTime(session.updatedAt)}

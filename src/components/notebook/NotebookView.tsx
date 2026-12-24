@@ -58,12 +58,20 @@ import {
   renderStudyGuideHtml
 } from '../../lib/html-template/renderStudyGuide';
 
-/** 与成员 A 的挂载契约一致（src/App.tsx 的错题本标签直接传这四项）。 */
+export interface PendingStudyGuideLaunch {
+  size: StudyGuideSize;
+  subjectFilter?: 'all' | SubjectType;
+  nonce: number;
+}
+
+/** 与成员 A 的挂载契约一致（src/App.tsx 的错题本标签直接传这四项，可选支持 Agent 确认卡触发学案生成）。 */
 export interface NotebookViewProps {
   modelConfig: ModelConfig;
   demoMode: boolean;
   storageRevision: number;
   onMistakesMutated: () => void;
+  pendingStudyGuideLaunch?: PendingStudyGuideLaunch | null;
+  onConsumeStudyGuideLaunch?: () => void;
 }
 
 type ViewMode = 'mistakes' | 'guide';
@@ -122,7 +130,14 @@ function feedbackClass(tone: Feedback['tone']): string {
   return 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200';
 }
 
-export function NotebookView({ modelConfig, demoMode, storageRevision, onMistakesMutated }: NotebookViewProps) {
+export function NotebookView({
+  modelConfig,
+  demoMode,
+  storageRevision,
+  onMistakesMutated,
+  pendingStudyGuideLaunch = null,
+  onConsumeStudyGuideLaunch
+}: NotebookViewProps) {
   const [mistakes, setMistakes] = useState<MistakeItem[]>(() => loadMistakes());
   const [viewMode, setViewMode] = useState<ViewMode>('mistakes');
   const [subjectFilter, setSubjectFilter] = useState<SubjectFilter>('all');
@@ -137,6 +152,7 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
   const selectAllRef = useRef<HTMLInputElement>(null);
   const callbackRef = useRef(onMistakesMutated);
   const initializedRef = useRef(false);
+  const consumedGuideNonceRef = useRef<number | null>(null);
 
   const [guideSize, setGuideSize] = useState<StudyGuideSize>('standard');
   const [guide, setGuide] = useState<StudyGuidePayload | null>(() => (
@@ -200,6 +216,24 @@ export function NotebookView({ modelConfig, demoMode, storageRevision, onMistake
       return next.size === prev.size ? prev : next;
     });
   }, [mistakes]);
+
+  // 个人 Agent L3 确认卡片触发：切换至学案工坊并应用指定档位
+  useEffect(() => {
+    if (
+      !pendingStudyGuideLaunch ||
+      consumedGuideNonceRef.current === pendingStudyGuideLaunch.nonce
+    ) {
+      return;
+    }
+    consumedGuideNonceRef.current = pendingStudyGuideLaunch.nonce;
+    setViewMode('guide');
+    setGuideSize(pendingStudyGuideLaunch.size);
+    if (pendingStudyGuideLaunch.subjectFilter) {
+      setSubjectFilter(pendingStudyGuideLaunch.subjectFilter);
+    }
+    setGuideError(null);
+    onConsumeStudyGuideLaunch?.();
+  }, [onConsumeStudyGuideLaunch, pendingStudyGuideLaunch]);
 
   // 演示开关切换：重新打开演示时立即回到零 Key 示例；关闭时等待用户主动生成专属学案。
   useEffect(() => {

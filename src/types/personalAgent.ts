@@ -1,0 +1,183 @@
+/**
+ * 个人学习管家 Agent 独立类型定义（不改动任何共享冻结契约与 Dexie SCHEMA_VERSION）
+ */
+
+import type { StudyGuideSize } from './mistake';
+import type { SubjectType } from './rag';
+import type { ThemePresetId } from './personalization';
+
+export type PersonalAgentStyle = 'concise' | 'warm' | 'strict';
+
+export interface PersonalAgentProfile {
+  /** 助理名字（1-20 字），显示在抽屉顶栏、气泡头与主页提示 */
+  name: string;
+  /** 极简徽标字符（1-2 字或符号，默认 ✦） */
+  badge: string;
+  /** 助理对用户的称呼（可选） */
+  userTitle: string;
+  /** 沟通节奏预设 */
+  style: PersonalAgentStyle;
+  /** 自由角色设定与性格口吻（最多 800 字） */
+  personaPrompt: string;
+  /** 个人习惯与排程约束（最多 400 字） */
+  customHabits: string;
+  /** DDL 紧急提醒提前天数（3 / 5 / 7） */
+  ddlAlertDays: 3 | 5 | 7;
+}
+
+export interface PersonalAgentPreset {
+  id: string;
+  label: string;
+  description: string;
+  profile: Omit<PersonalAgentProfile, 'userTitle'>;
+}
+
+export type DeadlinePriority = 'high' | 'medium' | 'low';
+
+export interface StudyDeadlineItem {
+  id: string;
+  title: string;
+  /** YYYY-MM-DD 格式截止日期 */
+  dueDate: string;
+  subject?: string;
+  priority: DeadlinePriority;
+  note?: string;
+  completed?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type StudyTodoLinkedTab =
+  | 'home'
+  | 'chat'
+  | 'notebook'
+  | 'rag'
+  | 'flashcards'
+  | 'memory'
+  | 'studio';
+
+export interface DailyTodoItem {
+  id: string;
+  /** YYYY-MM-DD 计划归属日期 */
+  date: string;
+  title: string;
+  estimatedMinutes?: number;
+  linkedTab?: StudyTodoLinkedTab;
+  linkedDeadlineId?: string;
+  completed: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudyPlanData {
+  deadlines: StudyDeadlineItem[];
+  todos: DailyTodoItem[];
+  updatedAt: string;
+}
+
+/** L0：每轮自动注入的只读应用上下文快照（绝不含任何 API Key） */
+export interface PersonalAgentPageContext {
+  activeTab: StudyTodoLinkedTab;
+  activeSessionId?: string;
+  activeSessionTitle?: string;
+  activeSessionSubject?: string;
+  currentThemeId: string;
+  activeGemName: string;
+  sessionCount: number;
+  archivedSessionCount: number;
+  dueFlashcardCount: number;
+  pendingMistakeCount: number;
+  demoMode: boolean;
+}
+
+/** L2 温和操控的一键撤销快照 */
+export type PersonalAgentUndoAction =
+  | {
+      kind: 'restore_sessions_meta';
+      label: string;
+      snapshots: Array<{
+        id: string;
+        title: string;
+        subject: SubjectType;
+        subjectId?: string;
+        archived?: boolean;
+      }>;
+    }
+  | {
+      kind: 'restore_study_plan';
+      label: string;
+      previousPlan: StudyPlanData;
+    }
+  | {
+      kind: 'restore_mistakes';
+      label: string;
+      updates: Array<{ id: string; prevMastered: boolean }>;
+    }
+  | {
+      kind: 'restore_appearance';
+      label: string;
+      prevThemeId?: string;
+      prevGemId?: string;
+    }
+  | {
+      kind: 'delete_flashcards';
+      label: string;
+      ids: string[];
+    }
+  | {
+      kind: 'delete_memory';
+      label: string;
+      id: string;
+    };
+
+/** L3 高危/重操作：强制弹出确认执行卡片，用户点头后才执行 */
+export type PersonalAgentConfirmAction =
+  | {
+      kind: 'delete_sessions';
+      summary: string;
+      sessionIds: string[];
+      sessionTitles: string[];
+    }
+  | {
+      kind: 'delete_mistakes';
+      summary: string;
+      mistakeIds: string[];
+      mistakeTopics: string[];
+    }
+  | {
+      kind: 'trigger_study_guide';
+      summary: string;
+      size: StudyGuideSize;
+      subjectFilter?: 'all' | SubjectType;
+    };
+
+export interface PersonalAgentToolEvent {
+  id: string;
+  toolName: string;
+  level: 'L1' | 'L2' | 'L3';
+  label: string;
+  status: 'running' | 'done' | 'error' | 'awaiting_confirm' | 'confirmed' | 'dismissed' | 'undone';
+  summary: string;
+  undo?: PersonalAgentUndoAction;
+  confirm?: PersonalAgentConfirmAction;
+  navigateTo?: {
+    tab?: StudyTodoLinkedTab;
+    sessionId?: string;
+    label: string;
+  };
+}
+
+export interface PersonalAgentMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  agentName?: string;
+  agentBadge?: string;
+  toolEvents?: PersonalAgentToolEvent[];
+  createdAt: string;
+}
+
+export interface PersonalAgentThemeTarget {
+  themeId?: ThemePresetId;
+  gemId?: string;
+}

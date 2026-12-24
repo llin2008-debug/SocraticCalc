@@ -209,6 +209,7 @@ export interface ChatMessageItemProps {
   isQuizTriggerDisabled: boolean;
   canUnlockFullSolution?: boolean;
   isActionDisabled?: boolean;
+  defaultGemName?: string;
   flashcardEnabled?: boolean;
   demoMode?: boolean;
   enabledWidgets?: WidgetPlugin[];
@@ -252,6 +253,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     isQuizTriggerDisabled,
     canUnlockFullSolution = false,
     isActionDisabled = false,
+    defaultGemName = '严格苏格拉底导师',
     flashcardEnabled = false,
     demoMode = false,
     enabledWidgets = [],
@@ -532,12 +534,15 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
         {/* 无框直接落于画布的 Claude / Perplexity 式正文阅读流 */}
         <div className="min-w-0 w-full">
           <div className="mb-1.5 flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+            <span
+              data-assistant-gem-label="true"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted"
+            >
               <span
                 aria-hidden="true"
                 className="h-1.5 w-1.5 rounded-full bg-accent"
               />
-              <span>苏格拉底助教</span>
+              <span>{msg.gemName?.trim() || defaultGemName}</span>
             </span>
             {msg.isRemedial && (
               <span className="rounded-md bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">

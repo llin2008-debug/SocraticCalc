@@ -61,10 +61,15 @@ export interface AppSidebarProps {
   examSets?: ExamSetWithStats[];
   demoMode: boolean;
   personalizationOpen: boolean;
+  personalAgentName?: string;
+  personalAgentBadge?: string;
+  personalAgentOpen?: boolean;
+  hasUrgentDdl?: boolean;
   onToggleCollapse: () => void;
   onCloseDrawer?: () => void;
   onSelectTab: (tab: AppSidebarTabId) => void;
   onCreateSession: () => void;
+  onTogglePersonalAgent?: () => void;
   onSelectSession: (sessionId: string) => void;
   onToggleArchiveSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
@@ -109,10 +114,15 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   subjects,
   demoMode,
   personalizationOpen,
+  personalAgentName = '小助',
+  personalAgentBadge = '✦',
+  personalAgentOpen = false,
+  hasUrgentDdl = false,
   onToggleCollapse,
   onCloseDrawer,
   onSelectTab,
   onCreateSession,
+  onTogglePersonalAgent,
   onSelectSession,
   onToggleArchiveSession,
   onDeleteSession,
@@ -371,24 +381,59 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           </div>
         )}
 
-        {/* 全局唯一「+ 新建对话」克制轻按钮（不与主画布争抢视觉焦点） */}
-        <button
-          type="button"
-          data-sidebar-new-chat="true"
-          onClick={onCreateSession}
-          title="新建对话"
-          aria-label="新建对话"
-          className={`flex items-center rounded-xl border border-border bg-canvas/85 font-medium text-ink shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-accent/35 hover:bg-canvas ${
+        {/* 全局唯一「+ 新建对话」+「✦ 个人管家」同高轻双键（零增加侧栏高度） */}
+        <div
+          className={
             isCollapsed
-              ? 'mx-auto h-9 w-9 justify-center p-0'
-              : 'w-full justify-start gap-2 px-2.5 py-2 text-xs'
-          }`}
+              ? 'flex flex-col items-center gap-1.5'
+              : 'flex items-center gap-1.5'
+          }
         >
-          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-            <Plus className="h-3.5 w-3.5" />
-          </span>
-          {!isCollapsed && <span>新建对话</span>}
-        </button>
+          <button
+            type="button"
+            data-sidebar-new-chat="true"
+            onClick={onCreateSession}
+            title="新建对话"
+            aria-label="新建对话"
+            className={`flex items-center rounded-xl border border-border bg-canvas/85 font-medium text-ink shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-accent/35 hover:bg-canvas ${
+              isCollapsed
+                ? 'h-9 w-9 justify-center p-0'
+                : 'min-w-0 flex-1 justify-start gap-2 px-2.5 py-2 text-xs'
+            }`}
+          >
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+              <Plus className="h-3.5 w-3.5" />
+            </span>
+            {!isCollapsed && <span className="truncate">新建对话</span>}
+          </button>
+
+          {onTogglePersonalAgent && (
+            <button
+              type="button"
+              data-personal-agent-trigger="true"
+              onClick={onTogglePersonalAgent}
+              title={`呼出个人学习管家「${personalAgentName}」（Ctrl+K）`}
+              aria-label={`呼出个人学习管家 ${personalAgentName}`}
+              aria-pressed={personalAgentOpen}
+              className={`relative inline-flex shrink-0 items-center justify-center rounded-xl border text-xs font-semibold transition-all ${
+                isCollapsed ? 'h-9 w-9' : 'h-[38px] w-[38px]'
+              } ${
+                personalAgentOpen
+                  ? 'border-accent/50 bg-accent-soft text-accent shadow-sm'
+                  : 'border-border bg-canvas/85 text-accent shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-accent/35 hover:bg-canvas'
+              }`}
+            >
+              <span aria-hidden="true">{personalAgentBadge}</span>
+              {hasUrgentDdl && !personalAgentOpen && (
+                <span
+                  data-urgent-ddl-dot="true"
+                  aria-hidden="true"
+                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-rose-500"
+                />
+              )}
+            </button>
+          )}
+        </div>
 
         {/* 主功能导航（7 个一级入口直接平铺并列，无折叠分组与中间分割线） */}
         <nav aria-label="主功能导航" data-sidebar-flat-nav="true" className="space-y-0.5">

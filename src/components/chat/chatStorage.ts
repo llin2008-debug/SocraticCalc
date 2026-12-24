@@ -68,6 +68,8 @@ export interface StoredChatMessage {
   fullSolutionUnlocked?: boolean;
   isDemo?: boolean;
   isRemedial?: boolean;
+  /** 生成该条回复时使用的 Gem 导师名称 */
+  gemName?: string;
   stopped?: boolean;
   interrupted?: 'stopped' | 'network' | 'timeout';
   interruptedMessage?: string;
@@ -650,6 +652,10 @@ function normalizeMessage(raw: unknown): StoredChatMessage | null {
     fullSolutionUnlocked: item.fullSolutionUnlocked === true ? true : undefined,
     isDemo: item.isDemo === true ? true : undefined,
     isRemedial: item.isRemedial === true ? true : undefined,
+    gemName:
+      typeof item.gemName === 'string' && item.gemName.trim()
+        ? item.gemName.trim().slice(0, 40)
+        : undefined,
     stopped: item.stopped === true ? true : undefined,
     interrupted,
     interruptedMessage:
