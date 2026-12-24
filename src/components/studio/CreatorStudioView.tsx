@@ -467,93 +467,100 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
   return (
     <div
       data-creator-studio-view="true"
-      className="flex min-w-0 flex-col gap-3.5 pb-6"
+      className="min-h-full bg-canvas text-ink"
     >
-      {/* 顶部标题与 3 个子分区切换 */}
-      <section className="rounded-2xl border border-ink/10 bg-surface/65 p-4 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-2.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-              <Wand2 className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="text-sm font-bold text-ink sm:text-base">
+      <div className="mx-auto w-full max-w-6xl px-4 pb-12 pt-4 sm:px-6 sm:pt-5">
+        {/* 无框直接落于画布的简洁页头 + 单条底线（对齐错题本视觉基准） */}
+        <header className="border-b border-border/80 pb-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <h1
+                className="truncate text-xl tracking-tight text-ink sm:text-2xl"
+                style={{ fontFamily: 'var(--font-display)', fontWeight: 600 }}
+              >
                 创造工坊
-              </h2>
-              <p className="mt-0.5 text-[11px] text-muted">
-                配额（{quotaLimits.label}）：插件 ≤ {maxPluginJsonKb} KB · 组件 ≤ {maxWidgetJsonKb} KB · AI 生成/Canvas ≤ {maxAiWidgetJsonKb} KB
+              </h1>
+              <p className="tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                <span>{quotaLimits.label}</span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>插件 ≤ {maxPluginJsonKb} KB</span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>组件 ≤ {maxWidgetJsonKb} KB</span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>AI 生成/Canvas ≤ {maxAiWidgetJsonKb} KB</span>
               </p>
             </div>
+
+            <div
+              role="tablist"
+              aria-label="创造工坊分区"
+              className="inline-flex w-full shrink-0 gap-1 rounded-xl bg-surface/85 p-1 sm:w-auto"
+            >
+              {STUDIO_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const active = subTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    data-studio-tab={tab.id}
+                    aria-selected={active}
+                    onClick={() => setSubTab(tab.id)}
+                    className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
+                      active
+                        ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+        </header>
 
-          <button
-            type="button"
-            onClick={onOpenNewSubject}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-accent/35 bg-accent-soft/75 px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft"
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-            <span>新增学习方向</span>
-          </button>
-        </div>
-
-        <div
-          role="tablist"
-          aria-label="创造工坊分区"
-          className="mt-3 grid grid-cols-3 gap-1 rounded-xl border border-ink/10 bg-canvas p-1 text-xs"
-        >
-          {STUDIO_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = subTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                data-studio-tab={tab.id}
-                aria-selected={active}
-                onClick={() => setSubTab(tab.id)}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 font-semibold transition-all ${
-                  active
-                    ? 'bg-accent text-white shadow-sm'
-                    : 'text-muted hover:bg-surface hover:text-ink'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 分区 1：AI 创造模式 + 薄弱记忆快捷芯片 + 助教 Gem 定制 */}
+        <div className="mt-5">
+      {/* 分区 1：AI 创造模式 + 薄弱记忆快捷芯片 + 助教 Gem 定制（无外层套娃大框） */}
       {subTab === 'create' && (
-        <section className="space-y-3">
-          {/* 薄弱记忆一键定制草稿芯片 */}
+        <section className="space-y-6">
+          {/* 薄弱记忆一键定制草稿芯片（直接平铺于画布） */}
           <div
             data-studio-weakness-chips="true"
-            className="rounded-2xl border border-border bg-canvas p-3.5 shadow-sm"
+            className="space-y-2.5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-ink">
-                薄弱记忆一键定制
-              </span>
-              <span className="text-[10px] text-muted">
-                基于长期记忆自动提取近期薄弱点，一键预填草稿
-              </span>
+              <div>
+                <h2 className="text-sm font-semibold text-ink">
+                  薄弱记忆一键定制
+                </h2>
+                <p className="mt-0.5 text-xs text-muted">
+                  基于长期记忆自动提取近期薄弱点，一键预填画布或专项助教草稿
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenNewSubject}
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70"
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-accent" />
+                <span>新增学习方向</span>
+              </button>
             </div>
             {weakMemories.length === 0 ? (
-              <p className="mt-2 text-[11px] text-muted">
+              <p className="text-xs text-muted">
                 暂未记录薄弱记忆。在对话中沉淀错题或前往「长期记忆」添加薄弱点后，这里会自动浮现快捷定制芯片。
               </p>
             ) : (
-              <div className="mt-2.5 flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2">
                 {weakMemories.map((mem) => {
                   const tagLabel = mem.tags?.[0] || mem.topic;
                   return (
                     <div
                       key={mem.id}
-                      className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-accent/25 bg-accent-soft/45 p-1"
+                      className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-surface/50 p-1"
                     >
                       <button
                         type="button"
@@ -564,7 +571,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                             `【创造模式】请针对我的薄弱点「${tagLabel}」（${mem.insight}）设计一个可交互的数学 Canvas 演示，直观讲清易错点与几何直观。`
                           );
                         }}
-                        className="rounded-lg bg-canvas px-2 py-1 text-[11px] font-medium text-accent transition-colors hover:bg-accent hover:text-white"
+                        className="rounded-lg bg-canvas px-2.5 py-1 text-xs font-medium text-accent shadow-xs ring-1 ring-ink/[0.04] transition-colors hover:bg-accent-soft"
                       >
                         针对「{tagLabel}」定制交互画布
                       </button>
@@ -578,7 +585,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                             strategyPrompt: `重点关注学生在「${tagLabel}」上的易错点：${mem.insight}。每轮先提醒核查前提与边界，再一步步追问关键变形，严守防剧透铁律。`
                           })
                         }
-                        className="rounded-lg px-2 py-1 text-[11px] font-medium text-ink/80 transition-colors hover:bg-canvas hover:text-accent"
+                        className="rounded-lg px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-canvas hover:text-ink"
                       >
                         定制专项助教
                       </button>
@@ -592,7 +599,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
           {notice && (
             <div
               role="status"
-              className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+              className={`flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                 notice.tone === 'emerald'
                   ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
                   : notice.tone === 'rose'
@@ -619,15 +626,15 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
             </div>
           )}
 
-          {/* 助教 Gem 定制区（接管自定义 Gem 新建 / 编辑 / 删除，实时同步至对话顶栏与今日主页） */}
+          {/* 助教 Gem 定制区（发丝线分区，去掉外层白盒套框） */}
           <div
             data-studio-gem-customizer="true"
-            className="rounded-2xl border border-border bg-canvas p-4 shadow-sm"
+            className="border-t border-border/70 pt-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-ink">助教 Gem 定制</h3>
-                <p className="mt-0.5 text-[11px] text-muted">
+                <h2 className="text-sm font-semibold text-ink">助教 Gem 定制</h2>
+                <p className="mt-0.5 text-xs text-muted">
                   新建、编辑或删除自定义助教策略，保存后实时同步至对话顶栏与今日主页
                 </p>
               </div>
@@ -635,7 +642,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                 type="button"
                 data-studio-new-gem-btn="true"
                 onClick={() => handleOpenCreateGem()}
-                className="inline-flex items-center gap-1 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+                className="sc-btn-primary inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm sm:text-[13px]"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>新建自定义 Gem</span>
@@ -790,14 +797,14 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
-            <h3 className="text-sm font-bold text-ink">
+          <div className="border-t border-border/70 pt-5">
+            <h2 className="text-sm font-semibold text-ink">
               自然语言创造插件、Skill 与交互 Canvas
-            </h3>
-            <p className="mt-1 text-xs leading-relaxed text-muted">
+            </h2>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted">
               点击下方任意模板即可开启带专属 Builder 提示词的创造会话；所有第三方脚本均强制运行在无同源沙箱中，插件安装前须经你确认。
             </p>
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
               {BUILDER_TEMPLATES.map((tpl) => (
                 <button
                   key={tpl.id}
@@ -811,21 +818,21 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                       tpl.subjectId
                     )
                   }
-                  className="group flex flex-col justify-between rounded-2xl border border-ink/10 bg-surface/55 p-3.5 text-left transition-all hover:border-accent/45 hover:bg-surface"
+                  className="group flex flex-col justify-between rounded-2xl border border-border/80 bg-canvas p-4 text-left transition-all hover:border-accent/45 hover:bg-surface/40"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent">
+                      <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
                         {tpl.badge}
                       </span>
-                      <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                      <span className="text-xs font-medium text-accent transition-transform group-hover:translate-x-0.5">
                         开启创造 →
                       </span>
                     </div>
-                    <h4 className="mt-2 text-xs font-bold text-ink sm:text-sm">
+                    <h4 className="mt-2.5 text-sm font-semibold text-ink">
                       {tpl.title}
                     </h4>
-                    <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                    <p className="mt-1 text-xs leading-relaxed text-muted">
                       {tpl.desc}
                     </p>
                   </div>
@@ -839,21 +846,21 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                   setFreeCreateOpen(true);
                   setFreeCreateError(null);
                 }}
-                className="group flex flex-col justify-between rounded-2xl border border-dashed border-accent/45 bg-accent-soft/20 p-3.5 text-left transition-all hover:border-accent hover:bg-accent-soft/45 sm:col-span-2"
+                className="group flex flex-col justify-between rounded-2xl border border-dashed border-accent/40 bg-accent-soft/15 p-4 text-left transition-all hover:border-accent hover:bg-accent-soft/30 sm:col-span-2"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent">
+                    <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
                       自定义
                     </span>
-                    <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
+                    <span className="text-xs font-medium text-accent transition-transform group-hover:translate-x-0.5">
                       展开输入 →
                     </span>
                   </div>
-                  <h4 className="mt-2 text-xs font-bold text-ink sm:text-sm">
+                  <h4 className="mt-2 text-sm font-semibold text-ink">
                     + 自由创造
                   </h4>
-                  <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                  <p className="mt-1 text-xs leading-relaxed text-muted">
                     自由输入你想定制的工具、符号包、Gem 导师、Skill 或交互 Canvas 需求，自动创建未分类对话并由 Agent 路由执行。
                   </p>
                 </div>
@@ -945,9 +952,9 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
 
       {/* 分区 2：交互实验台 */}
       {subTab === 'lab' && (
-        <section className="space-y-3">
+        <section className="space-y-4">
           {widgets.length > 0 ? (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <div className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl bg-surface/80 p-0.5">
               {widgets.map((w) => {
                 const active = activeWidget?.id === w.id;
                 return (
@@ -959,10 +966,10 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                       setSelectedWidgetId(w.id);
                       setLabNotice(null);
                     }}
-                    className={`shrink-0 whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    className={`min-h-[30px] shrink-0 whitespace-nowrap rounded-lg px-3 py-1 text-xs font-medium transition-all ${
                       active
-                        ? 'border-accent bg-accent text-white shadow-sm'
-                        : 'border-ink/15 bg-canvas text-ink/80 hover:border-accent/40 hover:text-accent'
+                        ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                        : 'text-muted hover:text-ink'
                     }`}
                   >
                     {w.name}
@@ -972,7 +979,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
               })}
             </div>
           ) : (
-            <div className="rounded-2xl border border-ink/10 bg-canvas p-6 text-center text-xs text-muted">
+            <div className="rounded-2xl border border-dashed border-border bg-surface/30 p-8 text-center text-xs text-muted">
               当前暂无可用的交互组件，请前往「插件与 Skill 管理」导入或启用组件。
             </div>
           )}
@@ -1008,17 +1015,17 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
 
       {/* 分区 3：插件与 Skill 管理 */}
       {subTab === 'manage' && (
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-ink/10 bg-surface/80 p-0.5 text-xs">
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-surface/80 p-0.5 text-xs">
               {TYPE_TABS.map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
                   onClick={() => setFilterType(tab.id)}
-                  className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                  className={`min-h-[28px] rounded-lg px-2.5 font-medium transition-all ${
                     filterType === tab.id
-                      ? 'bg-accent text-white shadow-sm'
+                      ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                       : 'text-muted hover:text-ink'
                   }`}
                 >
@@ -1027,7 +1034,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1038,15 +1045,15 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70"
               >
-                <Upload className="h-3.5 w-3.5 text-accent" />
+                <Upload className="h-3.5 w-3.5" />
                 <span>导入 .json</span>
               </button>
               <button
                 type="button"
                 onClick={() => setImportOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1 rounded-xl bg-accent px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover"
+                className="sc-btn-primary inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm"
               >
                 <FileCode2 className="h-3.5 w-3.5" />
                 <span>{importOpen ? '收起粘贴区' : '粘贴 JSON'}</span>
@@ -1425,6 +1432,8 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
           </div>
         </section>
       )}
+        </div>
+      </div>
     </div>
   );
 };

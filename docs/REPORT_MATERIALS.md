@@ -145,16 +145,16 @@
 
 | 指标 | 拆包前（`ad21ee0` / `c292752~1`） | 拆包瘦身后（`d0e3d4e` / `e3da52c`） | Post-Trial v2.1 终版（当前） | 累计变化 |
 | :--- | ---: | ---: | ---: | ---: |
-| 主入口 JS 文件 | `index-BRsUdrGq.js` | `index-BlusYfE6.js` / `index-DGVbtZGu.js` | `index-C5sVGDcf.js` | — |
-| 主入口原始体积 | `824.53 kB` | `628.94 kB` / `553.66 kB` | **`582.88 kB`** | **-241.65 kB (-29.3%)** |
-| 主入口 gzip 体积 | `263.71 kB` | `204.97 kB` / `180.78 kB` | **`185.77 kB`** | **-77.94 kB (-29.6%)** |
+| 主入口 JS 文件 | `index-BRsUdrGq.js` | `index-BlusYfE6.js` / `index-DGVbtZGu.js` | `index-DVfghM9z.js` | — |
+| 主入口原始体积 | `824.53 kB` | `628.94 kB` / `553.66 kB` | **`583.11 kB`** | **-241.42 kB (-29.3%)** |
+| 主入口 gzip 体积 | `263.71 kB` | `204.97 kB` / `180.78 kB` | **`185.76 kB`** | **-77.95 kB (-29.6%)** |
 | `vendor-react`（独立缓存） | 内联在主入口 | `143.08 kB` (gzip `45.84 kB`) | `143.08 kB` (gzip `45.84 kB`) | 独立分包 |
 | `vendor-markdown`（独立缓存） | 内联在主入口 | `135.58 kB` (gzip `42.19 kB`) | `135.58 kB` (gzip `42.19 kB`) | 独立分包 |
 | `vendor-katex` | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | 持平 |
 | `vendor-dexie` | `99.87 kB` (gzip `32.64 kB`) | `99.69 kB` (gzip `32.61 kB`) | `99.69 kB` (gzip `32.61 kB`) | -0.18 kB |
-| PWA Precache 条目 / 体积 | `69 entries` (`4977.15 KiB`) | `72` / `76 entries` (`5091.39 KiB`) | **`78 entries` (`5261.51 KiB`)** | 含 Batch 1–3 与个人 Agent 全部特性 |
+| PWA Precache 条目 / 体积 | `69 entries` (`4977.15 KiB`) | `72` / `76 entries` (`5091.39 KiB`) | **`78 entries` (`5263.77 KiB`)** | 含 Batch 1–3、个人 Agent 与全站视觉统一 |
 
-> 注：拆包前构建通过只读临时 `git worktree` 在 `c292752~1` (`ad21ee0`) 实测；合入 `demoScript.ts`（`44.71 kB`）与 `PersonalAgentPane`（`71.70 kB` / gzip `22.17 kB`，含每日简报与三层上下文管理）按需懒加载后，主入口仍较拆包前净降 **29.3%**（gzip **-29.6%**），全套 `node:test` 单测增至 **`66/66`**。
+> 注：拆包前构建通过只读临时 `git worktree` 在 `c292752~1` (`ad21ee0`) 实测；合入 `demoScript.ts`（`44.71 kB`）与 `PersonalAgentPane`（`72.05 kB` / gzip `22.28 kB`，含每日简报与三层上下文管理）按需懒加载后，主入口仍较拆包前净降 **29.3%**（gzip **-29.6%**），全套 `node:test` 单测增至 **`66/66`**。
 
 ### 4.2 懒加载分包体积表（当前 `vite build` 实测，0 错误 / 0 `Circular chunk` 警告）
 
@@ -163,20 +163,22 @@
 | `vendor-mathlive-DQI6TdzY.js` | `829.73 kB` | `229.96 kB` | 点击公式键盘时动态加载 |
 | `vendor-pdfjs-CpfMDvtf.js` | `501.41 kB` | `149.93 kB` | 导入整卷 PDF 时动态加载 |
 | `pdf.worker.min-CIqJB0yW.mjs` | `1,271.92 kB` | — | 本地 PDF Worker（零 CDN） |
-| `NotebookView-ClFID6tT.js` | `470.09 kB` | `300.23 kB` | 切至「错题本」（内含离线 KaTeX 字体） |
-| `ExamBankView-V6MsHW0m.js` | `44.75 kB` | `12.77 kB` | 切至「真题库」 |
-| `ExamCropWorkbench-CKc9qH6J.js` | `40.10 kB` | `12.62 kB` | 进入试卷框选裁题工作台 |
+| `NotebookView-H6pv_euG.js` | `448.14 kB` | `291.62 kB` | 切至「错题本」（内含 20 个离线 KaTeX 字体） |
+| `PersonalAgentPane-BcOCrr2n.js` | `72.05 kB` | `22.28 kB` | 进入「Agent」工作台或按 `Ctrl+K` 呼出右侧抽屉 |
+| `ExamBankView-Dgwidkel.js` | `45.39 kB` | `13.30 kB` | 切至「真题库」 |
+| `demoScript-B0PzjFsk.js` | `44.71 kB` | `18.07 kB` | 免 Key 演示对话触发时动态加载 |
+| `ExamCropWorkbench-CsC9qz-q.js` | `40.11 kB` | `12.63 kB` | 进入试卷框选裁题工作台 |
 | `mathTheorems-O7FCIt2G.js` | `37.97 kB` | `14.96 kB` | 调用本地检索/联网工具时按需加载 |
-| `CreatorStudioView-Cila88wk.js` | `34.89 kB` | `9.63 kB` | 切至「创造工坊」 |
+| `CreatorStudioView-B72O6rCV.js` | `35.24 kB` | `9.82 kB` | 切至「创造工坊」 |
 | `taylorExpansionCanvasLoader-C96UV-2V.js` | `33.38 kB` | `8.85 kB` | 打开高数泰勒展开 Canvas |
-| `SettingsModal-BKy_EcKI.js` | `28.91 kB` | `8.61 kB` | 点击左下角设置齿轮时按需加载 |
+| `SettingsModal-BaGFGuuv.js` | `29.11 kB` | `8.65 kB` | 点击左下角设置齿轮时按需加载 |
 | `functionPlotLoader-B0yeBRPd.js` | `27.97 kB` | `8.20 kB` | 打开函数极限探索器 |
 | `quadraticFormCanvasLoader-Bx6WPPsn.js` | `19.65 kB` | `6.17 kB` | 打开线代椭圆二次型 Canvas |
-| `MemoryPanelView-5XMfy9bE.js` | `14.95 kB` | `4.84 kB` | 切至「长期记忆」 |
-| `MathLivePopover-BIeOPcZv.js` | `13.49 kB` | `4.94 kB` | 打开公式编辑器浮层 |
-| `FlashcardView-tGv-fy8l.js` | `12.79 kB` | `3.97 kB` | 切至「抽认卡」 |
-| `backup-BGDTvADu.js` | `9.23 kB` | `3.13 kB` | 设置页或异常救生舱导出备份时按需加载 |
-| `CanvasSplitPane-u9S3IH1Z.js` | `5.59 kB` | `2.35 kB` | 展开右侧分屏 Canvas |
+| `MemoryPanelView-CdSVHYr7.js` | `15.01 kB` | `5.02 kB` | 切至「长期记忆」 |
+| `FlashcardView-CMcsvb0w.js` | `13.61 kB` | `4.32 kB` | 切至「抽认卡」 |
+| `MathLivePopover-BilX5qh8.js` | `13.55 kB` | `4.97 kB` | 打开公式编辑器浮层 |
+| `backup-DS24QZDl.js` | `9.23 kB` | `3.13 kB` | 设置页或异常救生舱导出备份时按需加载 |
+| `CanvasSplitPane-CLECgN6s.js` | `5.18 kB` | `2.21 kB` | 展开右侧分屏 Canvas |
 
 ### 4.3 离线字体、单测与全站巡检指标
 
@@ -186,20 +188,20 @@
 | 离线学案模板外链 | **0 个** 非 SVG `http(s)://` | 单测自动排除 `http://www.w3.org/2000/svg` 命名空间，零外链字体/CDN |
 | MathLive 本地预缓存字体 | **20 个** `.woff2` | `dist/mathlive-fonts/`（0 字体 404） |
 | 主站构建 KaTeX woff2 字体 | **19 个** `.woff2` | `dist/assets/KaTeX_*.woff2` |
-| `npm test`（`node:test`） | **57 / 57 通过**（18 suites，0 失败） | 耗时 `209.44 ms`（从 18 → 38 → 54 → 57 条） |
+| `npm test`（`node:test`） | **66 / 66 通过**（20 suites，0 失败） | 耗时 `~255 ms`（18 → 38 → 54 → 57 → 61 → 64 → 66 条） |
 | `npm run typecheck` | **0 错误** | `tsc --noEmit` |
-| `npm run build` | **0 错误 / 0 `Circular chunk`** | `vite build` 耗时 `4.33 s` |
-| 单次合并无头 Chrome CDP 验收 | **23 / 23 通过** | `1440×900` & `375×812` × `parchment-light` / `crisp-dark`，`overflowFailures: 0`、`consoleErrors: 0`、`pageErrors: 0` |
+| `npm run build` | **0 错误 / 0 `Circular chunk`** | `vite build` 耗时 `4.46 s` |
+| 无头 Chrome CDP 全站双端验收 | **全 7 页通过（0 溢出 / 0 报错）** | `1440×900` & `375×812` 遍历 `home / agent / notebook / rag / flashcards / memory / studio`，`overflowFailures: 0`、`consoleErrors: 0` |
 | 错题本重复徽标与手机学案表格断言 | **全部通过** | 错题本无 `演示开 · 免 API Key`；`375×812` iframe 宽 `325px`，12 个 `.rtable td` 全为 `display: block`，`docOverflow: 0`，4 个 `.formula-expr` 全 `textAlign: left` 且 `leftClipped: false` |
 | 线上部署地址 | <https://socraticcalc.xyz> | Cloudflare Pages + Pages Functions（`v2-next` 分支） |
 
-### 4.4 2x 高清截图素材清单（`1440×900 @2x`）
+### 4.4 2x 高清截图素材清单（`1440×900 @2x`，2026-12-24 统一风格后全量重拍）
 
 | 文件名 | 大小 | 画面内容 | 主题 |
 | :--- | ---: | :--- | :--- |
-| `docs/screenshots/01.png` | `292,945 B` | 今日主页（个人 Agent 学情简报 + 今日热身卡 + 品牌图标） | `parchment-light` |
-| `docs/screenshots/02.png` | `655,622 B` | 对话与泰勒展开逐阶逼近右侧分屏 Canvas | `parchment-light` |
-| `docs/screenshots/03.png` | `388,447 B` | 对话公式键盘（线性代数标签 + 3×3 矩阵/行列式）与防剧透引导 | `parchment-light` |
-| `docs/screenshots/04.png` | `582,895 B` | 统一风格后的错题本与学案工坊预览（紧凑工具栏） | `parchment-light` |
-| `docs/screenshots/05.png` | `176,208 B` | 清爽锐利 · 深色模式下的真题库视图 | `crisp-dark` |
-| `docs/screenshots/06.png` | `402,400 B` | 创造工坊（Gem 定制 + 薄弱记忆快捷入口） | `parchment-light` |
+| `docs/screenshots/01.png` | `148,809 B` | 今日主页（极简衬线问候 + 提问核 + 今日热身轻链接 + 新版 `Agent` 侧栏） | `parchment-light` |
+| `docs/screenshots/02.png` | `680,166 B` | 对话与高数泰勒展开逐阶逼近右侧分屏 Canvas（无框流式正文 + 完整控件） | `parchment-light` |
+| `docs/screenshots/03.png` | `393,206 B` | 对话公式键盘（线性代数标签 + 3×3 矩阵/行列式）与防剧透引导 | `parchment-light` |
+| `docs/screenshots/04.png` | `537,319 B` | 错题本与学案工坊预览（全站视觉基准：无框页头 + 三档离线学案预览） | `parchment-light` |
+| `docs/screenshots/05.png` | `185,979 B` | 清爽锐利 · 深色模式下的统一风格真题库视图（无框页头 + 单层试卷卡） | `crisp-dark` |
+| `docs/screenshots/06.png` | `372,641 B` | 创造工坊（统一书卷风格：无框页头 + 薄弱记忆定制 + Gem 定制 + 创造模板） | `parchment-light` |

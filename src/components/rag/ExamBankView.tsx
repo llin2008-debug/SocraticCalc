@@ -249,7 +249,7 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
                 type="button"
                 aria-label={`删除 ${question.label}`}
                 onClick={() => onDelete(question)}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted/80 transition-colors hover:bg-rose-500/100/10 hover:text-rose-600 dark:text-rose-400"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted/80 transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                 title="删除此题"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -697,48 +697,72 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-3 pb-4">
-      {/* 顶部双 Tab 切换：整卷刷题（我的试卷） / 本地真题库（RAG 文档） */}
-      <div
-        role="tablist"
-        aria-label="真题库功能切换"
-        className="grid grid-cols-2 gap-1.5 rounded-2xl border border-ink/10 bg-canvas p-1.5 shadow-sm"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'exam-sets'}
-          onClick={() => setSubTab('exam-sets')}
-          className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
-            subTab === 'exam-sets'
-              ? 'bg-accent text-white shadow-sm'
-              : 'text-muted hover:bg-surface hover:text-ink'
-          }`}
-        >
-          <Layers className="h-4 w-4 shrink-0" />
-          <span className="truncate">整卷刷题（我的试卷）</span>
-        </button>
+    <div className="min-h-full bg-canvas text-ink">
+      <div className="mx-auto w-full max-w-6xl px-4 pb-12 pt-4 sm:px-6 sm:pt-5">
+        {/* 无框直接落于画布的简洁页头 + 单条底线（对齐错题本视觉基准） */}
+        <header className="border-b border-border/80 pb-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <h1
+                className="truncate text-xl tracking-tight text-ink sm:text-2xl"
+                style={{ fontFamily: 'var(--font-display)', fontWeight: 600 }}
+              >
+                真题库与整卷刷题
+              </h1>
+              <p className="tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                <span>{examSets.length} 套试卷</span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>启用 {stats.enabledDocsCount}/{stats.totalDocs} 份真题文档</span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>可检索 {stats.enabledChunks} 题</span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>本地离线存储</span>
+              </p>
+            </div>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'rag-docs'}
-          onClick={() => setSubTab('rag-docs')}
-          className={`flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-all sm:text-sm ${
-            subTab === 'rag-docs'
-              ? 'bg-accent text-white shadow-sm'
-              : 'text-muted hover:bg-surface hover:text-ink'
-          }`}
-        >
-          <Library className="h-4 w-4 shrink-0" />
-          <span className="truncate">本地真题库（RAG 文档）</span>
-        </button>
-      </div>
+            <div
+              role="tablist"
+              aria-label="真题库功能切换"
+              className="inline-flex w-full shrink-0 gap-1 rounded-xl bg-surface/85 p-1 sm:w-auto"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === 'exam-sets'}
+                onClick={() => setSubTab('exam-sets')}
+                className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
+                  subTab === 'exam-sets'
+                    ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">整卷刷题</span>
+              </button>
 
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === 'rag-docs'}
+                onClick={() => setSubTab('rag-docs')}
+                className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
+                  subTab === 'rag-docs'
+                    ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                <Library className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">RAG 真题文档</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div className="mt-4 flex min-w-0 flex-col gap-4">
       {subTab === 'exam-sets' ? (
         <>
           {!examSetsHydrated ? (
-            <div className="rounded-2xl border border-ink/10 bg-canvas p-5 shadow-sm">
+            <div className="rounded-2xl border border-border/80 bg-surface/40 p-5">
               <div className="flex items-center gap-2 text-xs font-medium text-muted">
                 <Loader2 className="h-4 w-4 animate-spin text-accent" />
                 <span>正在从本地 IndexedDB 加载我的试卷与切题列表…</span>
@@ -747,7 +771,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           ) : activeExamSet ? (
             /* 试卷详情页：进度条 + 状态筛选 + 逐题卡片 */
             <>
-              <section className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
+              <section className="min-w-0 rounded-2xl border border-border/80 bg-canvas p-4 sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-2.5">
                   <div className="flex min-w-0 items-start gap-2.5">
                     <button
@@ -756,7 +780,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                         setActiveExamSetId(null);
                         setQuestionFilter('all');
                       }}
-                      className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-ink/15 bg-surface text-muted transition-colors hover:bg-surface hover:text-ink"
+                      className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-border bg-surface/60 text-muted transition-colors hover:bg-surface hover:text-ink"
                       title="返回我的试卷列表"
                     >
                       <ArrowLeft className="h-4 w-4" />
@@ -776,16 +800,16 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           </span>
                         )}
                         {activeExamSet.isDemo && (
-                          <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                          <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success)]">
                             <Sparkles className="h-2.5 w-2.5" />
                             内置演示卷
                           </span>
                         )}
                       </div>
-                      <h2 className="mt-1 break-words text-sm font-bold text-ink sm:text-base">
+                      <h2 className="mt-1 break-words text-sm font-semibold text-ink sm:text-base">
                         {activeExamSet.title}
                       </h2>
-                      <p className="mt-0.5 text-xs text-muted">
+                      <p className="tabular-nums mt-0.5 text-xs text-muted">
                         已完成 {activeExamSet.doneCount} / {activeExamSet.totalCount} 题
                         {activeExamSet.stuckCount > 0
                           ? ` · 卡壳 ${activeExamSet.stuckCount} 题`
@@ -797,7 +821,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleOpenWorkbench(activeExamSet.id)}
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+                    className="sc-btn-primary inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>追加切题</span>
@@ -805,9 +829,9 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 </div>
 
                 {/* 完成进度条 */}
-                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface">
+                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-surface">
                   <div
-                    className="h-full rounded-full bg-emerald-500/150 transition-all"
+                    className="h-full rounded-full bg-[var(--success)] transition-all"
                     style={{
                       width: `${
                         activeExamSet.totalCount > 0
@@ -821,38 +845,40 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                   />
                 </div>
 
-                {/* 状态筛选 */}
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-ink/10 pt-3">
-                  {(
-                    [
-                      { id: 'all', label: `全部 (${activeQuestions.length})` },
-                      {
-                        id: 'todo',
-                        label: `未做 (${activeExamSet.todoCount})`
-                      },
-                      {
-                        id: 'stuck',
-                        label: `卡壳 (${activeExamSet.stuckCount})`
-                      },
-                      {
-                        id: 'done',
-                        label: `已完成 (${activeExamSet.doneCount})`
-                      }
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setQuestionFilter(f.id)}
-                      className={`rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        questionFilter === f.id
-                          ? 'border-accent bg-accent-soft text-accent'
-                          : 'border-ink/15 bg-canvas text-muted hover:bg-surface'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
+                {/* 状态筛选（对齐错题本浅灰槽分段） */}
+                <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-border/70 pt-3">
+                  <div className="inline-flex flex-wrap rounded-xl bg-surface/80 p-0.5">
+                    {(
+                      [
+                        { id: 'all', label: `全部 (${activeQuestions.length})` },
+                        {
+                          id: 'todo',
+                          label: `未做 (${activeExamSet.todoCount})`
+                        },
+                        {
+                          id: 'stuck',
+                          label: `卡壳 (${activeExamSet.stuckCount})`
+                        },
+                        {
+                          id: 'done',
+                          label: `已完成 (${activeExamSet.doneCount})`
+                        }
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setQuestionFilter(f.id)}
+                        className={`tabular-nums min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${
+                          questionFilter === f.id
+                            ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                            : 'text-muted hover:text-ink'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {examNotice && (
@@ -860,8 +886,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     role="status"
                     className={`mt-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                       examNotice.tone === 'emerald'
-                        ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
-                        : 'border-amber-200 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                        : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
                     }`}
                   >
                     <span>{examNotice.text}</span>
@@ -878,11 +904,11 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
               </section>
 
               {filteredQuestions.length === 0 ? (
-                <div className="rounded-2xl border border-ink/10 bg-canvas p-6 text-center text-xs text-muted shadow-sm">
+                <div className="rounded-2xl border border-dashed border-border bg-surface/30 p-8 text-center text-xs text-muted">
                   当前筛选条件下暂无题目，点击右上角「追加切题」可继续从 PDF 或图片裁入题目。
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   {filteredQuestions.map((q) => (
                     <ExamQuestionCard
                       key={q.id}
@@ -901,63 +927,56 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
               )}
             </>
           ) : (
-            /* 我的试卷列表页 */
+            /* 我的试卷列表页：无框平铺工具栏 + 单层试卷卡片 */
             <>
-              <section className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="min-w-0">
-                    <h2 className="text-sm font-bold text-ink sm:text-base">
-                      整卷导入与逐题刷题流
-                    </h2>
-                    <p className="mt-0.5 text-xs text-muted">
-                      导入 PDF 整卷、拍照或 Ctrl+V 截图，在画布框选切题并离线断点续刷
-                    </p>
-                  </div>
+              <section className="flex flex-wrap items-center justify-between gap-2.5">
+                <p className="text-xs text-muted">
+                  导入 PDF 整卷、拍照或 Ctrl+V 截图，在画布框选切题并离线断点续刷
+                </p>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <FilterSortPopover
-                      subjects={subjects}
-                      selectedSubjectId={subjectFilterId}
-                      onChangeSelectedSubjectId={setSubjectFilterId}
-                      buttonLabel="学科筛选"
-                      compact={false}
-                      testId="exam-sets"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleOpenWorkbench(null)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
-                    >
-                      <Crop className="h-4 w-4" />
-                      <span>导入试卷 / 切题</span>
-                    </button>
-                  </div>
-                </div>
-
-                {examNotice && (
-                  <div
-                    role="status"
-                    className={`mt-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-                      examNotice.tone === 'emerald'
-                        ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
-                        : 'border-amber-200 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                    }`}
+                <div className="flex flex-wrap items-center gap-2">
+                  <FilterSortPopover
+                    subjects={subjects}
+                    selectedSubjectId={subjectFilterId}
+                    onChangeSelectedSubjectId={setSubjectFilterId}
+                    buttonLabel="学科筛选"
+                    compact={false}
+                    testId="exam-sets"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleOpenWorkbench(null)}
+                    className="sc-btn-primary inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm sm:text-[13px]"
                   >
-                    <span>{examNotice.text}</span>
-                    <button
-                      type="button"
-                      aria-label="关闭提示"
-                      onClick={() => setExamNotice(null)}
-                      className="shrink-0 opacity-70 hover:opacity-100"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
+                    <Crop className="h-3.5 w-3.5" />
+                    <span>导入试卷 / 切题</span>
+                  </button>
+                </div>
               </section>
 
+              {examNotice && (
+                <div
+                  role="status"
+                  className={`flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                    examNotice.tone === 'emerald'
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  <span>{examNotice.text}</span>
+                  <button
+                    type="button"
+                    aria-label="关闭提示"
+                    onClick={() => setExamNotice(null)}
+                    className="shrink-0 opacity-70 hover:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+
               {examSets.length === 0 ? (
-                <div className="rounded-2xl border border-ink/10 bg-canvas p-6 text-center shadow-sm">
+                <div className="rounded-2xl border border-dashed border-border bg-surface/30 p-8 text-center">
                   <FolderOpen className="mx-auto h-8 w-8 text-muted/50" />
                   <p className="mt-2 text-xs font-semibold text-ink/85 sm:text-sm">
                     暂无已导入试卷
@@ -967,7 +986,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="space-y-2.5">
+                <div className="space-y-3">
                   {examSets
                     .filter((item) => {
                       if (subjectFilterId === 'all') return true;
@@ -985,9 +1004,9 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     return (
                       <article
                         key={setItem.id}
-                        className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm transition-colors hover:border-accent/30"
+                        className="min-w-0 rounded-2xl border border-border/80 bg-canvas p-4 transition-colors hover:border-accent/35 sm:p-5"
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2.5">
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <SubjectBadgePicker
@@ -1016,28 +1035,28 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                                 }}
                               />
                               {setItem.year && (
-                                <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                                <span className="tabular-nums rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted">
                                   {setItem.year}
                                 </span>
                               )}
                               {setItem.isDemo && (
-                                <span className="inline-flex items-center gap-0.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                                <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--success)]">
                                   <Sparkles className="h-2.5 w-2.5" />
                                   内置演示卷
                                 </span>
                               )}
                             </div>
 
-                            <h3 className="mt-1.5 break-words text-sm font-bold text-ink sm:text-base">
+                            <h3 className="mt-2 break-words text-sm font-semibold text-ink sm:text-base">
                               {setItem.title}
                             </h3>
 
                             {setItem.tags.length > 0 && (
-                              <div className="mt-1.5 flex flex-wrap gap-1">
+                              <div className="mt-2 flex flex-wrap gap-1.5">
                                 {setItem.tags.map((t) => (
                                   <span
                                     key={t}
-                                    className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] text-muted"
+                                    className="rounded-md bg-surface/80 px-2 py-0.5 text-[11px] text-muted"
                                   >
                                     #{t}
                                   </span>
@@ -1051,7 +1070,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                               type="button"
                               aria-label={`删除试卷 ${setItem.title}`}
                               onClick={() => void handleDeleteExamSet(setItem)}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-muted/80 transition-colors hover:bg-rose-500/100/10 hover:text-rose-600 dark:text-rose-400"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted/80 transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                               title="删除整套试卷"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -1063,7 +1082,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                                 setQuestionFilter('all');
                                 setActiveExamSetId(setItem.id);
                               }}
-                              className="inline-flex items-center gap-1 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+                              className="sc-btn-primary inline-flex min-h-[34px] items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm"
                             >
                               <span>进入刷题</span>
                               <ArrowRight className="h-3.5 w-3.5" />
@@ -1071,11 +1090,11 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="mt-3">
-                          <div className="mb-1 flex items-center justify-between text-[11px] text-muted">
+                        <div className="mt-3.5">
+                          <div className="tabular-nums mb-1.5 flex items-center justify-between text-xs text-muted">
                             <span>
                               已完成{' '}
-                              <strong className="font-semibold text-ink">
+                              <strong className="font-medium text-ink">
                                 {setItem.doneCount} / {setItem.totalCount}
                               </strong>{' '}
                               题
@@ -1086,7 +1105,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           </div>
                           <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
                             <div
-                              className="h-full rounded-full bg-emerald-500/150 transition-all"
+                              className="h-full rounded-full bg-[var(--success)] transition-all"
                               style={{ width: `${pct}%` }}
                             />
                           </div>
@@ -1110,146 +1129,122 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
         </div>
       ) : (
         <>
-      {/* 1. 顶部真题库汇总与上传管理卡片 */}
-      <section className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-2.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-              <Library className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="truncate text-sm font-bold text-ink sm:text-base">
-                本地期末真题库（伪向量 RAG）
-              </h2>
-              <p className="text-[11px] text-muted">
-                纯前端公式防截断切片 · 已启用{' '}
-                <strong className="font-semibold text-ink/85">
-                  {stats.enabledDocsCount}/{stats.totalDocs}
-                </strong>{' '}
-                卷 · 可检索{' '}
-                <strong className="font-semibold text-accent">
-                  {stats.enabledChunks}
-                </strong>{' '}
-                / {stats.totalChunks} 题
-              </p>
+      {/* 1. 无框平铺真题库上传与对话联动工具栏 */}
+      <section className="min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="上传试卷学科归属"
+              className="inline-flex items-center rounded-xl bg-surface/80 p-0.5 text-xs font-medium"
+            >
+              {(
+                [
+                  { id: 'auto', label: '自动识别' },
+                  { id: 'calculus', label: '高数' },
+                  { id: 'linalg', label: '线代' }
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setUploadSubjectMode(opt.id)}
+                  className={`min-h-[28px] rounded-lg px-2.5 transition-all ${
+                    uploadSubjectMode === opt.id
+                      ? 'bg-canvas font-medium text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                      : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".md,.markdown,.txt,text/markdown,text/plain"
+              multiple
+              onChange={(e) => void handleUploadFiles(e)}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              disabled={isAiChunkingBusy}
+              onClick={() => fileInputRef.current?.click()}
+              className="sc-btn-primary inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm disabled:opacity-55"
+            >
+              {isAiChunkingBusy ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              ) : (
+                <Upload className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>{isAiChunkingBusy ? 'AI 拆题中…' : '上传 .md / .txt 真题'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-ai-chunk-toggle="true"
+              disabled={!canUseAiChunking || isAiChunkingBusy}
+              aria-pressed={canUseAiChunking && useAiChunking}
+              onClick={() => setUseAiChunking((prev) => !prev)}
+              title={
+                canUseAiChunking
+                  ? '开启后将按 3000 字分段调用模型拆题并自动打标知识点与难度（失败自动回退本地切分）'
+                  : '配置真实非空 API Key 并关闭演示模式后可用'
+              }
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                canUseAiChunking && useAiChunking
+                  ? 'border-accent/45 bg-accent-soft text-accent'
+                  : 'border-border bg-canvas text-ink/85 hover:border-accent/35 hover:bg-surface/70'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>AI 智能拆题</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleRestorePresets()}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:border-accent/35 hover:bg-surface/70 hover:text-ink"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+              <span>恢复默认样卷</span>
+            </button>
           </div>
 
-          {/* 快捷同步对话 RAG 总开关 */}
           <button
             type="button"
             role="switch"
             aria-checked={enableRag}
             onClick={() => onToggleEnableRag(!enableRag)}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
               enableRag
-                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                : 'border-ink/15 bg-surface text-muted'
+                ? 'border-[var(--success)]/35 bg-[var(--success-soft)] text-[var(--success)]'
+                : 'border-border bg-surface/50 text-muted'
             }`}
             title="控制解题对话时是否自动检索本地真题库"
           >
             <BookMarked className="h-3.5 w-3.5 shrink-0" />
-            <span>{enableRag ? '对话联动开' : '对话联动关'}</span>
-          </button>
-        </div>
-
-        {/* 上传 .md 学科选择与操作条 */}
-        <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-ink/10 pt-3">
-          <div
-            role="group"
-            aria-label="上传试卷学科归属"
-            className="inline-flex items-center rounded-xl border border-ink/15 bg-surface p-0.5 text-[11px] font-medium"
-          >
-            {(
-              [
-                { id: 'auto', label: '自动识别' },
-                { id: 'calculus', label: '高数' },
-                { id: 'linalg', label: '线代' }
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setUploadSubjectMode(opt.id)}
-                className={`rounded-lg px-2 py-1 transition-colors ${
-                  uploadSubjectMode === opt.id
-                    ? 'bg-canvas font-semibold text-accent shadow-sm'
-                    : 'text-muted hover:text-ink'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".md,.markdown,.txt,text/markdown,text/plain"
-            multiple
-            onChange={(e) => void handleUploadFiles(e)}
-            className="hidden"
-          />
-
-          <button
-            type="button"
-            disabled={isAiChunkingBusy}
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:opacity-55"
-          >
-            {isAiChunkingBusy ? (
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-            ) : (
-              <Upload className="h-3.5 w-3.5 shrink-0" />
-            )}
-            <span>{isAiChunkingBusy ? 'AI 拆题中…' : '上传 .md / .txt 真题'}</span>
-          </button>
-
-          <button
-            type="button"
-            data-ai-chunk-toggle="true"
-            disabled={!canUseAiChunking || isAiChunkingBusy}
-            aria-pressed={canUseAiChunking && useAiChunking}
-            onClick={() => setUseAiChunking((prev) => !prev)}
-            title={
-              canUseAiChunking
-                ? '开启后将按 3000 字分段调用模型拆题并自动打标知识点与难度（失败自动回退本地切分）'
-                : '配置真实非空 API Key 并关闭演示模式后可用'
-            }
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-              canUseAiChunking && useAiChunking
-                ? 'border-accent bg-accent-soft text-accent'
-                : 'border-ink/15 bg-canvas text-muted hover:bg-surface hover:text-ink'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span>AI 智能拆题并打标</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleRestorePresets()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
-          >
-            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-            <span>恢复默认样卷</span>
+            <span>{enableRag ? '对话联动已开' : '对话联动已关'}</span>
           </button>
         </div>
 
         {notice && (
           <div
             role="status"
-            className={`mt-3 flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs leading-relaxed ${
+            className={`flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${
               notice.tone === 'emerald'
-                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
                 : notice.tone === 'rose'
                   ? 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200'
-                  : 'border-amber-200 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
             }`}
           >
             <div className="flex min-w-0 items-start gap-1.5">
               {notice.tone === 'emerald' ? (
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success)]" />
               ) : (
                 <AlertCircle
                   className={`mt-0.5 h-4 w-4 shrink-0 ${
@@ -1272,7 +1267,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
       </section>
 
       {/* 2. 实时三通道伪向量检索调试台 */}
-      <section className="min-w-0 rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
+      <section className="min-w-0 rounded-2xl border border-border/80 bg-canvas p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <Search className="h-4 w-4 shrink-0 text-accent" />
@@ -1280,7 +1275,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
               模拟检索测试台（三路分数拆解）
             </h3>
           </div>
-          <div className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-surface p-0.5 text-[11px] font-medium">
+          <div className="inline-flex items-center gap-0.5 rounded-xl bg-surface/80 p-0.5 text-xs font-medium">
             {(
               [
                 { id: 'all', label: '全部' },
@@ -1292,9 +1287,9 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 key={scope.id}
                 type="button"
                 onClick={() => setSearchScope(scope.id)}
-                className={`rounded-lg px-2 py-0.5 transition-colors ${
+                className={`min-h-[26px] rounded-lg px-2.5 transition-all ${
                   searchScope === scope.id
-                    ? 'bg-accent text-white shadow-sm'
+                    ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                     : 'text-muted hover:text-ink'
                 }`}
               >
@@ -1305,14 +1300,14 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
         </div>
 
         {/* 检索输入栏 */}
-        <div className="relative mt-2.5">
+        <div className="relative mt-3">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted/80" />
           <input
             type="text"
             value={debugQuery}
             onChange={(e) => setDebugQuery(e.target.value)}
             placeholder="输入高数/线代题干、LaTeX 公式或考点关键词，实时查看三通道得分…"
-            className="w-full rounded-xl border border-ink/15 bg-surface/70 py-2 pr-8 pl-9 text-xs text-ink placeholder:text-muted/80 focus:border-accent focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
+            className="min-h-[36px] w-full rounded-xl border border-border bg-surface/40 py-1.5 pr-8 pl-9 text-xs text-ink placeholder:text-muted/65 focus:border-accent/55 focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/10 sm:text-sm"
           />
           {debugQuery && (
             <button
@@ -1327,7 +1322,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
         </div>
 
         {/* 课堂演示快捷测试词条 */}
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           <span className="text-[11px] text-muted/80">快捷测试：</span>
           {QUICK_TEST_QUERIES.map((preset) => (
             <button
@@ -1337,7 +1332,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 setSearchScope(preset.scope);
                 setDebugQuery(preset.query);
               }}
-              className="rounded-lg border border-ink/15 bg-surface px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:border-accent/30 hover:bg-accent-soft/70 hover:text-accent"
+              className="rounded-lg bg-surface px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-accent-soft hover:text-accent"
             >
               {preset.label}
             </button>
@@ -1346,15 +1341,15 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
 
         {/* 实时检索结果与三通道得分拆解 */}
         {debugRetrieval.hasQuery && (
-          <div className="mt-3 space-y-2.5 border-t border-ink/10 pt-3">
+          <div className="mt-3.5 space-y-2.5 border-t border-border/70 pt-3.5">
             <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-muted">
-              <span>
+              <span className="tabular-nums">
                 命中{' '}
                 <strong className="font-semibold text-ink">
                   {debugRetrieval.results.length}
                 </strong>{' '}
                 条真题 · 耗时{' '}
-                <strong className="font-semibold text-emerald-700 dark:text-emerald-300">
+                <strong className="font-semibold text-[var(--success)]">
                   {debugRetrieval.elapsedMs} ms
                 </strong>
               </span>
@@ -1366,7 +1361,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
             </div>
 
             {debugRetrieval.results.length === 0 ? (
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/100/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-300">
                 {stats.enabledChunks === 0
                   ? '当前没有已启用的真题卷，请在下方开启至少一份试卷后再检索。'
                   : `未达到最低相关度阈值（minScore = ${DEFAULT_MIN_SCORE}），防误命中保护已拦截无关短句，不会向对话误挂真题。`}
@@ -1776,6 +1771,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
         assetId={lightboxState.assetId}
         onClose={() => setLightboxState({ src: null, assetId: null })}
       />
+        </div>
+      </div>
     </div>
   );
 };

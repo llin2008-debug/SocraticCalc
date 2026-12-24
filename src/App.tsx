@@ -1168,13 +1168,9 @@ export default function App() {
             >
             <main
               className={
-                activeTab === 'notebook'
-                  ? 'w-full min-w-0'
-                  : `mx-auto flex w-full min-w-0 flex-col gap-3 px-3 py-3 pb-8 sm:px-5 sm:py-4 ${
-                      activeTab === 'studio' || activeTab === 'home'
-                        ? 'max-w-4xl'
-                        : 'max-w-3xl'
-                    }`
+                activeTab === 'home'
+                  ? 'mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-3 px-3 py-3 pb-8 sm:px-5 sm:py-4'
+                  : 'w-full min-w-0'
               }
             >
               {activeTab === 'home' && (
@@ -1267,10 +1263,12 @@ export default function App() {
               {activeTab === 'rag' && (
                 <React.Suspense
                   fallback={
-                    <div className="rounded-2xl border border-ink/10 bg-surface/60 p-5 shadow-sm">
-                      <div className="flex items-center gap-2 text-xs font-medium text-muted">
-                        <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                        <span>正在加载真题库与整卷刷题模块…</span>
+                    <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+                      <div className="rounded-2xl border border-border/80 bg-surface/50 p-5">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                          <span>正在加载真题库与整卷刷题模块…</span>
+                        </div>
                       </div>
                     </div>
                   }
@@ -1294,10 +1292,12 @@ export default function App() {
               {activeTab === 'flashcards' && appearance.flashcardPluginEnabled && (
                 <React.Suspense
                   fallback={
-                    <div className="rounded-2xl border border-ink/10 bg-surface/60 p-5 shadow-sm">
-                      <div className="flex items-center gap-2 text-xs font-medium text-muted">
-                        <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                        <span>正在加载抽认卡插件…</span>
+                    <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+                      <div className="rounded-2xl border border-border/80 bg-surface/50 p-5">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                          <span>正在加载抽认卡插件…</span>
+                        </div>
                       </div>
                     </div>
                   }
@@ -1324,10 +1324,12 @@ export default function App() {
               {activeTab === 'memory' && (
                 <React.Suspense
                   fallback={
-                    <div className="rounded-2xl border border-ink/10 bg-surface/60 p-5 shadow-sm">
-                      <div className="flex items-center gap-2 text-xs font-medium text-muted">
-                        <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                        <span>正在加载长期记忆面板…</span>
+                    <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+                      <div className="rounded-2xl border border-border/80 bg-surface/50 p-5">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                          <span>正在加载长期记忆面板…</span>
+                        </div>
                       </div>
                     </div>
                   }
@@ -1354,10 +1356,12 @@ export default function App() {
               {activeTab === 'studio' && (
                 <React.Suspense
                   fallback={
-                    <div className="rounded-2xl border border-ink/10 bg-surface/60 p-5 shadow-sm">
-                      <div className="flex items-center gap-2 text-xs font-medium text-muted">
-                        <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                        <span>正在加载创造工坊…</span>
+                    <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+                      <div className="rounded-2xl border border-border/80 bg-surface/50 p-5">
+                        <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                          <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                          <span>正在加载创造工坊…</span>
+                        </div>
                       </div>
                     </div>
                   }

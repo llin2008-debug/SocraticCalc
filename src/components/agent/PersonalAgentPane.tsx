@@ -1374,7 +1374,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                           data-agent-briefing-msg={msg.isBriefing ? 'true' : undefined}
                           className={`min-w-0 space-y-1.5 ${
                             msg.isBriefing
-                              ? 'rounded-2xl border border-ink/[0.07] bg-surface/40 px-3.5 py-3'
+                              ? 'rounded-2xl border border-border/75 bg-surface/35 px-4 py-3.5'
                               : ''
                           }`}
                         >
@@ -1511,28 +1511,46 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       data-personal-agent-page-view={isPageView ? 'true' : 'false'}
       className="flex h-full min-h-0 flex-col bg-canvas text-ink"
     >
-      {/* 极简顶栏（同源 CanvasSplitPane 风格） */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink/[0.06] bg-canvas px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-xs font-semibold text-accent">
-            {profile.badge}
-          </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2
-                data-personal-agent-title="true"
-                className="truncate text-sm font-semibold text-ink"
-              >
-                {profile.name}
-              </h2>
+      {/* 顶栏：全页模式对齐错题本无框编辑页头，抽屉模式保持紧凑 */}
+      <div
+        className={`flex shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-canvas ${
+          isPageView ? 'px-5 py-4 sm:px-6' : 'px-4 py-2.5'
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          {!isPageView && (
+            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-xs font-semibold text-accent">
+              {profile.badge}
+            </span>
+          )}
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-2">
+              {isPageView ? (
+                <h1
+                  data-personal-agent-title="true"
+                  className="truncate text-xl tracking-tight text-ink sm:text-2xl"
+                  style={{ fontFamily: 'var(--font-display)', fontWeight: 600 }}
+                >
+                  {profile.name}
+                </h1>
+              ) : (
+                <h2
+                  data-personal-agent-title="true"
+                  className="truncate text-sm font-semibold text-ink"
+                >
+                  {profile.name}
+                </h2>
+              )}
               {profileSavedTip && (
                 <span className="rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success)]">
                   已保存
                 </span>
               )}
             </div>
-            <p className="truncate text-[11px] text-muted">
-              个人学习管家 · Ctrl+K 随时呼出抽屉
+            <p className="truncate text-xs text-muted">
+              {isPageView
+                ? `个人学习管家 · ${activeDeadlines.length} 个进行中 DDL · 今日待办 ${todayTodos.length - pendingTodoCount}/${todayTodos.length} · Ctrl+K 可呼出右侧抽屉`
+                : '个人学习管家 · Ctrl+K 随时呼出抽屉'}
             </p>
           </div>
         </div>

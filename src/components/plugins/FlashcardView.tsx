@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Download,
   FlipHorizontal2,
-  Layers,
   Loader2,
   Plus,
   RotateCcw,
@@ -166,43 +165,107 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
   if (!isHydrated) {
     return (
-      <div className="rounded-2xl border border-ink/10 bg-surface/60 p-5 shadow-sm">
-        <div className="flex items-center gap-2 text-xs font-medium text-muted">
-          <Loader2 className="h-4 w-4 animate-spin text-accent" />
-          <span>正在加载抽认卡插件与复习队列…</span>
+      <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+        <div className="rounded-2xl border border-border/80 bg-surface/50 p-5">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted">
+            <Loader2 className="h-4 w-4 animate-spin text-accent" />
+            <span>正在加载抽认卡插件与复习队列…</span>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-3 pb-4">
-      {/* 顶部控制栏 */}
-      <section className="min-w-0 rounded-2xl border border-ink/10 bg-surface/65 p-4 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-              <Layers className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-bold text-ink sm:text-base">
-                  数理抽认卡（SM-2 复习）
-                </h2>
-                <span
-                  data-testid="due-count-badge"
-                  className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-semibold text-accent"
-                >
+    <div className="min-h-full bg-canvas text-ink">
+      <div className="mx-auto w-full max-w-6xl px-4 pb-12 pt-4 sm:px-6 sm:pt-5">
+        {/* 无框直接落于画布的简洁页头 + 单条底线（对齐错题本视觉基准） */}
+        <header className="border-b border-border/80 pb-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <h1
+                className="truncate text-xl tracking-tight text-ink sm:text-2xl"
+                style={{ fontFamily: 'var(--font-display)', fontWeight: 600 }}
+              >
+                数理抽认卡
+              </h1>
+              <p className="tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                <span data-testid="due-count-badge" className="font-medium text-accent">
                   今日待复习 {scopedQueueIds.length} 张
                 </span>
-              </div>
-              <p className="mt-0.5 text-[11px] text-muted">
-                官方内置示范插件 · 轻点卡片翻转 · 间隔重复防遗忘
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>共 {cards.length} 张</span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>SM-2 间隔重复</span>
+                <span aria-hidden="true" className="opacity-45">·</span>
+                <span>轻点卡片翻转</span>
               </p>
             </div>
+
+            <div
+              className="inline-flex w-full shrink-0 gap-1 rounded-xl bg-surface/85 p-1 sm:w-auto"
+              role="group"
+              aria-label="抽认卡视图切换"
+            >
+              <button
+                type="button"
+                aria-pressed={viewMode === 'review'}
+                onClick={() => setViewMode('review')}
+                className={`inline-flex min-h-[32px] flex-1 items-center justify-center rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
+                  viewMode === 'review'
+                    ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                今日复习
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'all'}
+                onClick={() => setViewMode('all')}
+                className={`tabular-nums inline-flex min-h-[32px] flex-1 items-center justify-center rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
+                  viewMode === 'all'
+                    ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                全部卡片 ({filteredAllCards.length})
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* 无框平铺筛选与操作工具条 */}
+        <section className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-surface/80 p-0.5">
+            <button
+              type="button"
+              onClick={() => setSelectedDeck('all')}
+              className={`tabular-nums min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${
+                selectedDeck === 'all'
+                  ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              全部卡组 <span className="ml-0.5 opacity-65">{cards.length}</span>
+            </button>
+            {decks.map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setSelectedDeck(d)}
+                className={`min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${
+                  selectedDeck === d
+                    ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                {d}
+              </button>
+            ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <FilterSortPopover
               subjects={subjects}
               selectedSubjectId={subjectFilterId}
@@ -213,312 +276,258 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
             />
             <button
               type="button"
+              onClick={() => void handleExportMd()}
+              disabled={filteredAllCards.length === 0}
+              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70 disabled:cursor-not-allowed disabled:opacity-45 sm:text-[13px]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>导出 .md</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setCreateOpen(true)}
-              className="inline-flex items-center gap-1 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+              className="sc-btn-primary inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm sm:text-[13px]"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>新建卡片</span>
             </button>
-            <button
-              type="button"
-              onClick={() => void handleExportMd()}
-              disabled={filteredAllCards.length === 0}
-              className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:bg-surface disabled:opacity-45"
-            >
-              <Download className="h-3.5 w-3.5 text-accent" />
-              <span>导出卡组 .md</span>
-            </button>
           </div>
-        </div>
-
-        {/* 视图切换 + 卡组筛选 */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-ink/10 pt-2.5">
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setSelectedDeck('all')}
-              className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                selectedDeck === 'all'
-                  ? 'border-accent bg-accent-soft text-accent font-semibold'
-                  : 'border-ink/15 bg-canvas text-muted hover:text-ink'
-              }`}
-            >
-              全部卡组 ({cards.length})
-            </button>
-            {decks.map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setSelectedDeck(d)}
-                className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                  selectedDeck === d
-                    ? 'border-accent bg-accent-soft text-accent font-semibold'
-                    : 'border-ink/15 bg-canvas text-muted hover:text-ink'
-                }`}
-              >
-                {d}
-              </button>
-            ))}
-          </div>
-
-          <div className="inline-flex rounded-xl border border-ink/10 bg-canvas p-0.5 text-[11px] font-semibold">
-            <button
-              type="button"
-              onClick={() => setViewMode('review')}
-              className={`rounded-lg px-2.5 py-1 transition-colors ${
-                viewMode === 'review'
-                  ? 'bg-accent text-white shadow-sm'
-                  : 'text-muted hover:text-ink'
-              }`}
-            >
-              今日复习
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('all')}
-              className={`rounded-lg px-2.5 py-1 transition-colors ${
-                viewMode === 'all'
-                  ? 'bg-accent text-white shadow-sm'
-                  : 'text-muted hover:text-ink'
-              }`}
-            >
-              全部卡片 ({filteredAllCards.length})
-            </button>
-          </div>
-        </div>
+        </section>
 
         {notice && (
-          <div className="mt-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-800 dark:text-emerald-300">
+          <div className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-800 dark:text-emerald-200">
             {notice}
           </div>
         )}
-      </section>
 
-      {viewMode === 'review' ? (
-        currentReviewCard ? (
-          <section className="flex flex-col items-center gap-3">
-            {/* 居中可翻转大卡片 */}
-            <div
-              role="button"
-              tabIndex={0}
-              aria-label={isFlipped ? '点击翻回正面' : '点击翻转查看背面答案'}
-              onClick={() => setIsFlipped((prev) => !prev)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setIsFlipped((prev) => !prev);
-                }
-              }}
-              className="w-full cursor-pointer rounded-2xl border border-ink/15 bg-canvas p-5 shadow-sm transition-all hover:border-accent/40 sm:p-6"
-            >
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent">
-                    {isFlipped ? '背面 · 核心要点' : '正面 · 考前设问'}
-                  </span>
-                  <span className="rounded-md bg-surface px-2 py-0.5 text-[10px] font-medium text-muted">
-                    {currentReviewCard.deck}
-                  </span>
-                  {currentReviewCard.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] text-muted"
-                    >
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
+        <div className="mt-5">
+          {viewMode === 'review' ? (
+            currentReviewCard ? (
+              <section className="mx-auto flex w-full max-w-3xl flex-col gap-3.5">
+                {/* 单层纸面可翻转卡片（消除外框套内灰盒的双重嵌套） */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-label={isFlipped ? '点击翻回正面' : '点击翻转查看背面答案'}
+                  onClick={() => setIsFlipped((prev) => !prev)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setIsFlipped((prev) => !prev);
+                    }
+                  }}
+                  className="w-full cursor-pointer rounded-2xl border border-border/80 bg-canvas p-5 transition-all hover:border-accent/40 sm:p-7"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-md bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
+                        {isFlipped ? '背面 · 核心要点' : '正面 · 考前设问'}
+                      </span>
+                      <span className="rounded-md bg-surface px-2 py-0.5 text-[11px] text-muted">
+                        {currentReviewCard.deck}
+                      </span>
+                      {currentReviewCard.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded-md bg-surface/70 px-1.5 py-0.5 text-[10px] text-muted"
+                        >
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
 
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-accent">
-                  <FlipHorizontal2 className="h-3.5 w-3.5" />
-                  <span>{isFlipped ? '点击翻回正面' : '轻点翻转看答案'}</span>
-                </span>
-              </div>
-
-              <div className="min-h-[140px] rounded-xl border border-ink/10 bg-surface/50 p-4">
-                <MathMarkdown
-                  content={
-                    isFlipped ? currentReviewCard.back : currentReviewCard.front
-                  }
-                  className="leading-7 text-ink"
-                />
-              </div>
-
-              {currentReviewCard.sourceSessionId && onJumpToSession && (
-                <div className="mt-3 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onJumpToSession(currentReviewCard.sourceSessionId!);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-accent/25 bg-accent-soft/65 px-2.5 py-1 text-[11px] font-semibold text-accent hover:bg-accent-soft"
-                  >
-                    <span>
-                      跳回原对话
-                      {currentReviewCard.sourceSessionTitle
-                        ? `：${currentReviewCard.sourceSessionTitle}`
-                        : ''}
-                    </span>
-                    <ArrowUpRight className="h-3 w-3" />
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* 底部三档评分大按钮 */}
-            <div className="grid w-full grid-cols-3 gap-2">
-              <button
-                type="button"
-                disabled={busyRating}
-                onClick={() => void handleRate('again')}
-                className="flex flex-col items-center justify-center rounded-2xl border border-rose-500/30 bg-rose-500/10 px-3 py-3 text-rose-800 transition-colors hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-200"
-              >
-                <span className="text-sm font-bold">重来</span>
-                <span className="mt-0.5 text-[11px] opacity-80">移至队尾再练</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={busyRating}
-                onClick={() => void handleRate('hard')}
-                className="flex flex-col items-center justify-center rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3 py-3 text-amber-800 transition-colors hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-200"
-              >
-                <span className="text-sm font-bold">模糊</span>
-                <span className="mt-0.5 text-[11px] opacity-80">1 天后复习</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={busyRating}
-                onClick={() => void handleRate('good')}
-                className="flex flex-col items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-3 text-emerald-800 transition-colors hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-200"
-              >
-                <span className="text-sm font-bold">掌握</span>
-                <span className="mt-0.5 text-[11px] opacity-80">
-                  {currentReviewCard.intervalDays < 3
-                    ? '3 天后'
-                    : currentReviewCard.intervalDays < 7
-                      ? '7 天后'
-                      : '15 天后'}
-                </span>
-              </button>
-            </div>
-          </section>
-        ) : (
-          <section className="rounded-2xl border border-ink/10 bg-surface/55 p-6 text-center shadow-sm">
-            <CheckCircle2 className="mx-auto h-9 w-9 text-emerald-600 dark:text-emerald-400" />
-            <h3 className="mt-2 text-sm font-bold text-ink">
-              当前卡组今日复习已清零！
-            </h3>
-            <p className="mt-1 text-xs text-muted">
-              你可以新建卡片、切换至「全部卡片」浏览，或重新练习一轮。
-            </p>
-            {filteredAllCards.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setReviewQueueIds(filteredAllCards.map((c) => c.id));
-                  setIsFlipped(false);
-                }}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-ink/15 bg-canvas px-3 py-1.5 text-xs font-semibold text-ink hover:bg-surface"
-              >
-                <RotateCcw className="h-3.5 w-3.5 text-accent" />
-                <span>全部重新复习一遍</span>
-              </button>
-            )}
-          </section>
-        )
-      ) : (
-        <section className="space-y-2.5">
-          {filteredAllCards.length === 0 ? (
-            <div className="rounded-2xl border border-ink/10 bg-surface/55 p-6 text-center text-xs text-muted">
-              <Sparkles className="mx-auto mb-2 h-6 w-6 text-accent" />
-              暂无抽认卡，点击右上角「新建卡片」或在解题对话气泡底部一键制卡。
-            </div>
-          ) : (
-            filteredAllCards.map((card) => (
-              <article
-                key={card.id}
-                className="rounded-2xl border border-ink/10 bg-canvas p-3.5 shadow-sm"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <SubjectBadgePicker
-                      subjects={subjects}
-                      subjectId={card.subjectId}
-                      fallbackSubject={card.subject}
-                      onSelect={(nextSubjectId, nextBase) => {
-                        void updateFlashcardSubject(card.id, nextBase, nextSubjectId).then(
-                          (updated) => {
-                            if (!updated) return;
-                            setCards((prev) =>
-                              prev.map((c) => (c.id === card.id ? updated : c))
-                            );
-                          }
-                        );
-                      }}
-                    />
-                    <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] text-muted">
-                      {card.deck}
-                    </span>
-                    <span className="text-[10px] text-muted">
-                      间隔 {card.intervalDays} 天
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-accent">
+                      <FlipHorizontal2 className="h-3.5 w-3.5" />
+                      <span>{isFlipped ? '点击翻回正面' : '轻点翻转看答案'}</span>
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    {card.sourceSessionId && onJumpToSession && (
+                  <div className="min-h-[168px] py-5">
+                    <MathMarkdown
+                      content={
+                        isFlipped ? currentReviewCard.back : currentReviewCard.front
+                      }
+                      className="text-[15px] leading-7 text-ink"
+                    />
+                  </div>
+
+                  {currentReviewCard.sourceSessionId && onJumpToSession && (
+                    <div className="flex justify-end border-t border-border/50 pt-3">
                       <button
                         type="button"
-                        onClick={() => onJumpToSession(card.sourceSessionId!)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-accent/25 bg-accent-soft/65 px-2 py-0.5 text-[11px] font-medium text-accent hover:bg-accent-soft"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onJumpToSession(currentReviewCard.sourceSessionId!);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent"
                       >
-                        <span>回原对话</span>
-                        <ArrowUpRight className="h-3 w-3" />
+                        <span>
+                          跳回原对话
+                          {currentReviewCard.sourceSessionTitle
+                            ? `：${currentReviewCard.sourceSessionTitle}`
+                            : ''}
+                        </span>
+                        <ArrowUpRight className="h-3.5 w-3.5" />
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      aria-label="删除抽认卡"
-                      onClick={() => void handleDeleteCard(card.id)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-rose-500/15 hover:text-rose-600"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
 
-                <div className="mt-2 rounded-xl border border-ink/10 bg-surface/50 p-2.5">
-                  <MathMarkdown content={card.front} className="leading-7 text-ink" />
+                {/* 低饱和克制三档评分按钮 */}
+                <div className="grid w-full grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={busyRating}
+                    onClick={() => void handleRate('again')}
+                    className="flex flex-col items-center justify-center rounded-xl border border-rose-500/25 bg-rose-500/[0.06] px-3 py-2.5 text-rose-700 transition-colors hover:bg-rose-500/[0.12] disabled:opacity-50 dark:text-rose-300"
+                  >
+                    <span className="text-sm font-semibold">重来</span>
+                    <span className="mt-0.5 text-[11px] opacity-75">移至队尾再练</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyRating}
+                    onClick={() => void handleRate('hard')}
+                    className="flex flex-col items-center justify-center rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2.5 text-amber-800 transition-colors hover:bg-amber-500/[0.12] disabled:opacity-50 dark:text-amber-300"
+                  >
+                    <span className="text-sm font-semibold">模糊</span>
+                    <span className="mt-0.5 text-[11px] opacity-75">1 天后复习</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyRating}
+                    onClick={() => void handleRate('good')}
+                    className="flex flex-col items-center justify-center rounded-xl border border-[var(--success)]/30 bg-[var(--success-soft)] px-3 py-2.5 text-[var(--success)] transition-colors hover:opacity-90 disabled:opacity-50"
+                  >
+                    <span className="text-sm font-semibold">掌握</span>
+                    <span className="mt-0.5 text-[11px] opacity-80">
+                      {currentReviewCard.intervalDays < 3
+                        ? '3 天后'
+                        : currentReviewCard.intervalDays < 7
+                          ? '7 天后'
+                          : '15 天后'}
+                    </span>
+                  </button>
                 </div>
-                <details className="mt-2 rounded-xl border border-ink/10 bg-surface/35 px-3 py-2 text-xs">
-                  <summary className="cursor-pointer select-none font-semibold text-accent">
-                    查看背面解答要点
-                  </summary>
-                  <div className="mt-2 border-t border-ink/10 pt-2">
-                    <MathMarkdown content={card.back} className="leading-7 text-ink" />
-                  </div>
-                </details>
-              </article>
-            ))
+              </section>
+            ) : (
+              <section className="mx-auto max-w-xl rounded-2xl border border-border/80 bg-surface/40 p-8 text-center">
+                <CheckCircle2 className="mx-auto h-9 w-9 text-[var(--success)]" />
+                <h3 className="mt-2.5 text-sm font-semibold text-ink">
+                  当前卡组今日复习已清零
+                </h3>
+                <p className="mt-1 text-xs text-muted">
+                  你可以新建卡片、切换至「全部卡片」浏览，或重新练习一轮。
+                </p>
+                {filteredAllCards.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewQueueIds(filteredAllCards.map((c) => c.id));
+                      setIsFlipped(false);
+                    }}
+                    className="mt-4 inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-border bg-canvas px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-accent" />
+                    <span>全部重新复习一遍</span>
+                  </button>
+                )}
+              </section>
+            )
+          ) : (
+            <section className="space-y-3">
+              {filteredAllCards.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-border bg-surface/30 p-8 text-center text-xs text-muted">
+                  <Sparkles className="mx-auto mb-2 h-6 w-6 text-accent/70" />
+                  暂无抽认卡，点击右上角「新建卡片」或在解题对话气泡底部一键制卡。
+                </div>
+              ) : (
+                filteredAllCards.map((card) => (
+                  <article
+                    key={card.id}
+                    className="rounded-2xl border border-border/80 bg-canvas p-4 transition-colors hover:border-accent/30 sm:p-5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <SubjectBadgePicker
+                          subjects={subjects}
+                          subjectId={card.subjectId}
+                          fallbackSubject={card.subject}
+                          onSelect={(nextSubjectId, nextBase) => {
+                            void updateFlashcardSubject(card.id, nextBase, nextSubjectId).then(
+                              (updated) => {
+                                if (!updated) return;
+                                setCards((prev) =>
+                                  prev.map((c) => (c.id === card.id ? updated : c))
+                                );
+                              }
+                            );
+                          }}
+                        />
+                        <span className="rounded-md bg-surface px-2 py-0.5 text-[11px] text-muted">
+                          {card.deck}
+                        </span>
+                        <span className="tabular-nums text-[11px] text-muted">
+                          间隔 {card.intervalDays} 天
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {card.sourceSessionId && onJumpToSession && (
+                          <button
+                            type="button"
+                            onClick={() => onJumpToSession(card.sourceSessionId!)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent"
+                          >
+                            <span>回原对话</span>
+                            <ArrowUpRight className="h-3 w-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          aria-label="删除抽认卡"
+                          onClick={() => void handleDeleteCard(card.id)}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 text-sm leading-7 text-ink">
+                      <MathMarkdown content={card.front} className="leading-7 text-ink" />
+                    </div>
+                    <details className="mt-3 border-t border-border/60 pt-2.5 text-xs">
+                      <summary className="cursor-pointer select-none font-medium text-accent hover:underline">
+                        查看背面解答要点
+                      </summary>
+                      <div className="mt-2 text-sm leading-7 text-ink/90">
+                        <MathMarkdown content={card.back} className="leading-7 text-ink" />
+                      </div>
+                    </details>
+                  </article>
+                ))
+              )}
+            </section>
           )}
-        </section>
-      )}
+        </div>
 
-      <FlashcardCreateModal
-        open={createOpen}
-        modelConfig={modelConfig}
-        extraSymbolGroups={extraSymbolGroups}
-        onCreated={(created) => {
-          if (created.length === 0) return;
-          setCards((prev) => [...prev, ...created]);
-          setReviewQueueIds((prev) => [...prev, ...created.map((c) => c.id)]);
-          setNotice(`已新增 ${created.length} 张抽认卡。`);
-          onFlashcardsMutated?.();
-        }}
-        onClose={() => setCreateOpen(false)}
-      />
+        <FlashcardCreateModal
+          open={createOpen}
+          modelConfig={modelConfig}
+          extraSymbolGroups={extraSymbolGroups}
+          onCreated={(created) => {
+            if (created.length === 0) return;
+            setCards((prev) => [...prev, ...created]);
+            setReviewQueueIds((prev) => [...prev, ...created.map((c) => c.id)]);
+            setNotice(`已新增 ${created.length} 张抽认卡。`);
+            onFlashcardsMutated?.();
+          }}
+          onClose={() => setCreateOpen(false)}
+        />
+      </div>
     </div>
   );
 };
