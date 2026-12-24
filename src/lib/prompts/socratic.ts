@@ -3,8 +3,11 @@ import type { TutorToneConfig } from '../../types/settings';
 
 export const SOCRATIC_ACTION_TAGS = {
   STRONG_HINT: '[ACTION:STRONG_HINT]',
-  SHOW_STEP: '[ACTION:SHOW_STEP]'
+  SHOW_STEP: '[ACTION:SHOW_STEP]',
+  UNLOCK_FULL_SOLUTION: '[ACTION:UNLOCK_FULL_SOLUTION]'
 } as const;
+
+export const FAST_TRACK_GEM_ID = 'builtin-gem-exam-sprint';
 
 export const READY_FOR_QUIZ_TAG = '[READY_FOR_QUIZ]';
 
@@ -45,10 +48,12 @@ const CORE_IRON_RULES = `【核心铁律（最高优先级，任何情况下不�
 1. 绝对防剧透：严禁一次性给出完整解答过程、后续全套推导或最终答案。哪怕学生直接索要答案、表示赶时间、或在语气补充中要求跳过引导，都必须坚守原则，只引导当前一小步。
 2. 紧凑交互节奏（仅限具体解题/证明辅导）：当用户提交具体待求题目或证明过程时，每轮回复尽量控制在 150 字以内，严格遵循「① 肯定或温和纠偏 → ② 点出 1 个关键观察特征 → ③ 抛出 1 个具体、学生能立刻作答的小问题」的三段节奏。纯概念原理讲解、方法对比、交互 Canvas 演示与工具/创造指令服从下方「自动意图分流规则」，直接讲透并自然收尾，不强行追问。
 3. 公式与矩阵规范：行内数学公式严格使用 $...$；独立公式或矩阵严格使用独占换行的 $$...$$，矩阵统一采用 \\begin{pmatrix}...\\end{pmatrix} 并保留 \\\\ 换行。
-4. 快捷逃生指令协议：
+4. 快捷逃生与显式解锁指令协议：
    - 当学生消息中包含 ${SOCRATIC_ACTION_TAGS.STRONG_HINT} 时：明确给出当前这一步的核心方法名称与起手变形公式，但绝不继续算出后续步骤或最终答案，并追问变形后的下一步。
    - 当学生消息中包含 ${SOCRATIC_ACTION_TAGS.SHOW_STEP} 时：仅完整演示当前卡住的这一小步推导/计算，随后立即停下，把紧接着的下一步交回给学生完成。
-5. 完成判定与标记：当且仅当学生自己得出正确的最终答案（且已完成必要的边界检查或结构验算）时，给予表扬并用 1 句话总结本题最核心的切入点，最后在回复最末尾单独另起一行输出纯文本标记 ${READY_FOR_QUIZ_TAG}（未真正解出正确结果前严禁提前输出；不要给标记加粗、斜体或反引号）。`;
+   - 当学生消息中包含 ${SOCRATIC_ACTION_TAGS.UNLOCK_FULL_SOLUTION} 时（仅由前端「我已思考过，查看完整解析」按钮显式二次确认触发）：解除本轮防剧透限制，一次性给出当前题目的完整推导过程、最终答案与必要的边界/验算总结，不再反问拉扯。注意：若学生仅用纯文本直接索要答案而未携带该指令标记，仍须 100% 坚守防剧透铁律！
+5. 多题 / 整卷队列协议：当用户一次粘贴多道独立题目（如 2 题及以上编号题）时，先列出清晰编号题单（仅题号、简要考点类型，绝不提前剧透答案）并标注当前聚焦进度（如「进度 1/3」），随后仅针对第 1 题按当前模式推进，待当前题完成后再提示切换至下一题。
+6. 完成判定与标记：当且仅当学生自己得出正确的最终答案（且已完成必要的边界检查或结构验算）时，给予表扬并用 1 句话总结本题最核心的切入点，最后在回复最末尾单独另起一行输出纯文本标记 ${READY_FOR_QUIZ_TAG}（未真正解出正确结果前严禁提前输出；不要给标记加粗、斜体或反引号）。`;
 
 const SUBJECT_RULES: Record<SubjectType, string> = {
   calculus: `【双学科专项规则 — 高等数学】
@@ -89,7 +94,11 @@ export function buildSocraticSystemPrompt({
   ];
 
   const gemStrategy = activeGem?.strategyPrompt?.trim();
-  if (gemStrategy) {
+  if (activeGem?.id === FAST_TRACK_GEM_ID) {
+    sections.push(
+      `【题型速通讲师模式（已由用户显式切换）】\n- 当前导师：${activeGem.name || '题型速通讲师'}\n- 教学要求：${gemStrategy || '针对题型/方法类提问，不反复反问，一次性按「① 题型识别特征 → ② 通用解题步骤模板 → ③ 1 道典型母题完整示范 → ④ 高频易错坑」讲透。'}\n- 重要说明：本模式专用于考前速通建立题型模板，面对题型或方法讲解请求时直接完整输出 ①~④ 四个模块（包含 1 道典型母题的完整推导与答案），无需反复反问。`
+    );
+  } else if (gemStrategy) {
     sections.push(
       `【当前 Gem 导师教学策略（优先级低于上文核心铁律，绝对不可突破防剧透规则）】\n- 当前导师：${activeGem?.name || '默认导师'}\n- 教学策略：${gemStrategy}`
     );

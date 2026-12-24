@@ -11,6 +11,7 @@ import {
   MATH_DOMAIN_PHRASES,
   tokenizeForRag
 } from './chunker';
+import { normalizeMathQuerySynonyms } from '../search/cnMathTerms';
 
 export interface RetrievalWeights {
   lexical: number;
@@ -270,10 +271,11 @@ export function retrieveExamChunks(
     return [];
   }
 
-  const queryTokens = tokenizeForRag(trimmedQuery);
+  const { normalizedQuery } = normalizeMathQuerySynonyms(trimmedQuery);
+  const queryTokens = tokenizeForRag(normalizedQuery);
   const queryTokenSet = new Set(queryTokens);
-  const queryOps = extractMathOperators(trimmedQuery);
-  const queryInferredTags = new Set(inferTagsFromText(trimmedQuery, options.subject));
+  const queryOps = extractMathOperators(normalizedQuery);
+  const queryInferredTags = new Set(inferTagsFromText(normalizedQuery, options.subject));
 
   // 若查询无任何有效词项、数学算子与标签（如纯标点或纯停用词），直接返回空列表
   if (
@@ -326,7 +328,7 @@ export function retrieveExamChunks(
     totalQueryIdfWeight += boosted;
   }
 
-  const weights = getEffectiveWeights(options, trimmedQuery);
+  const weights = getEffectiveWeights(options, normalizedQuery);
   const topK = Math.max(1, options.topK ?? DEFAULT_TOP_K);
   const minScore =
     typeof options.minScore === 'number' ? options.minScore : DEFAULT_MIN_SCORE;
@@ -372,7 +374,7 @@ export function retrieveExamChunks(
 
     // 3. 考点标签通道
     const tagChannel = computeTagChannel(
-      trimmedQuery,
+      normalizedQuery,
       queryInferredTags,
       queryTokenSet,
       chunk.tags

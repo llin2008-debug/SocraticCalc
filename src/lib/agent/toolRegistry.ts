@@ -292,7 +292,7 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'verify_math_numerically',
       description:
-        '零依赖确定性数学数值验算器（纯安全解析，支持 equivalence / derivative / indefinite_integral / definite_integral / equation_root；ln 与 log 均取自然对数，log10 与 lg 取常用对数；expectedValue/root/lower/upper 支持数字或常量表达式如 "pi/4"、"sqrt(2)"）。最小示例：{"mode":"indefinite_integral","integrand":"2x","antiderivative":"x^2 + C"}。用于核对学生提交结果或分步/最终解析验算（严守 AC-2，第 1 轮具体解题不得剧透最终答案）。',
+        '零依赖确定性数学数值验算器（纯安全解析，支持 equivalence / derivative / indefinite_integral / definite_integral / equation_root / matrix_det；ln 与 log 均取自然对数，log10 与 lg 取常用对数；expectedValue/root/lower/upper 支持数字或常量表达式如 "pi/4"、"sqrt(2)"；matrix_det 支持 2×2 或 3×3 数值行列式验算）。最小示例：{"mode":"matrix_det","matrix":[[1,2],[3,4]],"expectedValue":-2}。用于核对学生提交结果或分步/最终解析验算（严守 AC-2，第 1 轮具体解题不得剧透最终答案）。',
       parameters: {
         type: 'object',
         properties: {
@@ -303,7 +303,8 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
               'derivative',
               'indefinite_integral',
               'definite_integral',
-              'equation_root'
+              'equation_root',
+              'matrix_det'
             ],
             description: '验算模式'
           },
@@ -319,6 +320,9 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
           lhs: { type: 'string', description: '方程左侧表达式' },
           rhs: { type: 'string', description: '方程右侧表达式（默认 "0"）' },
           root: { type: ['number', 'string'], description: '方程候选根（如 1.414 或 "sqrt(2)"）' },
+          matrix: {
+            description: 'matrix_det 模式的 2×2 或 3×3 方阵（二维数组如 [[1,2],[3,4]] 或 LaTeX 矩阵）'
+          },
           domain: {
             type: 'array',
             items: { type: 'number' },
@@ -1062,7 +1066,11 @@ export async function executeAgentToolCall(
           verified: verifyResult.verified,
           mode: verifyResult.mode,
           validPoints: verifyResult.validPoints,
-          maxError: verifyResult.maxError
+          maxError: verifyResult.maxError,
+          computedValue: verifyResult.computedValue,
+          expectedValue: verifyResult.expectedValue,
+          summary: verifyResult.summary,
+          samples: verifyResult.samples?.slice(0, 8)
         }
       });
     }

@@ -33,6 +33,7 @@ import {
   updateExamSet,
   updateQuestion
 } from '../../lib/db/examSetRepo';
+import { chunkExamWithAiOrFallback } from '../../lib/rag/aiExamChunker';
 import {
   deleteExamDocumentAsync,
   getAllExamChunks,
@@ -95,6 +96,8 @@ export interface ExamBankViewProps {
   onStartProblemInChat: (problem: PendingExamProblem) => void;
   onStartExamQuestionInChat: (launch: PendingExamQuestionLaunch) => void;
   initialNavigation?: ExamBankNavigationState | null;
+  pendingPdfFile?: File | null;
+  onConsumePendingPdfFile?: () => void;
   storageRevision?: number;
   onExamSetsMutated?: () => void;
 }
@@ -305,6 +308,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   onStartProblemInChat,
   onStartExamQuestionInChat,
   initialNavigation,
+  pendingPdfFile,
+  onConsumePendingPdfFile,
   storageRevision = 0,
   onExamSetsMutated
 }) => {
@@ -338,6 +343,14 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   const [expandedDocIds, setExpandedDocIds] = useState<Record<string, boolean>>({});
   const [debugQuery, setDebugQuery] = useState('');
   const [searchScope, setSearchScope] = useState<SearchScope>('all');
+  const [useAiChunking, setUseAiChunking] = useState(false);
+  const [isAiChunkingBusy, setIsAiChunkingBusy] = useState(false);
+
+  const canUseAiChunking =
+    !modelConfig.demoMode &&
+    modelConfig.apiKey.trim().length > 0 &&
+    modelConfig.baseUrl.trim().length > 0 &&
+    modelConfig.model.trim().length > 0;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -385,6 +398,14 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
       setActiveExamSetId(initialNavigation.examSetId ?? null);
     }
   }, [initialNavigation]);
+
+  useEffect(() => {
+    if (!pendingPdfFile) return;
+    setSubTab('exam-sets');
+    setActiveExamSetId(null);
+    setWorkbenchTargetSetId(null);
+    setWorkbenchOpen(true);
+  }, [pendingPdfFile]);
 
   useEffect(() => {
     let cancelled = false;
@@ -493,30 +514,60 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
     let importedChunks = 0;
     let lastSubjectText = '';
     let firstError: string | null = null;
+    let aiFallbackTip: string | null = null;
+    let aiUsedCount = 0;
     const importedIds: string[] = [];
 
-    for (const file of files) {
-      try {
-        const rawContent = await file.text();
-        const result = await importMarkdownExamAsync(currentDocs, {
-          fileName: file.name,
-          rawContent,
-          subjectMode: uploadSubjectMode
-        });
+    const shouldTryAi = canUseAiChunking && useAiChunking;
+    if (shouldTryAi) {
+      setIsAiChunkingBusy(true);
+    }
 
-        if (result.ok) {
-          currentDocs = result.nextDocs;
-          importedCount += 1;
-          importedChunks += result.chunks.length;
-          lastSubjectText = getSubjectMeta(result.addedDoc.subject).full;
-          importedIds.push(result.addedDoc.id);
-        } else if (!firstError) {
-          firstError = result.error;
+    try {
+      for (const file of files) {
+        try {
+          const originalText = await file.text();
+          let effectiveMarkdown = originalText;
+
+          if (shouldTryAi) {
+            const aiRes = await chunkExamWithAiOrFallback({
+              fileName: file.name,
+              rawContent: originalText,
+              subjectMode: uploadSubjectMode,
+              modelConfig
+            });
+            effectiveMarkdown = aiRes.markdown;
+            if (aiRes.usedAi) {
+              aiUsedCount += 1;
+            } else if (aiRes.fallbackReason && !aiFallbackTip) {
+              aiFallbackTip = aiRes.fallbackReason;
+            }
+          }
+
+          const result = await importMarkdownExamAsync(currentDocs, {
+            fileName: file.name,
+            rawContent: effectiveMarkdown,
+            subjectMode: uploadSubjectMode
+          });
+
+          if (result.ok) {
+            currentDocs = result.nextDocs;
+            importedCount += 1;
+            importedChunks += result.chunks.length;
+            lastSubjectText = getSubjectMeta(result.addedDoc.subject).full;
+            importedIds.push(result.addedDoc.id);
+          } else if (!firstError) {
+            firstError = result.error;
+          }
+        } catch {
+          if (!firstError) {
+            firstError = `读取文件「${file.name}」失败，请确认文件为 UTF-8 编码 Markdown 或文本文件。`;
+          }
         }
-      } catch {
-        if (!firstError) {
-          firstError = `读取文件「${file.name}」失败，请确认文件为 UTF-8 编码 Markdown。`;
-        }
+      }
+    } finally {
+      if (shouldTryAi) {
+        setIsAiChunkingBusy(false);
       }
     }
 
@@ -529,11 +580,17 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
         }
         return next;
       });
+      const aiSuffix =
+        aiUsedCount > 0
+          ? `（含 ${aiUsedCount} 份 AI 智能拆题打标）`
+          : aiFallbackTip
+            ? `（${aiFallbackTip}）`
+            : '';
       setNotice({
-        tone: firstError ? 'amber' : 'emerald',
+        tone: firstError || aiFallbackTip ? 'amber' : 'emerald',
         text: firstError
-          ? `已成功导入 ${importedCount} 份真题（共 ${importedChunks} 题）；另有文件失败：${firstError}`
-          : `已导入 ${importedCount} 份真题卷，自动切分出 ${importedChunks} 道真题（归类：${lastSubjectText}${uploadSubjectMode === 'auto' ? ' · 自动识别' : ''}）。`
+          ? `已成功导入 ${importedCount} 份真题（共 ${importedChunks} 题）${aiSuffix}；另有文件失败：${firstError}`
+          : `已导入 ${importedCount} 份真题卷，自动切分出 ${importedChunks} 道真题（归类：${lastSubjectText}${uploadSubjectMode === 'auto' ? ' · 自动识别' : ''}）${aiSuffix}。`
       });
     } else if (firstError) {
       setNotice({
@@ -1136,11 +1193,37 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
 
           <button
             type="button"
+            disabled={isAiChunkingBusy}
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:opacity-55"
           >
-            <Upload className="h-3.5 w-3.5 shrink-0" />
-            <span>上传 .md 真题</span>
+            {isAiChunkingBusy ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+            ) : (
+              <Upload className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span>{isAiChunkingBusy ? 'AI 拆题中…' : '上传 .md / .txt 真题'}</span>
+          </button>
+
+          <button
+            type="button"
+            data-ai-chunk-toggle="true"
+            disabled={!canUseAiChunking || isAiChunkingBusy}
+            aria-pressed={canUseAiChunking && useAiChunking}
+            onClick={() => setUseAiChunking((prev) => !prev)}
+            title={
+              canUseAiChunking
+                ? '开启后将按 3000 字分段调用模型拆题并自动打标知识点与难度（失败自动回退本地切分）'
+                : '配置真实非空 API Key 并关闭演示模式后可用'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+              canUseAiChunking && useAiChunking
+                ? 'border-accent bg-accent-soft text-accent'
+                : 'border-ink/15 bg-canvas text-muted hover:bg-surface hover:text-ink'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span>AI 智能拆题并打标</span>
           </button>
 
           <button
@@ -1677,6 +1760,11 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
             modelConfig={modelConfig}
             existingExamSets={examSets}
             initialTargetExamSetId={workbenchTargetSetId}
+            initialPdfFile={pendingPdfFile}
+            onConsumeInitialPdfFile={onConsumePendingPdfFile}
+            onRagDocsMutated={() => {
+              void loadExamDocumentsAsync().then((loaded) => setDocs(loaded));
+            }}
             onClose={() => setWorkbenchOpen(false)}
             onArchived={(result) => void handleWorkbenchArchived(result)}
           />

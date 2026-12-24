@@ -50,6 +50,7 @@ export interface RunAgentTurnParams {
   flashcardEnabled: boolean;
   signal: AbortSignal;
   onDelta?: (delta: string, accumulated: string) => void;
+  onReasoningDelta?: (delta: string, accumulated: string) => void;
   onTraceUpdate?: (trace: AgentToolTraceEntry[]) => void;
   onCompacted?: (info: { summary?: string; coveredCount: number }) => void;
 }
@@ -80,6 +81,7 @@ export async function runAgentTurn(
     flashcardEnabled,
     signal,
     onDelta,
+    onReasoningDelta,
     onTraceUpdate,
     onCompacted
   } = params;
@@ -174,11 +176,13 @@ export async function runAgentTurn(
       {
         temperature: 0.5,
         signal,
-        onDelta
+        onDelta,
+        onReasoningDelta
       }
     );
     return {
       content: res.content,
+      ...(res.reasoning ? { reasoning: res.reasoning } : {}),
       toolTrace: [],
       compacted: compaction.compacted,
       compactedSummary: compaction.summary,
@@ -191,6 +195,7 @@ export async function runAgentTurn(
   const allTraces: AgentToolTraceEntry[] = [];
   let toolsDegraded = false;
   let finalContent = '';
+  let finalReasoning = '';
   let isDemo = false;
   // 跨轮防绕过：只要当前会话历史或本轮工具链调用过 web_search，即持续标记 usedWebSearch
   let usedWebSearch = historySnapshot.some((m) =>
@@ -211,7 +216,8 @@ export async function runAgentTurn(
         signal,
         tools: [...AGENT_TOOL_DEFINITIONS],
         toolChoice: 'auto',
-        onDelta
+        onDelta,
+        onReasoningDelta
       }
     );
 
@@ -220,6 +226,9 @@ export async function runAgentTurn(
     }
     if (response.isDemo) {
       isDemo = true;
+    }
+    if (response.reasoning) {
+      finalReasoning = response.reasoning;
     }
 
     const toolCalls = response.toolCalls ?? [];
@@ -314,10 +323,14 @@ export async function runAgentTurn(
         {
           temperature: 0.45,
           signal,
-          onDelta
+          onDelta,
+          onReasoningDelta
         }
       );
       finalContent = closingRes.content;
+      if (closingRes.reasoning) {
+        finalReasoning = closingRes.reasoning;
+      }
     } else {
       // 清空下一轮流式输出前的占位文本
       onDelta?.('', '');
@@ -326,6 +339,7 @@ export async function runAgentTurn(
 
   return {
     content: finalContent,
+    ...(finalReasoning ? { reasoning: finalReasoning } : {}),
     toolTrace: allTraces,
     toolsDegraded,
     compacted: compaction.compacted,

@@ -31,6 +31,7 @@ import type { ChatSession } from '../chat/chatStorage';
 import { FilterSortPopover } from '../common/FilterSortPopover';
 
 export type AppSidebarTabId =
+  | 'home'
   | 'chat'
   | 'notebook'
   | 'rag'
@@ -43,6 +44,9 @@ export interface AppSidebarNavItem {
   label: string;
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
+  group: 'primary' | 'secondary';
+  description?: string;
+  badgeCount?: number;
 }
 
 export interface AppSidebarProps {
@@ -126,6 +130,24 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
     {}
   );
+  const [secondaryOpen, setSecondaryOpen] = useState<boolean>(() =>
+    visibleTabs.some((t) => t.group === 'secondary' && t.id === activeTab)
+  );
+
+  const primaryTabs = useMemo(
+    () => visibleTabs.filter((t) => t.group === 'primary'),
+    [visibleTabs]
+  );
+  const secondaryTabs = useMemo(
+    () => visibleTabs.filter((t) => t.group === 'secondary'),
+    [visibleTabs]
+  );
+  const secondaryBadgeTotal = useMemo(
+    () => secondaryTabs.reduce((sum, t) => sum + (t.badgeCount ?? 0), 0),
+    [secondaryTabs]
+  );
+  const activeInSecondary = secondaryTabs.some((t) => t.id === activeTab);
+  const isSecondaryExpanded = secondaryOpen || activeInSecondary;
 
   const archivedCount = useMemo(
     () => sessions.filter((s) => s.archived).length,
@@ -382,35 +404,150 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           {!isCollapsed && <span>新建对话</span>}
         </button>
 
-        {/* 主功能导航（6 项并列） */}
-        <nav aria-label="主功能导航" className="space-y-0.5">
-          {visibleTabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                data-nav-tab={tab.id}
-                title={isCollapsed ? tab.label : undefined}
-                aria-label={tab.label}
-                aria-current={isActive ? 'page' : undefined}
-                onClick={() => onSelectTab(tab.id)}
-                className={`flex items-center rounded-xl text-xs transition-all ${
-                  isCollapsed
-                    ? 'mx-auto h-9 w-9 justify-center p-0'
-                    : 'w-full gap-2.5 px-2.5 py-2'
-                } ${
-                  isActive
-                    ? 'bg-canvas/95 font-semibold text-accent shadow-sm ring-1 ring-ink/10'
-                    : 'font-medium text-ink/75 hover:bg-canvas/60 hover:text-ink'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                {!isCollapsed && <span className="truncate">{tab.label}</span>}
-              </button>
-            );
-          })}
+        {/* 主功能导航（两级分组：主工作区 + 可折叠次级区） */}
+        <nav aria-label="主功能导航" className="space-y-1.5">
+          <div data-sidebar-group="primary" className="space-y-0.5">
+            {primaryTabs.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  data-nav-tab={tab.id}
+                  title={tab.description || (isCollapsed ? tab.label : undefined)}
+                  aria-label={tab.label}
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => onSelectTab(tab.id)}
+                  className={`flex items-center rounded-xl text-xs transition-all ${
+                    isCollapsed
+                      ? 'mx-auto h-9 w-9 justify-center p-0'
+                      : 'w-full gap-2.5 px-2.5 py-2'
+                  } ${
+                    isActive
+                      ? 'bg-canvas/95 font-semibold text-accent shadow-sm ring-1 ring-ink/10'
+                      : 'font-medium text-ink/75 hover:bg-canvas/60 hover:text-ink'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {!isCollapsed && <span className="truncate">{tab.label}</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {secondaryTabs.length > 0 && (
+            <div
+              data-sidebar-group="secondary"
+              className="border-t border-ink/10 pt-1.5"
+            >
+              {isCollapsed ? (
+                <div className="space-y-0.5">
+                  {secondaryTabs.map((tab) => {
+                    const Icon = tab.icon;
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        data-nav-tab={tab.id}
+                        title={tab.description ? `${tab.label}：${tab.description}` : tab.label}
+                        aria-label={tab.label}
+                        aria-current={isActive ? 'page' : undefined}
+                        onClick={() => onSelectTab(tab.id)}
+                        className={`relative mx-auto flex h-9 w-9 items-center justify-center rounded-xl transition-all ${
+                          isActive
+                            ? 'bg-canvas/95 font-semibold text-accent shadow-sm ring-1 ring-ink/10'
+                            : 'text-ink/70 hover:bg-canvas/60 hover:text-ink'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        {tab.badgeCount && tab.badgeCount > 0 ? (
+                          <span
+                            data-due-flashcard-badge="true"
+                            className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 font-mono text-[9px] font-bold text-white"
+                          >
+                            {tab.badgeCount > 99 ? '99+' : tab.badgeCount}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    data-sidebar-secondary-toggle="true"
+                    aria-expanded={isSecondaryExpanded}
+                    onClick={() => setSecondaryOpen((prev) => !prev)}
+                    className="flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold text-muted transition-colors hover:bg-canvas/55 hover:text-ink"
+                  >
+                    <span className="truncate">Agent 记忆与工坊</span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      {!isSecondaryExpanded && secondaryBadgeTotal > 0 && (
+                        <span
+                          data-due-flashcard-badge="true"
+                          className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 font-mono text-[9px] font-bold text-white"
+                        >
+                          {secondaryBadgeTotal > 99 ? '99+' : secondaryBadgeTotal}
+                        </span>
+                      )}
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                          isSecondaryExpanded ? 'rotate-0' : '-rotate-90'
+                        }`}
+                      />
+                    </span>
+                  </button>
+
+                  <div
+                    className="sc-collapse"
+                    data-open={isSecondaryExpanded ? 'true' : 'false'}
+                    aria-hidden={!isSecondaryExpanded}
+                  >
+                    <div className="sc-collapse-inner">
+                      <div className="space-y-0.5 pt-1">
+                        {secondaryTabs.map((tab) => {
+                          const Icon = tab.icon;
+                          const isActive = activeTab === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              data-nav-tab={tab.id}
+                              title={tab.description || tab.label}
+                              aria-label={tab.label}
+                              aria-current={isActive ? 'page' : undefined}
+                              onClick={() => onSelectTab(tab.id)}
+                              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs transition-all ${
+                                isActive
+                                  ? 'bg-canvas/95 font-semibold text-accent shadow-sm ring-1 ring-ink/10'
+                                  : 'font-medium text-ink/75 hover:bg-canvas/60 hover:text-ink'
+                              }`}
+                            >
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                <Icon className="h-4 w-4 shrink-0" />
+                                <span className="truncate">{tab.label}</span>
+                              </span>
+                              {tab.badgeCount && tab.badgeCount > 0 ? (
+                                <span
+                                  data-due-flashcard-badge="true"
+                                  className="inline-flex h-4 min-w-[18px] shrink-0 items-center justify-center rounded-full bg-accent px-1.5 font-mono text-[10px] font-bold text-white"
+                                >
+                                  {tab.badgeCount > 99 ? '99+' : tab.badgeCount}
+                                </span>
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </nav>
       </div>
 

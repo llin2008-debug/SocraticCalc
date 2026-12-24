@@ -7,6 +7,8 @@ import {
   ChevronRight,
   ClipboardPaste,
   Crop,
+  Download,
+  FileText,
   FileUp,
   Hand,
   ImagePlus,
@@ -32,15 +34,21 @@ import {
   type PdfHandle
 } from '../../lib/exam/pdfRenderer';
 import { extractQuestionTextFromImage } from '../../lib/exam/questionOcr';
+import { createStudyDocAsync } from '../../lib/rag/examStorage';
+import { exportFile, sanitizeExportFilename } from '../../services/fileExport';
 import type { ExamSet } from '../../types/examSet';
 import type { SubjectType } from '../../types/rag';
 import type { ModelConfig } from '../../types/settings';
+import { MathMarkdown } from '../common/MathMarkdown';
 
 export interface ExamCropWorkbenchProps {
   open: boolean;
   modelConfig: ModelConfig;
   existingExamSets: ExamSet[];
   initialTargetExamSetId?: string | null;
+  initialPdfFile?: File | null;
+  onConsumeInitialPdfFile?: () => void;
+  onRagDocsMutated?: () => void;
   onClose: () => void;
   onArchived: (result: { examSet: ExamSet; addedCount: number }) => void;
 }
@@ -191,6 +199,9 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
   modelConfig,
   existingExamSets,
   initialTargetExamSetId,
+  initialPdfFile,
+  onConsumeInitialPdfFile,
+  onRagDocsMutated,
   onClose,
   onArchived
 }) => {
@@ -231,6 +242,12 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
   const [stagedCrops, setStagedCrops] = useState<StagedCropItem[]>([]);
   const [expandedTextIds, setExpandedTextIds] = useState<Record<string, boolean>>({});
   const [ocrLoadingId, setOcrLoadingId] = useState<string | null>(null);
+  const [mdPreviewModal, setMdPreviewModal] = useState<{
+    title: string;
+    subject: SubjectType;
+    markdown: string;
+    saving: boolean;
+  } | null>(null);
   const [isArchiving, setIsArchiving] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusTip, setStatusTip] = useState<string | null>(null);
@@ -471,6 +488,12 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
       );
     }
   };
+
+  useEffect(() => {
+    if (!open || !initialPdfFile) return;
+    onConsumeInitialPdfFile?.();
+    void handleImportPdf(initialPdfFile);
+  }, [open, initialPdfFile]);
 
   const handleAppendImages = useCallback(
     async (files: File[], tipPrefix: string) => {
@@ -900,6 +923,98 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
         setOcrLoadingId(null);
       }
     }
+  };
+
+  const handleOcrToMarkdown = async (
+    id: string,
+    isStaged: boolean,
+    label: string,
+    indexHint: number
+  ) => {
+    if (ocrLoadingId) return;
+    setStatusError(null);
+    setOcrLoadingId(id);
+
+    ocrAbortRef.current?.abort();
+    const controller = new AbortController();
+    ocrAbortRef.current = controller;
+
+    try {
+      let blob: Blob;
+      if (isStaged) {
+        const found = stagedCrops.find((s) => s.id === id);
+        if (!found) return;
+        blob = found.blob;
+      } else {
+        const box = activeBoxes.find((b) => b.id === id);
+        const canvas = canvasRef.current;
+        if (!box || !canvas) return;
+        const cropped = await cropCanvasBoxToBlob(canvas, box);
+        blob = cropped.blob;
+      }
+
+      const dataUrl = await blobToDataUrl(blob);
+      const res = await extractQuestionTextFromImage({
+        modelConfig,
+        imageDataUrl: dataUrl,
+        demoIndex: indexHint,
+        signal: controller.signal
+      });
+      if (controller.signal.aborted) return;
+
+      const docTitle = `${examTitle.trim() || sourceTitle || '切题转Markdown'} · ${label}`;
+      const formattedMd = `# ${docTitle}\n\n## ${label}\n\n${res.text.trim()}\n`;
+      handleUpdateCropText(id, isStaged, res.text);
+      setMdPreviewModal({
+        title: docTitle,
+        subject: examCourse,
+        markdown: formattedMd,
+        saving: false
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setStatusError(
+        err instanceof Error ? err.message : '识别为 Markdown 失败，请检查模型配置。'
+      );
+    } finally {
+      if (ocrAbortRef.current === controller) {
+        setOcrLoadingId(null);
+      }
+    }
+  };
+
+  const handleSaveMdPreviewToRag = async () => {
+    if (!mdPreviewModal || mdPreviewModal.saving) return;
+    setMdPreviewModal((prev) => (prev ? { ...prev, saving: true } : null));
+    try {
+      const res = await createStudyDocAsync({
+        title: mdPreviewModal.title.trim() || '切题识别题目',
+        markdown: mdPreviewModal.markdown,
+        subjectMode: mdPreviewModal.subject
+      });
+      if (!res.ok) {
+        setStatusError(res.error);
+        setMdPreviewModal((prev) => (prev ? { ...prev, saving: false } : null));
+        return;
+      }
+      onRagDocsMutated?.();
+      setMdPreviewModal(null);
+      setStatusTip(`已将「${res.doc.title}」存入本地真题库（共 ${res.chunks.length} 块），可立即被 RAG 检索。`);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : '存入真题库失败。');
+      setMdPreviewModal((prev) => (prev ? { ...prev, saving: false } : null));
+    }
+  };
+
+  const handleExportMdPreview = async () => {
+    if (!mdPreviewModal) return;
+    const fileName = sanitizeExportFilename(mdPreviewModal.title || 'cropped-problem', '.md');
+    await exportFile({
+      content: mdPreviewModal.markdown,
+      fileName,
+      mimeType: 'text/markdown;charset=utf-8',
+      shareTitle: mdPreviewModal.title
+    });
   };
 
   const totalSelectedCount = stagedCrops.length + activeBoxes.length;
@@ -1568,6 +1683,24 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
 
                           <button
                             type="button"
+                            data-ocr-to-md-btn="true"
+                            disabled={Boolean(ocrLoadingId)}
+                            onClick={() =>
+                              void handleOcrToMarkdown(
+                                entry.id,
+                                entry.isStaged,
+                                entry.label,
+                                entry.idx
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-canvas px-2 py-1 text-[11px] font-semibold text-ink/85 transition-colors hover:border-accent/45 hover:text-accent disabled:opacity-50"
+                          >
+                            <FileText className="h-3 w-3 text-accent" />
+                            <span>识别为 Markdown 并入库</span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() =>
                               setExpandedTextIds((prev) => ({
                                 ...prev,
@@ -1654,6 +1787,121 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
           </div>
         </div>
       </footer>
+
+      {mdPreviewModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="预览并保存识别的 Markdown"
+          data-ocr-md-modal="true"
+          className="sc-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-[1px] sm:p-5"
+          onClick={() => !mdPreviewModal.saving && setMdPreviewModal(null)}
+        >
+          <div
+            className="sc-modal-panel flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-ink/15 bg-canvas text-ink shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-ink/10 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <FileText className="h-4 w-4 text-accent" />
+                <h3 className="text-sm font-bold text-ink">
+                  识别为 Markdown 并入库
+                </h3>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭 Markdown 预览"
+                disabled={mdPreviewModal.saving}
+                onClick={() => setMdPreviewModal(null)}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <input
+                  type="text"
+                  value={mdPreviewModal.title}
+                  onChange={(e) =>
+                    setMdPreviewModal({ ...mdPreviewModal, title: e.target.value })
+                  }
+                  placeholder="文档标题"
+                  className="rounded-xl border border-ink/15 bg-surface/65 px-3 py-1.5 text-xs text-ink focus:border-accent focus:outline-none sm:col-span-2"
+                />
+                <select
+                  value={mdPreviewModal.subject}
+                  onChange={(e) =>
+                    setMdPreviewModal({
+                      ...mdPreviewModal,
+                      subject: e.target.value as SubjectType
+                    })
+                  }
+                  className="rounded-xl border border-ink/15 bg-surface/65 px-3 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
+                >
+                  <option value="calculus">高等数学</option>
+                  <option value="linalg">线性代数</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="space-y-1">
+                  <span className="text-[11px] font-medium text-muted">
+                    Markdown 源码（可手动微调公式）
+                  </span>
+                  <textarea
+                    rows={10}
+                    value={mdPreviewModal.markdown}
+                    onChange={(e) =>
+                      setMdPreviewModal({
+                        ...mdPreviewModal,
+                        markdown: e.target.value
+                      })
+                    }
+                    className="w-full rounded-xl border border-ink/15 bg-surface/65 p-2.5 font-mono text-xs leading-relaxed text-ink focus:border-accent focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="text-[11px] font-medium text-muted">
+                    公式实时预览
+                  </span>
+                  <div className="h-[234px] overflow-y-auto rounded-xl border border-ink/10 bg-surface/40 p-3">
+                    <MathMarkdown
+                      content={mdPreviewModal.markdown}
+                      className="text-xs leading-7 text-ink"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-ink/10 px-4 py-3">
+              <button
+                type="button"
+                onClick={() => void handleExportMdPreview()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-ink/15 bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-canvas"
+              >
+                <Download className="h-3.5 w-3.5 text-accent" />
+                <span>导出 .md</span>
+              </button>
+              <button
+                type="button"
+                disabled={mdPreviewModal.saving || !mdPreviewModal.markdown.trim()}
+                onClick={() => void handleSaveMdPreviewToRag()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-accent-hover disabled:opacity-50"
+              >
+                {mdPreviewModal.saving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                <span>直接存入真题库</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

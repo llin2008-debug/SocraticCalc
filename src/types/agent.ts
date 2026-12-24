@@ -107,12 +107,24 @@ export interface CanvasArtifactMeta {
   isOfficialDemo?: boolean;
 }
 
+export interface MathVerifySamplePointMeta {
+  x?: number;
+  actual?: number;
+  expected?: number;
+  error?: number;
+  label?: string;
+}
+
 /** 仅持久化轻量数学数值验算元数据 */
 export interface MathVerificationMeta {
   verified: boolean;
   mode: string;
   validPoints?: number;
   maxError?: number;
+  computedValue?: number;
+  expectedValue?: number;
+  summary?: string;
+  samples?: MathVerifySamplePointMeta[];
 }
 
 export interface AgentToolTraceEntry {
@@ -135,6 +147,7 @@ export interface AgentToolTraceEntry {
 
 export interface AgentRunResult {
   content: string;
+  reasoning?: string;
   toolTrace: AgentToolTraceEntry[];
   toolsDegraded?: boolean;
   compacted?: boolean;

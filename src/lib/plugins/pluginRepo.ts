@@ -55,6 +55,10 @@ export const BUILTIN_GEM_IDS = {
   EXAM_SPRINT: 'builtin-gem-exam-sprint'
 } as const;
 
+export function isFastTrackGemId(id?: string | null): boolean {
+  return id === BUILTIN_GEM_IDS.EXAM_SPRINT;
+}
+
 export const RETIRED_BUILTIN_WIDGET_IDS = new Set<string>([
   'builtin-widget-matrix-rref'
 ]);
@@ -105,18 +109,18 @@ export const BUILTIN_GEM_PLUGINS: ReadonlyArray<GemPlugin> = [
   {
     id: BUILTIN_GEM_IDS.EXAM_SPRINT,
     type: 'gem',
-    name: '考前速通提炼',
-    description: '先拆题型 + 三步框架 + 考场坑点，关键变形留空由你补全（严守防剧透）',
-    version: '1.0.0',
+    name: '题型速通讲师',
+    description: '考前快速搞懂一类题型的通用解法：识别特征 + 步骤模板 + 1 道典型母题完整示范 + 高频易错坑',
+    version: '2.0.0',
     author: 'SocraticCalc 官方',
     enabled: true,
     builtin: true,
-    updatedAt: '2026-12-18T00:00:00.000Z',
+    updatedAt: '2026-12-24T00:00:00.000Z',
     config: {
       badge: '速通',
       suggestedSubject: 'all',
       strategyPrompt:
-        '仅当用户提交具体题目或要求复习解题步骤时，采用考前高效复盘框架，但绝对不可直接吐出最终答案或完整数值推导：1) 首轮先输出「① 题型归类 → ② 三步解题框架（每步仅写动作名称与公式骨架，具体核心变形/数值/原函数留空） → ③ 1~2 个考场高频易错坑点」；2) 紧接着只追问框架第 1 步的留空处让学生作答，后续逐轮把关直到全部收尾检查通过。若用户在询问纯概念、定理对比或请求可视化演示，服从直接讲透原则，自然收尾，不强行追问。'
+        '你当前处于「题型速通讲师」模式（定位：考前快速搞懂一类题型的通用解法）。针对题型、方法类提问，不要反复反问，请一次性按「① 题型识别特征 → ② 通用解题步骤模板 → ③ 1 道典型母题完整示范 → ④ 高频易错坑」结构清晰讲透并自然收尾；公式与矩阵严格使用 $...$ 与 $$...$$。'
     }
   }
 ];

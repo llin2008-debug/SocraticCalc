@@ -3,6 +3,11 @@ import type {
   LlmToolChoice,
   LlmToolDefinition
 } from '../types/agent';
+import {
+  getApiReasoningEffort,
+  splitThinkBlocks,
+  type ReasoningEffort
+} from '../lib/llm/reasoning';
 import type { ModelConfig } from '../types/settings';
 import { getApiEndpoint, isCapacitorNative } from './apiEndpoint';
 
@@ -40,12 +45,15 @@ export interface LlmRequestOptions {
   responseFormat?: { type: 'text' | 'json_object' };
   tools?: LlmToolDefinition[];
   toolChoice?: LlmToolChoice;
+  /** null 表示显式不传（探测/标题生成/400 降级重试）；undefined 时读取本地偏好 */
+  reasoningEffort?: ReasoningEffort | null;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
 
 export interface LlmStreamRequestOptions extends LlmRequestOptions {
   onDelta?: (delta: string, accumulated: string) => void;
+  onReasoningDelta?: (delta: string, accumulated: string) => void;
 }
 
 export interface LlmUsage {
@@ -56,6 +64,7 @@ export interface LlmUsage {
 
 export interface LlmResponse {
   content: string;
+  reasoning?: string;
   model: string;
   usage?: LlmUsage;
   isDemo?: boolean;
@@ -119,10 +128,14 @@ interface RawOpenAIChoice {
   finish_reason?: unknown;
   message?: {
     content?: unknown;
+    reasoning_content?: unknown;
+    reasoning?: unknown;
     tool_calls?: unknown;
   };
   delta?: {
     content?: unknown;
+    reasoning_content?: unknown;
+    reasoning?: unknown;
     tool_calls?: unknown;
   };
 }
@@ -374,7 +387,10 @@ interface StreamingToolCallDraft {
 }
 
 interface SseLineState {
+  rawContent: string;
   accumulated: string;
+  externalReasoning: string;
+  accumulatedReasoning: string;
   resolvedModel: string;
   hasChoices: boolean;
   usage?: LlmUsage;
@@ -443,7 +459,8 @@ function consumeSingleSseLine(
   state: SseLineState,
   apiKey: string | undefined,
   httpStatus: number,
-  onDelta?: (delta: string, accumulated: string) => void
+  onDelta?: (delta: string, accumulated: string) => void,
+  onReasoningDelta?: (delta: string, accumulated: string) => void
 ): void {
   const line = rawLine.replace(/\r$/, '').trimStart();
   if (!line || line.startsWith(':')) {
@@ -501,9 +518,42 @@ function consumeSingleSseLine(
         ? firstChoice.delta.content
         : firstChoice?.message?.content;
     const deltaText = extractTextContent(rawDelta);
-    if (deltaText.length > 0) {
-      state.accumulated += deltaText;
-      onDelta?.(deltaText, state.accumulated);
+
+    const rawReasoningDelta =
+      firstChoice?.delta !== undefined
+        ? firstChoice.delta.reasoning_content ?? firstChoice.delta.reasoning
+        : firstChoice?.message?.reasoning_content ?? firstChoice?.message?.reasoning;
+    const reasoningDeltaText = extractTextContent(rawReasoningDelta);
+
+    if (deltaText.length > 0 || reasoningDeltaText.length > 0) {
+      if (deltaText.length > 0) {
+        state.rawContent += deltaText;
+      }
+      if (reasoningDeltaText.length > 0) {
+        state.externalReasoning += reasoningDeltaText;
+      }
+
+      const split = splitThinkBlocks(state.rawContent, state.externalReasoning);
+      if (split.reasoning !== state.accumulatedReasoning) {
+        const nextR = split.reasoning;
+        const rDelta = nextR.startsWith(state.accumulatedReasoning)
+          ? nextR.slice(state.accumulatedReasoning.length)
+          : nextR;
+        state.accumulatedReasoning = nextR;
+        if (rDelta.length > 0) {
+          onReasoningDelta?.(rDelta, state.accumulatedReasoning);
+        }
+      }
+      if (split.content !== state.accumulated) {
+        const nextC = split.content;
+        const cDelta = nextC.startsWith(state.accumulated)
+          ? nextC.slice(state.accumulated.length)
+          : nextC;
+        state.accumulated = nextC;
+        if (cDelta.length > 0) {
+          onDelta?.(cDelta, state.accumulated);
+        }
+      }
     }
 
     if (firstChoice?.delta?.tool_calls !== undefined) {
@@ -738,6 +788,7 @@ export async function sendChatCompletion(
   let rawText: string;
 
   const hasTools = Array.isArray(options.tools) && options.tools.length > 0;
+  const effectiveReasoningEffort = getApiReasoningEffort(options.reasoningEffort);
   const endpoint = getApiEndpoint('/api/chat');
   try {
     response = await fetch(endpoint, {
@@ -755,6 +806,9 @@ export async function sendChatCompletion(
         max_tokens: options.maxTokens,
         top_p: options.topP,
         response_format: options.responseFormat,
+        ...(effectiveReasoningEffort
+          ? { reasoning_effort: effectiveReasoningEffort }
+          : {}),
         ...(hasTools ? { tools: options.tools } : {}),
         ...(hasTools && options.toolChoice !== undefined
           ? { tool_choice: options.toolChoice }
@@ -787,6 +841,12 @@ export async function sendChatCompletion(
     parsed = rawText ? JSON.parse(rawText) : {};
   } catch {
     if (!response.ok) {
+      if (response.status === 400 && effectiveReasoningEffort) {
+        return sendChatCompletion(config, messages, {
+          ...options,
+          reasoningEffort: null
+        });
+      }
       if (hasTools && isToolsUnsupportedStatus(response.status)) {
         const retryRes = await sendChatCompletion(config, messages, {
           ...options,
@@ -805,6 +865,12 @@ export async function sendChatCompletion(
   }
 
   if (!response.ok) {
+    if (response.status === 400 && effectiveReasoningEffort) {
+      return sendChatCompletion(config, messages, {
+        ...options,
+        reasoningEffort: null
+      });
+    }
     if (hasTools && isToolsUnsupportedStatus(response.status)) {
       const retryRes = await sendChatCompletion(config, messages, {
         ...options,
@@ -822,9 +888,15 @@ export async function sendChatCompletion(
   const hasChoices =
     Array.isArray(openAiBody.choices) && openAiBody.choices.length > 0;
   const firstChoice = hasChoices ? openAiBody.choices?.[0] : undefined;
-  const content = firstChoice
+  const rawContent = firstChoice
     ? extractTextContent(firstChoice.message?.content)
     : '';
+  const rawReasoning = firstChoice
+    ? extractTextContent(
+        firstChoice.message?.reasoning_content ?? firstChoice.message?.reasoning
+      )
+    : '';
+  const split = splitThinkBlocks(rawContent, rawReasoning);
   const toolCalls = firstChoice
     ? parseNonStreamToolCalls(firstChoice.message?.tool_calls)
     : [];
@@ -834,7 +906,8 @@ export async function sendChatCompletion(
       : undefined;
 
   return {
-    content,
+    content: split.content,
+    ...(split.reasoning ? { reasoning: split.reasoning } : {}),
     model: openAiBody.model || trimmedModel,
     hasChoices,
     usage: parseUsageFromRaw(openAiBody.usage),
@@ -879,7 +952,10 @@ export async function sendChatCompletionStream(
   );
 
   const state: SseLineState = {
+    rawContent: '',
     accumulated: '',
+    externalReasoning: '',
+    accumulatedReasoning: '',
     resolvedModel: trimmedModel,
     hasChoices: false,
     done: false,
@@ -887,6 +963,7 @@ export async function sendChatCompletionStream(
   };
 
   const hasTools = Array.isArray(options.tools) && options.tools.length > 0;
+  const effectiveReasoningEffort = getApiReasoningEffort(options.reasoningEffort);
   const endpoint = getApiEndpoint('/api/chat');
   try {
     const response = await fetch(endpoint, {
@@ -906,6 +983,9 @@ export async function sendChatCompletionStream(
         top_p: options.topP,
         stream: true,
         response_format: options.responseFormat,
+        ...(effectiveReasoningEffort
+          ? { reasoning_effort: effectiveReasoningEffort }
+          : {}),
         ...(hasTools ? { tools: options.tools } : {}),
         ...(hasTools && options.toolChoice !== undefined
           ? { tool_choice: options.toolChoice }
@@ -917,6 +997,13 @@ export async function sendChatCompletionStream(
     touch();
 
     if (!response.ok) {
+      if (response.status === 400 && effectiveReasoningEffort) {
+        cleanup();
+        return sendChatCompletionStream(config, messages, {
+          ...options,
+          reasoningEffort: null
+        });
+      }
       if (hasTools && isToolsUnsupportedStatus(response.status)) {
         cleanup();
         const retryRes = await sendChatCompletionStream(config, messages, {
@@ -953,13 +1040,17 @@ export async function sendChatCompletionStream(
             state,
             config.apiKey,
             response.status,
-            options.onDelta
+            options.onDelta,
+            options.onReasoningDelta
           );
           if (state.done) break;
         }
         const streamedTools = finalizeStreamingToolCalls(state);
         return {
           content: state.accumulated,
+          ...(state.accumulatedReasoning
+            ? { reasoning: state.accumulatedReasoning }
+            : {}),
           model: state.resolvedModel,
           hasChoices: state.hasChoices,
           usage: state.usage,
@@ -984,9 +1075,15 @@ export async function sendChatCompletionStream(
       const hasChoices =
         Array.isArray(openAiBody.choices) && openAiBody.choices.length > 0;
       const firstChoice = hasChoices ? openAiBody.choices?.[0] : undefined;
-      const content = firstChoice
+      const rawContent = firstChoice
         ? extractTextContent(firstChoice.message?.content)
         : '';
+      const rawReasoning = firstChoice
+        ? extractTextContent(
+            firstChoice.message?.reasoning_content ?? firstChoice.message?.reasoning
+          )
+        : '';
+      const split = splitThinkBlocks(rawContent, rawReasoning);
       const toolCalls = firstChoice
         ? parseNonStreamToolCalls(firstChoice.message?.tool_calls)
         : [];
@@ -995,12 +1092,16 @@ export async function sendChatCompletionStream(
           ? firstChoice.finish_reason
           : undefined;
 
-      if (content.length > 0) {
-        options.onDelta?.(content, content);
+      if (split.reasoning.length > 0) {
+        options.onReasoningDelta?.(split.reasoning, split.reasoning);
+      }
+      if (split.content.length > 0) {
+        options.onDelta?.(split.content, split.content);
       }
 
       return {
-        content,
+        content: split.content,
+        ...(split.reasoning ? { reasoning: split.reasoning } : {}),
         model: openAiBody.model || trimmedModel,
         hasChoices,
         usage: parseUsageFromRaw(openAiBody.usage),
@@ -1032,7 +1133,8 @@ export async function sendChatCompletionStream(
               state,
               config.apiKey,
               response.status,
-              options.onDelta
+              options.onDelta,
+              options.onReasoningDelta
             );
             if (state.done) break;
             newlineIdx = lineBuffer.indexOf('\n');
@@ -1050,7 +1152,8 @@ export async function sendChatCompletionStream(
               state,
               config.apiKey,
               response.status,
-              options.onDelta
+              options.onDelta,
+              options.onReasoningDelta
             );
             if (state.done) break;
           }
@@ -1066,6 +1169,9 @@ export async function sendChatCompletionStream(
     const finalToolCalls = finalizeStreamingToolCalls(state);
     return {
       content: state.accumulated,
+      ...(state.accumulatedReasoning
+        ? { reasoning: state.accumulatedReasoning }
+        : {}),
       model: state.resolvedModel,
       hasChoices: state.hasChoices,
       usage: state.usage,
@@ -1127,6 +1233,7 @@ export async function testModelConnection(
       {
         temperature: 0,
         maxTokens: 128,
+        reasoningEffort: null,
         timeoutMs: options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS,
         signal: options.signal
       }

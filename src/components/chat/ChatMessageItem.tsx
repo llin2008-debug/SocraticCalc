@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
+  AlertCircle,
   BookMarked,
   BookmarkCheck,
   BookmarkPlus,
+  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -12,14 +14,20 @@ import {
   Lightbulb,
   Loader2,
   Pencil,
+  Play,
   RotateCcw,
   StepForward,
+  Unlock,
   ZoomIn
 } from 'lucide-react';
 import { stripReadyForQuizTag } from '../../lib/prompts/socratic';
 import { useAssetObjectUrl } from '../../lib/db/assets';
 import { RETIRED_BUILTIN_WIDGET_IDS } from '../../lib/plugins/pluginRepo';
-import type { AgentToolTraceEntry, CanvasArtifactMeta } from '../../types/agent';
+import type {
+  AgentToolTraceEntry,
+  CanvasArtifactMeta,
+  MathVerifySamplePointMeta
+} from '../../types/agent';
 import type { WidgetPlugin } from '../../types/plugin';
 import { MathMarkdown } from '../common/MathMarkdown';
 import { CanvasInlineCard } from '../widgets/CanvasInlineCard';
@@ -30,6 +38,13 @@ import type { StoredChatMessage, StoredRagCitation } from './chatStorage';
 export interface MathVerificationBadgeMeta {
   verified: boolean;
   tooltip: string;
+  mode: string;
+  validPoints?: number;
+  maxError?: number;
+  computedValue?: number;
+  expectedValue?: number;
+  summary?: string;
+  samples?: MathVerifySamplePointMeta[];
 }
 
 /**
@@ -60,7 +75,17 @@ export function getMathVerificationBadgeMeta(
         ? `${mode} · maxError ${maxError.toExponential(1)}`
         : entry.summary || mode;
 
-    return { verified, tooltip };
+    return {
+      verified,
+      tooltip,
+      mode,
+      validPoints: meta?.validPoints,
+      maxError: meta?.maxError,
+      computedValue: meta?.computedValue,
+      expectedValue: meta?.expectedValue,
+      summary: meta?.summary || entry.summary,
+      samples: meta?.samples
+    };
   }
 
   return null;
@@ -182,6 +207,8 @@ export interface ChatMessageItemProps {
   quizReady: boolean;
   isQuizGenerating: boolean;
   isQuizTriggerDisabled: boolean;
+  canUnlockFullSolution?: boolean;
+  isActionDisabled?: boolean;
   flashcardEnabled?: boolean;
   demoMode?: boolean;
   enabledWidgets?: WidgetPlugin[];
@@ -197,6 +224,8 @@ export interface ChatMessageItemProps {
   onManualCollectMessage: (msg: StoredChatMessage) => void;
   onCreateFlashcard?: (msg: StoredChatMessage) => void;
   onRegenerateAssistantMessage?: (msg: StoredChatMessage) => void;
+  onContinueInterruptedMessage?: (msg: StoredChatMessage) => void;
+  onUnlockFullSolution?: () => void;
   onStartEditUserMessage?: (msg: StoredChatMessage) => void;
   onChangeEditingDraft?: (value: string) => void;
   onCancelEditUserMessage?: () => void;
@@ -221,6 +250,8 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     quizReady,
     isQuizGenerating,
     isQuizTriggerDisabled,
+    canUnlockFullSolution = false,
+    isActionDisabled = false,
     flashcardEnabled = false,
     demoMode = false,
     enabledWidgets = [],
@@ -236,6 +267,8 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     onManualCollectMessage,
     onCreateFlashcard,
     onRegenerateAssistantMessage,
+    onContinueInterruptedMessage,
+    onUnlockFullSolution,
     onStartEditUserMessage,
     onChangeEditingDraft,
     onCancelEditUserMessage,
@@ -246,6 +279,8 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     onConfirmPluginInstall,
     onDismissPluginInstall
   }) => {
+    const [reasoningOpen, setReasoningOpen] = useState(false);
+    const [verifyDetailsOpen, setVerifyDetailsOpen] = useState(false);
     const resolvedImageUrl = useAssetObjectUrl(
       msg.role === 'user' ? msg.assetId : undefined,
       msg.role === 'user' ? msg.imageDataUrl : undefined
@@ -257,14 +292,18 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
           ? '请求强提示'
           : msg.actionType === 'SHOW_STEP'
             ? '查看当前步解析'
-            : null;
+            : msg.actionType === 'UNLOCK_FULL_SOLUTION'
+              ? '已思考过 · 解锁完整解析'
+              : null;
 
       const fallbackActionDesc =
         msg.actionType === 'STRONG_HINT'
           ? '这步有点卡住了，请给我当前步骤的方法名与起手提示。'
           : msg.actionType === 'SHOW_STEP'
             ? '请仅演示当前卡住的这一小步，下一步交给我自己来算。'
-            : '';
+            : msg.actionType === 'UNLOCK_FULL_SOLUTION'
+              ? '我已独立思考过，现在请直接给出这道题的完整推导过程与最终答案。'
+              : '';
 
       const canSubmitEdit =
         Boolean(editingDraft.trim()) || Boolean(resolvedImageUrl || msg.assetId || msg.imageDataUrl);
@@ -508,21 +547,40 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                 </span>
               )}
               {verifyBadge && (
-                <span
+                <button
+                  type="button"
                   data-math-verify-badge={verifyBadge.verified ? 'verified' : 'mismatch'}
-                  title={verifyBadge.tooltip}
-                  className={
+                  aria-expanded={verifyDetailsOpen}
+                  title="点击展开数值验算抽样明细"
+                  onClick={() => setVerifyDetailsOpen((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset transition-colors ${
                     verifyBadge.verified
-                      ? 'rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-500/25 dark:text-emerald-300'
-                      : 'rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300'
-                  }
+                      ? 'bg-emerald-500/15 text-emerald-700 ring-emerald-500/25 hover:bg-emerald-500/25 dark:text-emerald-300'
+                      : 'bg-amber-500/15 text-amber-800 ring-amber-500/25 hover:bg-amber-500/25 dark:text-amber-300'
+                  }`}
                 >
-                  {verifyBadge.verified ? '数值抽点验算通过' : '数值验算发现偏差'}
+                  <span>
+                    {verifyBadge.verified ? '数值抽点验算通过' : '数值验算发现偏差'}
+                  </span>
+                  <ChevronDown
+                    className={`h-2.5 w-2.5 transition-transform duration-200 ${
+                      verifyDetailsOpen ? 'rotate-180' : 'rotate-0'
+                    }`}
+                  />
+                </button>
+              )}
+              {msg.fullSolutionUnlocked && (
+                <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                  完整解析已解锁
                 </span>
               )}
               {msg.stopped && (
                 <span className="rounded-md bg-ink/10 px-1.5 py-0.5 text-[10px] font-medium text-muted">
-                  已停止生成
+                  {msg.interrupted === 'timeout'
+                    ? '响应超时已保留'
+                    : msg.interrupted === 'network'
+                      ? '网络中断已保留'
+                      : '已停止生成'}
                 </span>
               )}
             </div>
@@ -533,7 +591,144 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
             )}
           </div>
 
+          {verifyBadge && (
+            <div
+              className="sc-collapse mb-2"
+              data-open={verifyDetailsOpen ? 'true' : 'false'}
+              aria-hidden={!verifyDetailsOpen}
+            >
+              <div className="sc-collapse-inner">
+                <div
+                  data-math-verify-details="true"
+                  className="rounded-xl border border-ink/10 bg-canvas/85 p-2.5 text-[11px] text-ink/85"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono text-[10px] text-muted">
+                    <span>模式：{verifyBadge.mode}</span>
+                    {typeof verifyBadge.validPoints === 'number' && (
+                      <span>有效点：{verifyBadge.validPoints}</span>
+                    )}
+                    {typeof verifyBadge.maxError === 'number' &&
+                      Number.isFinite(verifyBadge.maxError) && (
+                        <span>最大误差：{verifyBadge.maxError.toExponential(2)}</span>
+                      )}
+                  </div>
+                  {verifyBadge.summary && (
+                    <p className="mt-1 text-[11px] leading-relaxed text-ink/80">
+                      {verifyBadge.summary}
+                    </p>
+                  )}
+                  {verifyBadge.samples && verifyBadge.samples.length > 0 && (
+                    <div className="mt-2 overflow-x-auto">
+                      <table className="w-full min-w-[240px] border-collapse font-mono text-[10px]">
+                        <thead>
+                          <tr className="border-b border-ink/10 text-left text-muted">
+                            <th className="py-1 pr-2 font-medium">点/项</th>
+                            <th className="py-1 pr-2 font-medium">计算值</th>
+                            <th className="py-1 pr-2 font-medium">期望值</th>
+                            <th className="py-1 font-medium">误差</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-ink/5">
+                          {verifyBadge.samples.map((s, idx) => (
+                            <tr key={idx}>
+                              <td className="py-1 pr-2 text-muted">
+                                {s.label ?? (typeof s.x === 'number' ? `x=${s.x}` : `#${idx + 1}`)}
+                              </td>
+                              <td className="py-1 pr-2">{s.actual ?? '-'}</td>
+                              <td className="py-1 pr-2">{s.expected ?? '-'}</td>
+                              <td className="py-1">
+                                {typeof s.error === 'number'
+                                  ? s.error.toExponential(1)
+                                  : '-'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {msg.reasoning && msg.reasoning.trim().length > 0 && (
+            <div data-reasoning-panel="true" className="mb-2.5">
+              <button
+                type="button"
+                data-reasoning-toggle="true"
+                aria-expanded={reasoningOpen}
+                onClick={() => setReasoningOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-ink/10 bg-canvas/80 px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:border-accent/35 hover:text-ink"
+              >
+                <Brain className="h-3.5 w-3.5 shrink-0 text-accent" />
+                <span>思考过程（默认折叠防剧透）</span>
+                <ChevronDown
+                  className={`h-3 w-3 shrink-0 transition-transform duration-200 ${
+                    reasoningOpen ? 'rotate-180' : 'rotate-0'
+                  }`}
+                />
+              </button>
+              <div
+                className="sc-collapse"
+                data-open={reasoningOpen ? 'true' : 'false'}
+                aria-hidden={!reasoningOpen}
+              >
+                <div className="sc-collapse-inner">
+                  <div className="mt-1.5 max-h-60 overflow-y-auto whitespace-pre-wrap rounded-xl border border-ink/10 bg-canvas/75 px-3 py-2 text-[11px] leading-relaxed text-muted">
+                    {msg.reasoning}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           <MathMarkdown content={stripped.cleanContent} />
+
+          {(msg.stopped || msg.interrupted) && (
+            <div
+              data-stream-interrupted-bar="true"
+              className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200"
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="truncate">
+                  {msg.interruptedMessage ||
+                    (msg.interrupted === 'timeout'
+                      ? '网络响应超时，已保留当前输出内容。'
+                      : msg.interrupted === 'network'
+                        ? '连接意外中断，已保留当前输出内容。'
+                        : '生成已暂停，已保留当前输出内容。')}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {onContinueInterruptedMessage && (
+                  <button
+                    type="button"
+                    data-continue-stream-btn="true"
+                    disabled={isActionDisabled}
+                    onClick={() => onContinueInterruptedMessage(msg)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-45"
+                  >
+                    <Play className="h-3 w-3" />
+                    <span>继续生成</span>
+                  </button>
+                )}
+                {isLastAssistantMessage && onRegenerateAssistantMessage && (
+                  <button
+                    type="button"
+                    data-retry-interrupted-btn="true"
+                    disabled={isRegenerateDisabled}
+                    onClick={() => onRegenerateAssistantMessage(msg)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-500/35 bg-canvas px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-500/15 disabled:opacity-45 dark:text-amber-200"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>重试</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {isCompleted && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300">
@@ -568,6 +763,20 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
           )}
 
           <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-ink/10 pt-2">
+            {canUnlockFullSolution && onUnlockFullSolution && (
+              <button
+                type="button"
+                data-unlock-full-solution-btn="true"
+                disabled={isActionDisabled}
+                onClick={() => onUnlockFullSolution()}
+                title="确认已独立思考，立即查看本题完整推导过程与最终答案"
+                className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-canvas px-2 py-1 text-[11px] font-medium text-ink/80 transition-colors hover:border-accent/40 hover:bg-accent-soft/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Unlock className="h-3 w-3 shrink-0" />
+                <span>我已思考过，查看完整解析</span>
+              </button>
+            )}
+
             {isLastAssistantMessage && onRegenerateAssistantMessage && (
               <button
                 type="button"

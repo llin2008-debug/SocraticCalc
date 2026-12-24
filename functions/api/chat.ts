@@ -56,6 +56,7 @@ interface ChatProxyRequestBody {
   response_format?: unknown;
   tools?: unknown;
   tool_choice?: unknown;
+  reasoning_effort?: unknown;
 }
 
 class PayloadTooLargeError extends Error {
@@ -396,6 +397,13 @@ export async function onRequestPost(context: CfPagesContext): Promise<Response> 
   }
   if (body.tool_choice !== undefined) {
     upstreamPayload.tool_choice = body.tool_choice;
+  }
+  if (
+    body.reasoning_effort === 'low' ||
+    body.reasoning_effort === 'medium' ||
+    body.reasoning_effort === 'high'
+  ) {
+    upstreamPayload.reasoning_effort = body.reasoning_effort;
   }
 
   const headers: Record<string, string> = {

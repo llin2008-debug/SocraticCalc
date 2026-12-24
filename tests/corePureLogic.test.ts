@@ -24,6 +24,15 @@ import {
   type EmptySessionLike
 } from '../src/lib/session/emptySession.ts';
 import { migrateLegacyThemeId } from '../src/lib/theme/appearanceStorage.ts';
+import { normalizeMathQuerySynonyms } from '../src/lib/search/cnMathTerms.ts';
+import { splitThinkBlocks } from '../src/lib/llm/reasoning.ts';
+import { verifyMathNumerically } from '../src/lib/agent/mathVerifier.ts';
+import {
+  formatAiProblemsToMarkdown,
+  parseAiExamChunkJson,
+  splitExamTextIntoSegments,
+  chunkExamWithAiOrFallback
+} from '../src/lib/rag/aiExamChunker.ts';
 import type { MistakeItem } from '../src/types/mistake';
 
 describe('chunker subject guards and operator extraction', () => {
@@ -367,5 +376,150 @@ describe('migrateLegacyThemeId', () => {
     assert.equal(migrateLegacyThemeId('unknown-theme', 'light'), 'parchment-light');
     assert.equal(migrateLegacyThemeId('custom-theme-bamboo-ink'), 'custom-theme-bamboo-ink');
     assert.equal(migrateLegacyThemeId('my-bundle:theme'), 'my-bundle:theme');
+  });
+});
+
+describe('RAG synonym normalization (Batch 2)', () => {
+  it('normalizes common typos and synonyms while leaving non-math chat untouched', () => {
+    const r1 = normalizeMathQuerySynonyms('分布积分怎么做？');
+    assert.ok(r1.normalizedQuery.includes('分部积分'));
+    assert.ok(!r1.normalizedQuery.includes('分布积分'));
+    assert.ok(r1.appliedAliases.length > 0);
+
+    const r2 = normalizeMathQuerySynonyms('0比0 怎么用洛必达');
+    assert.ok(r2.normalizedQuery.includes('未定式'));
+    assert.ok(r2.normalizedQuery.includes('洛必达法则'));
+
+    const r3 = normalizeMathQuerySynonyms('求特征向量并相似对角化');
+    assert.ok(r3.normalizedQuery.includes('特征值'));
+
+    const r4 = normalizeMathQuerySynonyms('用麦克劳林展开求极限');
+    assert.ok(r4.normalizedQuery.includes('泰勒展开'));
+
+    const rPlain = normalizeMathQuerySynonyms('你好，直接给答案');
+    assert.equal(rPlain.normalizedQuery, '你好，直接给答案');
+    assert.deepEqual(rPlain.appliedAliases, []);
+  });
+});
+
+describe('reasoning splitThinkBlocks (Batch 2)', () => {
+  it('extracts closed, multiple, streaming unclosed and partial <think> tags cleanly', () => {
+    const closed = splitThinkBlocks('<think>先观察根号结构</think>\n第一步考虑换元。');
+    assert.equal(closed.reasoning, '先观察根号结构');
+    assert.equal(closed.content, '第一步考虑换元。');
+    assert.equal(closed.isThinking, false);
+
+    const multi = splitThinkBlocks('<think>A</think>正文1<THINK>B</THINK>正文2');
+    assert.equal(multi.reasoning, 'A\n\nB');
+    assert.equal(multi.content, '正文1正文2');
+
+    const unclosed = splitThinkBlocks('<think>正在推理中...');
+    assert.equal(unclosed.reasoning, '正在推理中...');
+    assert.equal(unclosed.content, '');
+    assert.equal(unclosed.isThinking, true);
+
+    const partialOpen = splitThinkBlocks('第一步提示\n<thi');
+    assert.equal(partialOpen.content, '第一步提示');
+    assert.equal(partialOpen.isThinking, false);
+
+    const merged = splitThinkBlocks('<think>内嵌</think>答案', '外部推理');
+    assert.equal(merged.reasoning, '外部推理\n\n内嵌');
+    assert.equal(merged.content, '答案');
+  });
+});
+
+describe('mathVerifier matrix_det (Batch 2)', () => {
+  it('verifies 2x2 and 3x3 determinants, LaTeX matrices and rejects invalid payloads', () => {
+    const det2 = verifyMathNumerically({
+      mode: 'matrix_det',
+      matrix: [
+        [1, 2],
+        [3, 4]
+      ],
+      expectedValue: -2
+    });
+    assert.equal(det2.ok, true);
+    assert.equal(det2.verified, true);
+    assert.equal(det2.computedValue, -2);
+    assert.ok(Array.isArray(det2.samples) && det2.samples.length === 1);
+
+    const det3Latex = verifyMathNumerically({
+      mode: 'matrix_det',
+      matrix: '\\begin{pmatrix} 2 & -1 & 0 \\\\ -1 & 2 & 0 \\\\ 0 & 0 & 3 \\end{pmatrix}',
+      expectedValue: 9
+    });
+    assert.equal(det3Latex.ok, true);
+    assert.equal(det3Latex.verified, true);
+    assert.equal(det3Latex.computedValue, 9);
+
+    const detMismatch = verifyMathNumerically({
+      mode: 'matrix_det',
+      matrix: '[[1, 2], [3, 4]]',
+      expectedValue: 5
+    });
+    assert.equal(detMismatch.ok, true);
+    assert.equal(detMismatch.verified, false);
+
+    const badDim = verifyMathNumerically({
+      mode: 'matrix_det',
+      matrix: [[1, 2, 3]],
+      expectedValue: 0
+    });
+    assert.equal(badDim.ok, false);
+
+    const injected = verifyMathNumerically({
+      mode: 'matrix_det',
+      matrix: [
+        ['process.exit(1)', 0],
+        [0, 1]
+      ],
+      expectedValue: 0
+    });
+    assert.equal(injected.ok, false);
+  });
+});
+
+describe('aiExamChunker JSON parsing and fallback (Batch 2)', () => {
+  it('parses fenced JSON, formats standard markdown, segments long text and falls back without key', async () => {
+    const raw = `<think>分析题型</think>
+\`\`\`json
+{
+  "problems": [
+    {
+      "title": "第1题 根式积分",
+      "questionText": "求 $\\\\int \\\\frac{dx}{x\\\\sqrt{x^2-1}}$。",
+      "knowledgePoints": ["不定积分", "三角换元"],
+      "difficulty": "中档",
+      "hintKeywords": ["倒代换", "绝对值"]
+    }
+  ]
+}
+\`\`\``;
+    const parsed = parseAiExamChunkJson(raw);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.problems.length, 1);
+      const md = formatAiProblemsToMarkdown('测试试卷', parsed.problems);
+      assert.ok(md.includes('# 测试试卷'));
+      assert.ok(md.includes('## 第1题 根式积分'));
+      assert.ok(md.includes('难度:中档'));
+      assert.ok(md.includes('倒代换'));
+    }
+
+    const bad = parseAiExamChunkJson('not json at all');
+    assert.equal(bad.ok, false);
+
+    const longText = Array.from({ length: 80 }, (_, i) => `## 题目 ${i + 1}\n内容长度凑足测试文本 ${'数学'.repeat(25)}`).join('\n\n');
+    const segs = splitExamTextIntoSegments(longText, 3000);
+    assert.ok(segs.length >= 2);
+
+    const fallback = await chunkExamWithAiOrFallback({
+      fileName: 'demo.md',
+      rawContent: '# 样卷\n\n## 第1题\n求 $\\int x dx$',
+      subjectMode: 'calculus',
+      modelConfig: { baseUrl: '', apiKey: '', model: '', demoMode: true }
+    });
+    assert.equal(fallback.usedAi, false);
+    assert.ok(fallback.markdown.includes('# 样卷'));
   });
 });

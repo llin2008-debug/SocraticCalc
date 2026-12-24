@@ -231,11 +231,11 @@ export function useChatSessions(storageRevision = 0): UseChatSessionsResult {
     setSessions((prev) => {
       const remaining = prev.filter((session) => session.id !== deletedId);
       if (remaining.length === 0) {
-        const replacement = createChatSession();
-        sessionsRef.current = [replacement];
-        activeSessionIdRef.current = replacement.id;
-        setActiveSessionId(replacement.id);
-        return [replacement];
+        sessionsRef.current = [];
+        activeSessionIdRef.current = '';
+        setActiveSessionId('');
+        void saveChatSessionsAsync([], '');
+        return [];
       }
       if (currentActiveId === deletedId) {
         const sorted = [...remaining].sort(

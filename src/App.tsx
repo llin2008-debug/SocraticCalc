@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOpen,
   Brain,
+  Home,
   Layers,
   Library,
   Loader2,
@@ -16,6 +17,7 @@ import {
   ChatWorkspace,
   type ChatWorkspaceControlHandle
 } from './components/chat/ChatWorkspace';
+import { AgentHomeView } from './components/home/AgentHomeView';
 import type { MathSymbolGroup } from './components/chat/MathSymbolBar';
 import {
   AppSidebar,
@@ -38,7 +40,7 @@ import {
   ensureDemoExamSet,
   listExamSetsWithStats
 } from './lib/db/examSetRepo';
-import { ensureDemoFlashcards } from './lib/plugins/flashcardService';
+import { ensureDemoFlashcards, listDueFlashcards } from './lib/plugins/flashcardService';
 import { ensureDemoMemories } from './lib/db/memoryRepo';
 import {
   loadSearchConfig,
@@ -102,16 +104,68 @@ const LazySettingsModal = React.lazy(() =>
 );
 
 const BASE_TABS: AppSidebarNavItem[] = [
-  { id: 'chat', label: '对话', shortLabel: '对话', icon: MessageSquare },
-  { id: 'notebook', label: '错题本', shortLabel: '错题本', icon: BookOpen },
-  { id: 'rag', label: '真题库', shortLabel: '真题库', icon: Library },
-  { id: 'flashcards', label: '抽认卡', shortLabel: '抽认卡', icon: Layers },
-  { id: 'memory', label: '长期记忆', shortLabel: '记忆', icon: Brain },
-  { id: 'studio', label: '创造工坊', shortLabel: '工坊', icon: Wand2 }
+  {
+    id: 'home',
+    label: '今日主页',
+    shortLabel: '主页',
+    icon: Home,
+    group: 'primary',
+    description: '个人学习简报、到期热身卡片与 Gem 快捷启动'
+  },
+  {
+    id: 'chat',
+    label: '对话',
+    shortLabel: '对话',
+    icon: MessageSquare,
+    group: 'primary',
+    description: '苏格拉底防剧透解题、题型速通与分屏 Canvas'
+  },
+  {
+    id: 'notebook',
+    label: '错题本',
+    shortLabel: '错题本',
+    icon: BookOpen,
+    group: 'primary',
+    description: '错题归档、筛选复盘与三档题量 HTML 学案导出'
+  },
+  {
+    id: 'rag',
+    label: '真题库',
+    shortLabel: '真题库',
+    icon: Library,
+    group: 'primary',
+    description: '整卷 PDF 框选切题、Markdown 题库与伪向量检索'
+  },
+  {
+    id: 'flashcards',
+    label: '抽认卡',
+    shortLabel: '抽认卡',
+    icon: Layers,
+    group: 'secondary',
+    description: 'SM-2 间隔重复背记核心公式与易错陷阱'
+  },
+  {
+    id: 'memory',
+    label: '长期记忆',
+    shortLabel: '记忆',
+    icon: Brain,
+    group: 'secondary',
+    description: '管理学习偏好、高频薄弱点与掌握里程碑'
+  },
+  {
+    id: 'studio',
+    label: '创造工坊',
+    shortLabel: '工坊',
+    icon: Wand2,
+    group: 'secondary',
+    description: '定制助教 Gem、Skill、符号包、主题与交互组件'
+  }
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<AppSidebarTabId>('chat');
+  const [activeTab, setActiveTab] = useState<AppSidebarTabId>('home');
+  const [dueFlashcardCount, setDueFlashcardCount] = useState(0);
+  const [pendingCropPdfFile, setPendingCropPdfFile] = useState<File | null>(null);
   const [studioSubTab, setStudioSubTab] = useState<StudioSubTab>('create');
   const [studioInitialWidgetId, setStudioInitialWidgetId] = useState<string | null>(
     null
@@ -223,9 +277,34 @@ export default function App() {
 
   useEffect(() => {
     if (demoMode && appearance.flashcardPluginEnabled && storageRevision === 0) {
-      void ensureDemoFlashcards(true);
+      void ensureDemoFlashcards(true).then(() => {
+        setAuxDataRevision((prev) => prev + 1);
+      });
     }
   }, [demoMode, appearance.flashcardPluginEnabled, storageRevision]);
+
+  useEffect(() => {
+    if (!appearance.flashcardPluginEnabled) {
+      setDueFlashcardCount(0);
+      return;
+    }
+    let cancelled = false;
+    void listDueFlashcards().then((cards) => {
+      if (!cancelled) {
+        setDueFlashcardCount(cards.length);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [appearance.flashcardPluginEnabled, combinedAuxRevision]);
+
+  // 严格零空壳：仅当用户切入「对话」且当前确实 0 会话时才懒创建 1 条空会话
+  useEffect(() => {
+    if (isHydrated && activeTab === 'chat' && sessions.length === 0) {
+      createSession();
+    }
+  }, [activeTab, createSession, isHydrated, sessions.length]);
 
   useEffect(() => {
     if (demoMode && storageRevision === 0) {
@@ -309,13 +388,16 @@ export default function App() {
     }
   }, [activeTab, appearance.flashcardPluginEnabled]);
 
-  const visibleTabs = useMemo(
-    () =>
-      appearance.flashcardPluginEnabled
-        ? BASE_TABS
-        : BASE_TABS.filter((t) => t.id !== 'flashcards'),
-    [appearance.flashcardPluginEnabled]
-  );
+  const visibleTabs = useMemo(() => {
+    const base = appearance.flashcardPluginEnabled
+      ? BASE_TABS
+      : BASE_TABS.filter((t) => t.id !== 'flashcards');
+    return base.map((tab) =>
+      tab.id === 'flashcards'
+        ? { ...tab, badgeCount: dueFlashcardCount }
+        : tab
+    );
+  }, [appearance.flashcardPluginEnabled, dueFlashcardCount]);
 
   const toggleDemoMode = () => {
     setSettings((prev) => ({
@@ -437,6 +519,25 @@ export default function App() {
     setActiveTab('rag');
     setMobileSidebarOpen(false);
   };
+
+  const handleOpenPdfInCropWorkbench = useCallback((pdfFile: File) => {
+    setPendingCropPdfFile(pdfFile);
+    setExamBankNav({
+      subTab: 'exam-sets',
+      examSetId: null,
+      nonce: Date.now()
+    });
+    setActiveTab('rag');
+    setMobileSidebarOpen(false);
+  }, []);
+
+  const handleStartChatWithGem = useCallback(
+    (gemId: string) => {
+      setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
+      handleCreateSession();
+    },
+    [handleCreateSession]
+  );
 
   const handleToggleSidebarCollapse = () => {
     setAppearance((prev) => ({
@@ -667,6 +768,7 @@ export default function App() {
               pendingExamQuestion={pendingExamQuestion}
               onConsumePendingExamQuestion={() => setPendingExamQuestion(null)}
               onBackToExamSet={handleBackToExamSet}
+              onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
               storageRevision={storageRevision}
               isVisible={activeTab === 'chat'}
             />
@@ -681,10 +783,33 @@ export default function App() {
                 activeTab === 'notebook'
                   ? 'w-full min-w-0'
                   : `mx-auto flex w-full min-w-0 flex-col gap-3 px-3 py-3 pb-8 sm:px-5 sm:py-4 ${
-                      activeTab === 'studio' ? 'max-w-4xl' : 'max-w-3xl'
+                      activeTab === 'studio' || activeTab === 'home'
+                        ? 'max-w-4xl'
+                        : 'max-w-3xl'
                     }`
               }
             >
+              {activeTab === 'home' && (
+                <AgentHomeView
+                  sessions={sessions}
+                  enabledGems={enabledGems}
+                  activeGemId={activeGem?.id ?? appearance.activeGemId}
+                  flashcardEnabled={appearance.flashcardPluginEnabled}
+                  demoMode={demoMode}
+                  storageRevision={combinedAuxRevision}
+                  onStartChatWithGem={handleStartChatWithGem}
+                  onNewChat={() => handleCreateSession()}
+                  onSelectSession={handleSelectSession}
+                  onNavigateTab={(tab) => {
+                    setActiveTab(tab);
+                    setMobileSidebarOpen(false);
+                  }}
+                  onFlashcardsMutated={() =>
+                    setAuxDataRevision((prev) => prev + 1)
+                  }
+                />
+              )}
+
               {activeTab === 'notebook' && (
                 <React.Suspense
                   fallback={
@@ -726,6 +851,8 @@ export default function App() {
                     onStartProblemInChat={handleStartProblemInChat}
                     onStartExamQuestionInChat={handleStartExamQuestionInChat}
                     initialNavigation={examBankNav}
+                    pendingPdfFile={pendingCropPdfFile}
+                    onConsumePendingPdfFile={() => setPendingCropPdfFile(null)}
                     storageRevision={combinedAuxRevision}
                     onExamSetsMutated={handleExamSetsMutated}
                   />
@@ -806,6 +933,7 @@ export default function App() {
                     activeGemId={activeGem?.id ?? appearance.activeGemId}
                     activeThemeId={appearance.themeId}
                     quotaTier={searchConfig.quotaTier}
+                    storageRevision={combinedAuxRevision}
                     initialSubTab={studioSubTab}
                     initialWidgetId={studioInitialWidgetId}
                     onSelectGem={(gemId) =>

@@ -30,7 +30,10 @@ export const CHAT_SESSIONS_STORAGE_KEY = 'socraticcalc_chat_sessions_v1';
 export const CHAT_ACTIVE_SESSION_KEY = 'socraticcalc_active_session_id_v1';
 export const DEFAULT_UNCLASSIFIED_TITLE = '新对话';
 
-export type SocraticActionType = 'STRONG_HINT' | 'SHOW_STEP';
+export type SocraticActionType =
+  | 'STRONG_HINT'
+  | 'SHOW_STEP'
+  | 'UNLOCK_FULL_SOLUTION';
 
 /** 持久化在对话气泡与会话上下文中的防剧透真题溯源快照 */
 export interface StoredRagCitation {
@@ -56,14 +59,18 @@ export interface StoredChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  reasoning?: string;
   assetId?: string;
   imageDataUrl?: string;
   imageEvicted?: boolean;
   actionType?: SocraticActionType;
   readyForQuiz?: boolean;
+  fullSolutionUnlocked?: boolean;
   isDemo?: boolean;
   isRemedial?: boolean;
   stopped?: boolean;
+  interrupted?: 'stopped' | 'network' | 'timeout';
+  interruptedMessage?: string;
   manualCollected?: boolean;
   ragCitations?: StoredRagCitation[];
   toolTrace?: AgentToolTraceEntry[];
@@ -483,6 +490,32 @@ function normalizeMathVerification(
     return undefined;
   }
 
+  const rawSamples = Array.isArray(source.samples)
+    ? source.samples
+        .filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item && typeof item === 'object' && !Array.isArray(item))
+        )
+        .slice(0, 8)
+        .map((item) => ({
+          ...(typeof item.x === 'number' && Number.isFinite(item.x)
+            ? { x: item.x }
+            : {}),
+          ...(typeof item.actual === 'number' && Number.isFinite(item.actual)
+            ? { actual: item.actual }
+            : {}),
+          ...(typeof item.expected === 'number' && Number.isFinite(item.expected)
+            ? { expected: item.expected }
+            : {}),
+          ...(typeof item.error === 'number' && Number.isFinite(item.error)
+            ? { error: item.error }
+            : {}),
+          ...(typeof item.label === 'string' && item.label.trim()
+            ? { label: item.label.trim().slice(0, 48) }
+            : {})
+        }))
+    : undefined;
+
   return {
     verified: source.verified,
     mode:
@@ -496,7 +529,22 @@ function normalizeMathVerification(
     maxError:
       typeof source.maxError === 'number' && Number.isFinite(source.maxError)
         ? source.maxError
-        : undefined
+        : undefined,
+    computedValue:
+      typeof source.computedValue === 'number' &&
+      Number.isFinite(source.computedValue)
+        ? source.computedValue
+        : undefined,
+    expectedValue:
+      typeof source.expectedValue === 'number' &&
+      Number.isFinite(source.expectedValue)
+        ? source.expectedValue
+        : undefined,
+    summary:
+      typeof source.summary === 'string' && source.summary.trim()
+        ? source.summary.trim().slice(0, 200)
+        : undefined,
+    samples: rawSamples && rawSamples.length > 0 ? rawSamples : undefined
   };
 }
 
@@ -558,7 +606,9 @@ function normalizeMessage(raw: unknown): StoredChatMessage | null {
 
   const rawText = typeof item.text === 'string' ? item.text : '';
   const actionType: SocraticActionType | undefined =
-    item.actionType === 'STRONG_HINT' || item.actionType === 'SHOW_STEP'
+    item.actionType === 'STRONG_HINT' ||
+    item.actionType === 'SHOW_STEP' ||
+    item.actionType === 'UNLOCK_FULL_SOLUTION'
       ? item.actionType
       : undefined;
 
@@ -571,10 +621,21 @@ function normalizeMessage(raw: unknown): StoredChatMessage | null {
     readyForQuiz = readyForQuiz || stripped.readyForQuiz;
   }
 
+  const interrupted: StoredChatMessage['interrupted'] =
+    item.interrupted === 'stopped' ||
+    item.interrupted === 'network' ||
+    item.interrupted === 'timeout'
+      ? item.interrupted
+      : undefined;
+
   return {
     id: typeof item.id === 'string' && item.id ? item.id : generateChatId('msg'),
     role: item.role,
     text,
+    reasoning:
+      typeof item.reasoning === 'string' && item.reasoning.trim()
+        ? item.reasoning
+        : undefined,
     assetId:
       typeof item.assetId === 'string' && item.assetId.trim()
         ? item.assetId.trim()
@@ -586,9 +647,16 @@ function normalizeMessage(raw: unknown): StoredChatMessage | null {
     imageEvicted: item.imageEvicted === true ? true : undefined,
     actionType,
     readyForQuiz: readyForQuiz ? true : undefined,
+    fullSolutionUnlocked: item.fullSolutionUnlocked === true ? true : undefined,
     isDemo: item.isDemo === true ? true : undefined,
     isRemedial: item.isRemedial === true ? true : undefined,
     stopped: item.stopped === true ? true : undefined,
+    interrupted,
+    interruptedMessage:
+      typeof item.interruptedMessage === 'string' &&
+      item.interruptedMessage.trim()
+        ? item.interruptedMessage.trim().slice(0, 180)
+        : undefined,
     manualCollected: item.manualCollected === true ? true : undefined,
     ragCitations: normalizeRagCitations(item.ragCitations),
     toolTrace: normalizeToolTrace(item.toolTrace),
@@ -762,16 +830,14 @@ export function normalizeSession(raw: unknown): ChatSession | null {
 
 export function loadChatSessions(): LoadedChatState {
   if (typeof window === 'undefined') {
-    const initial = createChatSession();
-    return { sessions: [initial], activeSessionId: initial.id };
+    return { sessions: [], activeSessionId: '' };
   }
 
   try {
     const raw = window.localStorage.getItem(CHAT_SESSIONS_STORAGE_KEY);
     const savedActiveId = window.localStorage.getItem(CHAT_ACTIVE_SESSION_KEY);
     if (!raw) {
-      const initial = createChatSession();
-      return { sessions: [initial], activeSessionId: initial.id };
+      return { sessions: [], activeSessionId: '' };
     }
 
     const parsed = JSON.parse(raw) as unknown;
@@ -784,8 +850,7 @@ export function loadChatSessions(): LoadedChatState {
       .filter((s): s is ChatSession => s !== null);
 
     if (sessions.length === 0) {
-      const initial = createChatSession();
-      return { sessions: [initial], activeSessionId: initial.id };
+      return { sessions: [], activeSessionId: '' };
     }
 
     const activeExists =
@@ -795,8 +860,7 @@ export function loadChatSessions(): LoadedChatState {
       activeSessionId: activeExists && savedActiveId ? savedActiveId : sessions[0].id
     };
   } catch {
-    const initial = createChatSession();
-    return { sessions: [initial], activeSessionId: initial.id };
+    return { sessions: [], activeSessionId: '' };
   }
 }
 
@@ -947,7 +1011,9 @@ export function toApiChatMessages(
         ? `${SOCRATIC_ACTION_TAGS.STRONG_HINT}\n`
         : msg.actionType === 'SHOW_STEP'
           ? `${SOCRATIC_ACTION_TAGS.SHOW_STEP}\n`
-          : '';
+          : msg.actionType === 'UNLOCK_FULL_SOLUTION'
+            ? `${SOCRATIC_ACTION_TAGS.UNLOCK_FULL_SOLUTION}\n`
+            : '';
 
     const trimmedText = msg.text.trim();
     let effectiveBody = trimmedText;
@@ -958,6 +1024,8 @@ export function toApiChatMessages(
         effectiveBody = '我在这步卡住了，请给我一个当前步骤的强提示（不要直接给最终答案）。';
       } else if (msg.actionType === 'SHOW_STEP') {
         effectiveBody = '我还是不太会变形，请仅演示当前卡住的这一步，然后把下一步交给我算。';
+      } else if (msg.actionType === 'UNLOCK_FULL_SOLUTION') {
+        effectiveBody = '我已独立思考过，现在请直接给出这道题的完整推导过程与最终答案。';
       } else {
         effectiveBody = '请继续按苏格拉底方式引导我思考。';
       }
@@ -996,8 +1064,7 @@ export function toApiChatMessages(
  */
 export async function loadChatSessionsAsync(): Promise<LoadedChatState> {
   if (typeof window === 'undefined') {
-    const initial = createChatSession();
-    return { sessions: [initial], activeSessionId: initial.id };
+    return { sessions: [], activeSessionId: '' };
   }
 
   const ready = await ensureDexieReady();
@@ -1012,15 +1079,7 @@ export async function loadChatSessionsAsync(): Promise<LoadedChatState> {
       .filter((s): s is ChatSession => s !== null);
 
     if (sessions.length === 0) {
-      const initial = createChatSession();
-      const record: SessionRecord = { ...initial };
-      await db.sessions.put(record);
-      try {
-        window.localStorage.setItem(CHAT_ACTIVE_SESSION_KEY, initial.id);
-      } catch {
-        // 忽略 localStorage 异常
-      }
-      return { sessions: [initial], activeSessionId: initial.id };
+      return { sessions: [], activeSessionId: '' };
     }
 
     let savedActiveId: string | null = null;

@@ -4,11 +4,13 @@ import {
   AlertCircle,
   ArrowDown,
   BookOpen,
+  Brain,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
   Download,
+  FileUp,
   ImagePlus,
   Lightbulb,
   Loader2,
@@ -46,7 +48,9 @@ import {
   executeToolUndo
 } from '../../lib/agent/toolRegistry';
 import {
+  BUILTIN_GEM_IDS,
   importDeclarativePluginJson,
+  isFastTrackGemId,
   listDeclarativePlugins
 } from '../../lib/plugins/pluginRepo';
 import {
@@ -263,6 +267,7 @@ export interface ChatWorkspaceProps {
   pendingExamQuestion?: PendingExamQuestionLaunch | null;
   onConsumePendingExamQuestion?: () => void;
   onBackToExamSet?: (examSetId: string) => void;
+  onOpenPdfInCropWorkbench?: (pdfFile: File) => void;
   storageRevision?: number;
   isVisible?: boolean;
 }
@@ -289,6 +294,7 @@ interface StreamingDraftState {
   id: string;
   sessionId: string;
   rawText: string;
+  reasoningText?: string;
   isDemo: boolean;
   isRemedial?: boolean;
   ragCitations?: StoredRagCitation[];
@@ -824,6 +830,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   pendingExamQuestion,
   onConsumePendingExamQuestion,
   onBackToExamSet,
+  onOpenPdfInCropWorkbench,
   storageRevision = 0,
   isVisible = true
 }) => {
@@ -844,9 +851,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const [inputText, setInputText] = useState('');
   const [pendingImage, setPendingImage] = useState<CompressedImageData | null>(null);
+  const [pendingPdfHint, setPendingPdfHint] = useState<File | null>(null);
   const [isCompressingImage, setIsCompressingImage] = useState(false);
   const [composerNotice, setComposerNotice] = useState<string | null>(null);
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
+  const [streamReasoningOpen, setStreamReasoningOpen] = useState(false);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
 
@@ -1101,20 +1110,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   }, []);
 
   const commitStoppedPartialDraft = useCallback(
-    (draft: StreamingDraftState | null) => {
+    (
+      draft: StreamingDraftState | null,
+      interrupted: 'stopped' | 'network' | 'timeout' = 'stopped',
+      interruptedMessage?: string
+    ) => {
       if (!draft) return;
       const cleanPartial = stripReadyForQuizTag(
         sanitizeStreamingAssistantText(draft.rawText)
       ).cleanContent.trim();
-      if (!cleanPartial) {
+      const cleanReasoning = draft.reasoningText?.trim() || undefined;
+      if (!cleanPartial && !cleanReasoning) {
         return;
       }
 
       const stoppedMsg: StoredChatMessage = {
         id: draft.id,
         role: 'assistant',
-        text: cleanPartial,
+        text: cleanPartial || '（思考尚未完成即中断，可点击下方继续生成）',
+        reasoning: cleanReasoning,
         stopped: true,
+        interrupted,
+        interruptedMessage,
         isDemo: draft.isDemo ? true : undefined,
         isRemedial: draft.isRemedial ? true : undefined,
         ragCitations:
@@ -1537,6 +1554,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           {
             maxTokens: 30,
             temperature: 0.2,
+            reasoningEffort: null,
             timeoutMs: 12_000,
             signal: ctrl.signal
           }
@@ -1627,6 +1645,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         scheduleStreamingDraftFlush();
       };
 
+      const handleReasoningDelta = (_delta: string, accumulated: string) => {
+        if (controller.signal.aborted) return;
+        if (streamingDraftRef.current?.id !== draftId) return;
+        streamingDraftRef.current = {
+          ...streamingDraftRef.current,
+          reasoningText: accumulated
+        };
+        scheduleStreamingDraftFlush();
+      };
+
       const handleTraceUpdate = (nextTrace: AgentToolTraceEntry[]) => {
         if (controller.signal.aborted) return;
         if (streamingDraftRef.current?.id !== draftId) return;
@@ -1647,12 +1675,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         });
 
         let rawContent = '';
+        let finalReasoning = '';
         let isDemoReply = false;
         let finalToolTrace: AgentToolTraceEntry[] = [];
-        const latestUserText =
-          [...historySnapshot]
-            .reverse()
-            .find((m) => m.role === 'user' && m.text.trim().length > 0)?.text ?? '';
+        const latestUserMsg = [...historySnapshot]
+          .reverse()
+          .find((m) => m.role === 'user');
+        const latestUserText = latestUserMsg?.text ?? '';
+        const isUnlockFullSolutionTurn =
+          latestUserMsg?.actionType === 'UNLOCK_FULL_SOLUTION';
 
         if (settings.modelConfig.demoMode) {
           const demoCompaction = await compactConversationHistory({
@@ -1734,6 +1765,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             flashcardEnabled,
             signal: controller.signal,
             onDelta: handleStreamDelta,
+            onReasoningDelta: handleReasoningDelta,
             onTraceUpdate: handleTraceUpdate,
             onCompacted: (info) => {
               setCompactedNotice({
@@ -1757,6 +1789,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           }
 
           rawContent = agentRes.content;
+          finalReasoning =
+            agentRes.reasoning ??
+            (streamingDraftRef.current?.id === draftId
+              ? streamingDraftRef.current.reasoningText ?? ''
+              : '');
           finalToolTrace = agentRes.toolTrace;
           isDemoReply = Boolean(agentRes.isDemo);
           if (agentRes.toolsDegraded) {
@@ -1791,7 +1828,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           id: draftId,
           role: 'assistant',
           text: stripped.cleanContent,
+          reasoning: finalReasoning.trim() || undefined,
           readyForQuiz: stripped.readyForQuiz ? true : undefined,
+          fullSolutionUnlocked: isUnlockFullSolutionTurn ? true : undefined,
           isDemo: isDemoReply ? true : undefined,
           ragCitations:
             activeCitations.length > 0 ? activeCitations : undefined,
@@ -1845,8 +1884,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         ) {
           const reason = abortReasonRef.current;
           if (reason === 'user_stop' || reason === 'session_switch') {
-            commitStoppedPartialDraft(draftSnapshot);
+            commitStoppedPartialDraft(draftSnapshot, 'stopped');
           }
+          return;
+        }
+
+        // 手机端切后台 / 弱网断流保底：只要已经输出了半截内容或推理，保留落盘不覆盖
+        const hasPartialOutput = Boolean(
+          draftSnapshot &&
+            (draftSnapshot.rawText.trim().length > 0 ||
+              (draftSnapshot.reasoningText &&
+                draftSnapshot.reasoningText.trim().length > 0))
+        );
+        if (hasPartialOutput && draftSnapshot) {
+          const isTimeout =
+            error instanceof LlmServiceError && error.code === 'TIMEOUT';
+          commitStoppedPartialDraft(
+            draftSnapshot,
+            isTimeout ? 'timeout' : 'network',
+            isTimeout
+              ? '响应超时，已保留当前输出内容，可点击「继续生成」续写。'
+              : '网络中断或连接断开，已保留当前输出内容，可点击「继续生成」续写。'
+          );
           return;
         }
 
@@ -2274,8 +2333,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         ) {
           const reason = abortReasonRef.current;
           if (reason === 'user_stop' || reason === 'session_switch') {
-            commitStoppedPartialDraft(draftSnapshot);
+            commitStoppedPartialDraft(draftSnapshot, 'stopped');
           }
+          return;
+        }
+
+        // 手机端切后台 / 弱网断流保底：只要已经输出了半截内容或推理，保留落盘不覆盖
+        const hasPartialOutput = Boolean(
+          draftSnapshot &&
+            (draftSnapshot.rawText.trim().length > 0 ||
+              (draftSnapshot.reasoningText &&
+                draftSnapshot.reasoningText.trim().length > 0))
+        );
+        if (hasPartialOutput && draftSnapshot) {
+          const isTimeout =
+            error instanceof LlmServiceError && error.code === 'TIMEOUT';
+          commitStoppedPartialDraft(
+            draftSnapshot,
+            isTimeout ? 'timeout' : 'network',
+            isTimeout
+              ? '响应超时，已保留当前输出内容，可点击「继续生成」续写。'
+              : '网络中断或连接断开，已保留当前输出内容，可点击「继续生成」续写。'
+          );
           return;
         }
 
@@ -2747,6 +2826,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   };
 
   const handleTextareaPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pastedFiles = Array.from(event.clipboardData?.files ?? []);
+    const pdfFile = pastedFiles.find(
+      (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name)
+    );
+    if (pdfFile) {
+      event.preventDefault();
+      setPendingPdfHint(pdfFile);
+      showToast('检测到 PDF 试卷文件，可一键前往框选切题台导入。', 'amber');
+      return;
+    }
     const imageFile = extractImageFileFromClipboard(event.clipboardData);
     if (!imageFile) return;
     event.preventDefault();
@@ -2786,9 +2875,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     if (isSendingAny || isCompressingImage) return;
 
     const files = Array.from(event.dataTransfer.files ?? []);
+    const pdfFile = files.find(
+      (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name)
+    );
+    if (pdfFile) {
+      setPendingPdfHint(pdfFile);
+      setComposerNotice(null);
+      showToast('检测到 PDF 试卷，点击输入栏上方提示即可进入框选切题台。', 'amber');
+      return;
+    }
     const imageFile = files.find((f) => f.type.startsWith('image/'));
     if (!imageFile) {
-      setComposerNotice('拖入的文件不是图片，请选择 PNG / JPG / WebP 等题目截图。');
+      setComposerNotice('拖入的文件不是图片或 PDF，请选择 PNG / JPG / WebP 截图或整卷 PDF。');
       return;
     }
     void handleImageFile(imageFile, 'drop');
@@ -2952,6 +3050,192 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       targetSession.ragContext
     );
   };
+
+  const handleUnlockFullSolution = useCallback(() => {
+    if (!activeSession || isSendingAny || isCompressingImage) return;
+    const targetSession = activeSession;
+    const unlockMsg: StoredChatMessage = {
+      id: generateChatId('msg'),
+      role: 'user',
+      text: '我已独立思考过，现在请直接给出这道题的完整推导过程与最终答案。',
+      actionType: 'UNLOCK_FULL_SOLUTION',
+      createdAt: new Date().toISOString()
+    };
+    const nextMessages = [...targetSession.messages, unlockMsg];
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+    setSessions((prev) =>
+      prev.map((session) =>
+        session.id === targetSession.id
+          ? {
+              ...session,
+              messages: nextMessages,
+              updatedAt: unlockMsg.createdAt
+            }
+          : session
+      )
+    );
+    void executeAssistantRequest(
+      targetSession.id,
+      targetSession.subject,
+      nextMessages,
+      targetSession.ragContext
+    );
+  }, [activeSession, executeAssistantRequest, isCompressingImage, isSendingAny]);
+
+  const handleContinueInterruptedMessage = useCallback(
+    async (targetMsg: StoredChatMessage) => {
+      if (!activeSession || targetMsg.role !== 'assistant' || isSendingAny) {
+        return;
+      }
+      if (requestAbortRef.current) return;
+
+      const targetSession = activeSession;
+      const targetIdx = targetSession.messages.findIndex(
+        (m) => m.id === targetMsg.id
+      );
+      if (targetIdx === -1) return;
+
+      const historyThroughTarget = targetSession.messages.slice(0, targetIdx + 1);
+      const baseText = targetMsg.text === '（思考尚未完成即中断，可点击下方继续生成）'
+        ? ''
+        : targetMsg.text;
+      const baseReasoning = targetMsg.reasoning ?? '';
+
+      const controller = new AbortController();
+      requestAbortRef.current = controller;
+      abortReasonRef.current = null;
+      setSendingSessionId(targetSession.id);
+      setRequestKind('chat');
+      setErrorState((prev) =>
+        prev?.sessionId === targetSession.id ? null : prev
+      );
+
+      // 暂时标记为生成中（通过流式更新写回原消息）
+      let latestAppended = '';
+      let latestReasoning = baseReasoning;
+
+      const applyPatch = (patch: Partial<StoredChatMessage>) => {
+        setSessions((prev) =>
+          prev.map((session) =>
+            session.id === targetSession.id
+              ? {
+                  ...session,
+                  messages: session.messages.map((m) =>
+                    m.id === targetMsg.id ? { ...m, ...patch } : m
+                  )
+                }
+              : session
+          )
+        );
+      };
+
+      applyPatch({
+        stopped: undefined,
+        interrupted: undefined,
+        interruptedMessage: undefined
+      });
+
+      try {
+        if (settings.modelConfig.demoMode) {
+          const demoCont = '\n\n（续写完成）请先核对换元后的新积分形式，并检查定义域边界与积分常数 $+C$。';
+          latestAppended = demoCont;
+          const stripped = stripReadyForQuizTag(`${baseText}${demoCont}`);
+          applyPatch({
+            text: stripped.cleanContent,
+            stopped: undefined,
+            interrupted: undefined,
+            interruptedMessage: undefined
+          });
+          return;
+        }
+
+        const continuationPrompt: StoredChatMessage = {
+          id: `cont_${Date.now()}`,
+          role: 'user',
+          text: '请紧接你上一条中断的位置继续输出剩余内容，不要重复已经输出过的文字或公式。',
+          createdAt: new Date().toISOString()
+        };
+
+        const agentRes = await runAgentTurn({
+          sessionId: targetSession.id,
+          sessionTitle: targetSession.title,
+          subject: targetSession.subject,
+          historySnapshot: [...historyThroughTarget, continuationPrompt],
+          settings,
+          searchConfig,
+          activeGem: activeGem
+            ? {
+                id: activeGem.id,
+                name: activeGem.name,
+                strategyPrompt: activeGem.config.strategyPrompt
+              }
+            : undefined,
+          sessionKind: targetSession.sessionKind,
+          boundRagDocIds: activeGem?.config.boundRagDocIds,
+          ragHints: [],
+          memoryInjectionEnabled,
+          flashcardEnabled,
+          signal: controller.signal,
+          onDelta: (_d, accumulated) => {
+            latestAppended = accumulated;
+            const merged = sanitizeStreamingAssistantText(`${baseText}${accumulated}`);
+            applyPatch({ text: merged });
+          },
+          onReasoningDelta: (_d, accumulated) => {
+            latestReasoning = baseReasoning
+              ? `${baseReasoning}\n\n${accumulated}`
+              : accumulated;
+            applyPatch({ reasoning: latestReasoning });
+          }
+        });
+
+        const mergedFinal = stripReadyForQuizTag(
+          `${baseText}${agentRes.content || latestAppended}`
+        );
+        applyPatch({
+          text: mergedFinal.cleanContent,
+          reasoning: latestReasoning.trim() || undefined,
+          readyForQuiz: mergedFinal.readyForQuiz ? true : targetMsg.readyForQuiz,
+          stopped: undefined,
+          interrupted: undefined,
+          interruptedMessage: undefined
+        });
+      } catch (error) {
+        const isTimeout =
+          error instanceof LlmServiceError && error.code === 'TIMEOUT';
+        const isUserStop = controller.signal.aborted;
+        applyPatch({
+          text: `${baseText}${latestAppended}`.trim() || targetMsg.text,
+          reasoning: latestReasoning.trim() || undefined,
+          stopped: true,
+          interrupted: isUserStop ? 'stopped' : isTimeout ? 'timeout' : 'network',
+          interruptedMessage: isUserStop
+            ? '已暂停续写，已保留当前内容。'
+            : isTimeout
+              ? '续写超时，已保留当前内容。'
+              : '续写时连接中断，已保留当前内容。'
+        });
+      } finally {
+        if (requestAbortRef.current === controller) {
+          requestAbortRef.current = null;
+          abortReasonRef.current = null;
+          setSendingSessionId(null);
+          setRequestKind(null);
+        }
+      }
+    },
+    [
+      activeGem,
+      activeSession,
+      flashcardEnabled,
+      isSendingAny,
+      memoryInjectionEnabled,
+      searchConfig,
+      setSessions,
+      settings
+    ]
+  );
 
   const handlePickSampleProblem = (sample: WelcomeSampleProblem) => {
     if (isSendingAny || isCompressingImage || !activeSession) return;
@@ -4325,6 +4609,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       !activeStreamingDraft &&
                       msg.role === 'assistant' &&
                       msg.id === lastAssistantMsgId;
+                    const sessionHasCompleted = activeSession.messages.some((m) =>
+                      Boolean(m.readyForQuiz)
+                    );
+                    const isFastTrackActive = isFastTrackGemId(
+                      activeGem?.id ?? BUILTIN_GEM_IDS.SOCRATIC
+                    );
+                    const canUnlockFullSolution =
+                      isLastAssistantMsg &&
+                      !isFastTrackActive &&
+                      activeSession.sessionKind !== 'creator' &&
+                      !sessionHasCompleted &&
+                      !msg.isRemedial &&
+                      !msg.fullSolutionUnlocked &&
+                      !msg.stopped;
 
                     const msgNode = (
                       <ChatMessageItem
@@ -4334,6 +4632,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         isLastAssistantMessage={isLastAssistantMsg}
                         isRegenerateDisabled={isSendingAny || isCompressingImage}
                         isEditDisabled={isSendingAny || isCompressingImage}
+                        isActionDisabled={isSendingAny || isCompressingImage}
+                        canUnlockFullSolution={canUnlockFullSolution}
                         isEditing={editingMsgId === msg.id}
                         editingDraft={editingMsgId === msg.id ? editingDraft : ''}
                         quizReady={activeQuizState?.status === 'ready'}
@@ -4354,6 +4654,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         onManualCollectMessage={handleManualCollectMessage}
                         onCreateFlashcard={handleCreateFlashcardFromMessage}
                         onRegenerateAssistantMessage={handleRegenerateAssistantMessage}
+                        onContinueInterruptedMessage={(m) =>
+                          void handleContinueInterruptedMessage(m)
+                        }
+                        onUnlockFullSolution={handleUnlockFullSolution}
                         onStartEditUserMessage={handleStartEditUserMessage}
                         onChangeEditingDraft={setEditingDraft}
                         onCancelEditUserMessage={handleCancelEditUserMessage}
@@ -4464,6 +4768,39 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               </span>
                             )}
                           </div>
+
+                          {activeStreamingDraft.reasoningText &&
+                            activeStreamingDraft.reasoningText.trim().length > 0 && (
+                              <div data-reasoning-panel="true" className="mb-2">
+                                <button
+                                  type="button"
+                                  aria-expanded={streamReasoningOpen}
+                                  onClick={() =>
+                                    setStreamReasoningOpen((prev) => !prev)
+                                  }
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-ink/10 bg-canvas/80 px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:border-accent/35 hover:text-ink"
+                                >
+                                  <Brain className="h-3.5 w-3.5 shrink-0 text-accent" />
+                                  <span>思考过程（默认折叠防剧透）</span>
+                                  <ChevronDown
+                                    className={`h-3 w-3 shrink-0 transition-transform duration-200 ${
+                                      streamReasoningOpen ? 'rotate-180' : 'rotate-0'
+                                    }`}
+                                  />
+                                </button>
+                                <div
+                                  className="sc-collapse"
+                                  data-open={streamReasoningOpen ? 'true' : 'false'}
+                                  aria-hidden={!streamReasoningOpen}
+                                >
+                                  <div className="sc-collapse-inner">
+                                    <div className="mt-1.5 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-xl border border-ink/10 bg-canvas/75 px-3 py-2 text-[11px] leading-relaxed text-muted">
+                                      {activeStreamingDraft.reasoningText}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
 
                           {safeStreamText ? (
                             <div>
@@ -4657,6 +4994,44 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   另一会话正在生成回复…
                 </span>
               )}
+            </div>
+          )}
+
+          {/* 拖拽/粘贴 PDF 一键导流提示条 */}
+          {pendingPdfHint && (
+            <div
+              data-pdf-drop-banner="true"
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent-soft/75 px-3 py-2 text-xs text-ink"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <FileUp className="h-4 w-4 shrink-0 text-accent" />
+                <span className="truncate">
+                  检测到 PDF 试卷「{pendingPdfHint.name}」，可前往框选切题台逐题裁切导入。
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  data-pdf-drop-jump-btn="true"
+                  onClick={() => {
+                    const file = pendingPdfHint;
+                    setPendingPdfHint(null);
+                    onOpenPdfInCropWorkbench?.(file);
+                  }}
+                  className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-accent-hover"
+                >
+                  前往 PDF 框选切题台 →
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭 PDF 提示"
+                  onClick={() => setPendingPdfHint(null)}
+                  className="rounded p-0.5 text-muted hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           )}
 

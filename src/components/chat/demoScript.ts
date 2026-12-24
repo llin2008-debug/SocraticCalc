@@ -498,7 +498,7 @@ function applyGemStrategyStyle(params: {
   activeGemName?: string;
   subject: SubjectType;
   stage: number;
-  actionType?: 'STRONG_HINT' | 'SHOW_STEP';
+  actionType?: 'STRONG_HINT' | 'SHOW_STEP' | 'UNLOCK_FULL_SOLUTION';
 }): string {
   const { baseReply, activeGemId, activeGemName, subject, stage, actionType } =
     params;
@@ -508,7 +508,7 @@ function applyGemStrategyStyle(params: {
   }
 
   if (activeGemId === 'builtin-gem-proof-critic') {
-    if (actionType) {
+    if (actionType && actionType !== 'UNLOCK_FULL_SOLUTION') {
       return `> **证明题挑刺官核查**：当前步只补关键过渡，请自己把前提条件写严密。\n\n${baseReply}`;
     }
     if (stage === 1) {
@@ -525,27 +525,44 @@ function applyGemStrategyStyle(params: {
   }
 
   if (activeGemId === 'builtin-gem-exam-sprint') {
-    if (actionType) {
-      return `> **考前速通提炼 · 重点补步**\n\n${baseReply}`;
+    if (subject === 'linalg') {
+      return [
+        '### 题型速通讲师 · 实对称矩阵正交对角化',
+        '',
+        '**① 题型识别特征**：题目给出实对称矩阵 $A = A^T$，要求求正交矩阵 $Q$ 使 $Q^T A Q = \\Lambda$（对角阵）。',
+        '',
+        '**② 通用解题步骤模板**：',
+        '1. 解特征方程 $|\\lambda E - A| = 0$，并用 $\\sum \\lambda_i = \\operatorname{tr}(A)$ 与 $\\prod \\lambda_i = |A|$ 双验算；',
+        '2. 逐个特征值求解齐次方程组 $(\\lambda_i E - A)x = 0$ 的基础解系；',
+        '3. 重特征值对应的线性无关特征向量做**施密特正交化**，全部单位化得 $q_1, q_2, q_3$；',
+        '4. 拼成正交矩阵 $Q = (q_1, q_2, q_3)$，对角阵 $\\Lambda = \\operatorname{diag}(\\lambda_1, \\lambda_2, \\lambda_3)$（列顺序一一对应）。',
+        '',
+        '**③ 典型母题完整示范**：设 $A = \\begin{pmatrix} 2 & -1 \\\\ -1 & 2 \\end{pmatrix}$。',
+        '- 特征方程 $(\\lambda-2)^2 - 1 = 0 \\Rightarrow \\lambda_1 = 3,\\ \\lambda_2 = 1$（验证：$3+1=4=\\operatorname{tr}(A)$）；',
+        '- $\\lambda_1=3$ 时得单位特征向量 $q_1 = \\frac{1}{\\sqrt{2}}(1, -1)^T$；$\\lambda_2=1$ 时得 $q_2 = \\frac{1}{\\sqrt{2}}(1, 1)^T$（已天然正交）；',
+        '- 故 $Q = \\frac{1}{\\sqrt{2}}\\begin{pmatrix} 1 & 1 \\\\ -1 & 1 \\end{pmatrix}$，满足 $Q^T A Q = \\begin{pmatrix} 3 & 0 \\\\ 0 & 1 \\end{pmatrix}$。',
+        '',
+        '**④ 高频易错坑**：忘记单位化；重特征值向量组忘做施密特正交化；$Q$ 的列顺序与 $\\Lambda$ 对角元顺序错位。'
+      ].join('\n');
     }
-    if (stage === 1) {
-      const sprintCard =
-        subject === 'calculus'
-          ? [
-              '> **考前速通提炼 · 三步解题框架（防剧透留空版）**',
-              '> ① **题型归类**：根式/三角/未定式结构识别',
-              '> ② **三步框架**：`识别结构特征` → `构造换元/展开主部（关键变形留空由你写）` → `回代与边界+C检查`',
-              '> ③ **考场坑点**：漏写绝对值 $|x|$、漏常数 $+C$ 或加减项滥用等价无穷小'
-            ].join('\n')
-          : [
-              '> **考前速通提炼 · 三步解题框架（防剧透留空版）**',
-              '> ① **题型归类**：矩阵结构/特征值与线性相关性判定',
-              '> ② **三步框架**：`提炼特殊块/定义等式` → `降阶求特征值或消元（数值留空由你算）` → `迹/行列式/正交性结构验算`',
-              '> ③ **考场坑点**：只求特征值不做 $\\text{tr}(A)$ 验算、或重根特征向量忘记正交化'
-            ].join('\n');
-      return `${sprintCard}\n\n${baseReply}`;
-    }
-    return baseReply;
+    return [
+      '### 题型速通讲师 · 根式分式不定积分',
+      '',
+      '**① 题型识别特征**：被积函数分母含 $x\\sqrt{x^2 - a^2}$ 或 $\\sqrt{a^2 - x^2}$ 等二次根式结构。',
+      '',
+      '**② 通用解题步骤模板**：',
+      '1. 先标注定义域（如 $|x| > a$）并选定去根号方式（$\\sqrt{x^2-a^2}$ 用倒代换 $x = a/t$ 或正割换元）；',
+      '2. 同步替换 $x$ 与微分 $dx$，化简至基本积分公式；',
+      '3. 求出原函数后严格回代原变量 $x$；',
+      '4. 执行收尾三检：负号/常数因子 $\\frac{1}{a}$、绝对值 $|x|$ 分支、不定积分常数 $+C$。',
+      '',
+      '**③ 典型母题完整示范**：求 $\\int \\frac{dx}{x\\sqrt{x^2-1}}$（$|x| > 1$）。',
+      '- 取 $x > 1$ 令 $x = \\frac{1}{t}\\ (0 < t < 1)$，则 $dx = -\\frac{1}{t^2}dt$：',
+      '$$\\int \\frac{dx}{x\\sqrt{x^2-1}} = \\int \\frac{-\\frac{1}{t^2}dt}{\\frac{1}{t}\\cdot \\frac{\\sqrt{1-t^2}}{t}} = \\int \\frac{-1}{\\sqrt{1-t^2}}dt = \\arccos t + C$$',
+      '- 回代并兼顾 $x < -1$ 分支（求导符号一致），得最终结果：$\\arccos\\frac{1}{|x|} + C$（或 $\\operatorname{arcsec}|x| + C$）。',
+      '',
+      '**④ 高频易错坑**：漏乘 $\\frac{1}{a}$ 系数；忽略 $x < -a$ 负半轴绝对值 $|x|$；漏写 $+C$。'
+    ].join('\n');
   }
 
   const label = activeGemName?.trim() || '自定义 Gem 导师';
@@ -553,6 +570,36 @@ function applyGemStrategyStyle(params: {
     return `> **${label}**（遵循防剧透铁律）\n\n${baseReply}`;
   }
   return baseReply;
+}
+
+function buildDemoUnlockedFullSolution(subject: SubjectType): string {
+  if (subject === 'linalg') {
+    return [
+      '> **已显式解锁完整解析**（演示剧本）',
+      '',
+      '下面给出该类实对称矩阵正交对角化的完整推导与最终答案：',
+      '',
+      '1. **求特征值**：对 $A = \\begin{pmatrix} 2 & -1 & 0 \\\\ -1 & 2 & 0 \\\\ 0 & 0 & 3 \\end{pmatrix}$ 按分块计算：',
+      '$$|\\lambda E - A| = (\\lambda - 3)\\left[(\\lambda - 2)^2 - 1\\right] = (\\lambda - 3)^2(\\lambda - 1) = 0$$',
+      '解得特征值为 $\\lambda_1 = \\lambda_2 = 3$，$\\lambda_3 = 1$（验算：迹 $3+3+1 = 7 = \\operatorname{tr}(A)$，行列式 $3\\cdot 3\\cdot 1 = 9 = |A|$）。',
+      '2. **求特征向量并正交单位化**：',
+      '   - $\\lambda = 3$：基础解系 $\\alpha_1 = (1, -1, 0)^T,\\ \\alpha_2 = (0, 0, 1)^T$（内积为 $0$，已正交），单位化得 $q_1 = \\frac{1}{\\sqrt{2}}(1, -1, 0)^T,\\ q_2 = (0, 0, 1)^T$；',
+      '   - $\\lambda = 1$：单位化得 $q_3 = \\frac{1}{\\sqrt{2}}(1, 1, 0)^T$。',
+      '3. **最终答案**：正交矩阵与对角阵为',
+      '$$Q = \\begin{pmatrix} \\frac{1}{\\sqrt{2}} & 0 & \\frac{1}{\\sqrt{2}} \\\\ -\\frac{1}{\\sqrt{2}} & 0 & \\frac{1}{\\sqrt{2}} \\\\ 0 & 1 & 0 \\end{pmatrix},\\quad Q^T A Q = \\begin{pmatrix} 3 & 0 & 0 \\\\ 0 & 3 & 0 \\\\ 0 & 0 & 1 \\end{pmatrix}$$'
+    ].join('\n');
+  }
+  return [
+    '> **已显式解锁完整解析**（演示剧本）',
+    '',
+    '下面给出 $\\int \\frac{dx}{x\\sqrt{x^2-1}}$（$|x|>1$）的完整推导过程与最终答案：',
+    '',
+    '1. **换元去根号**：先取 $x > 1$，令 $x = \\frac{1}{t}\\ (0 < t < 1)$，则 $dx = -\\frac{1}{t^2}\\,dt$，且 $\\sqrt{x^2 - 1} = \\frac{\\sqrt{1 - t^2}}{t}$。',
+    '2. **化简求原函数**：',
+    '$$\\int \\frac{dx}{x\\sqrt{x^2-1}} = \\int \\frac{-\\frac{1}{t^2}\\,dt}{\\frac{1}{t}\\cdot\\frac{\\sqrt{1-t^2}}{t}} = \\int \\frac{-1}{\\sqrt{1-t^2}}\\,dt = \\arccos t + C$$',
+    '3. **回代与边界检查**：回代 $t = \\frac{1}{x}$ 得 $\\arccos\\frac{1}{x} + C$（$x>1$）。当 $x < -1$ 时 $\\sqrt{x^2} = -x = |x|$，补上绝对值后求导均满足 $\\frac{1}{x\\sqrt{x^2-1}}$。',
+    '4. **最终答案**：$$\\int \\frac{dx}{x\\sqrt{x^2-1}} = \\arccos\\frac{1}{|x|} + C \\quad (\\text{或 } \\operatorname{arcsec}|x| + C)$$'
+  ].join('\n');
 }
 
 /**
@@ -584,6 +631,23 @@ export async function generateDemoSocraticReply({
   const alreadyFinished = messages.some(
     (m) => m.role === 'assistant' && m.readyForQuiz
   );
+
+  // 显式二次确认解锁完整解析（放行不拦截）
+  if (actionType === 'UNLOCK_FULL_SOLUTION') {
+    return streamDemoReplyText(buildDemoUnlockedFullSolution(subject), signal, onDelta);
+  }
+
+  // 题型速通讲师 Gem：直接输出 ①~④ 完整示范
+  if (activeGemId === 'builtin-gem-exam-sprint') {
+    const fastTrackReply = applyGemStrategyStyle({
+      baseReply: '',
+      activeGemId,
+      activeGemName,
+      subject,
+      stage: 1
+    });
+    return streamDemoReplyText(fastTrackReply, signal, onDelta);
+  }
 
   if (alreadyFinished && !actionType) {
     const finishedNote = `${voice.openFinish}这道题的核心切入点与验算你已经掌握了！如果想继续练下一道题，可以点击左上角会话条「新建会话」，或切换学科体验另一套引导流程。`;

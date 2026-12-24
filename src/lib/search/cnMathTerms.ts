@@ -185,3 +185,121 @@ export function translateMathQueryForAcademicSearch(query: string): {
     matchedTerms
   };
 }
+
+export interface MathQuerySynonymRule {
+  /** 归一化别名（触发正则） */
+  pattern: RegExp;
+  /** 追加或替换的标准数理检索词（用于提升本地伪向量 RAG 召回率） */
+  canonical: string;
+  /** 展示用可读别名说明 */
+  label: string;
+  /** true 表示就地替换为规范词（适合常见错别字），false 表示追加同义扩展词 */
+  replaceInPlace?: boolean;
+}
+
+/**
+ * 本地 RAG 查询同义词与高频错别字归一化规则（零新依赖，严格守卫避免污染非数学闲聊短句）
+ */
+export const MATH_QUERY_SYNONYM_RULES: ReadonlyArray<MathQuerySynonymRule> = [
+  {
+    pattern: /分布积分|分步积分/g,
+    canonical: '分部积分',
+    label: '分布积分→分部积分',
+    replaceInPlace: true
+  },
+  {
+    pattern: /罗必达|罗比达/g,
+    canonical: '洛必达法则',
+    label: '罗必达→洛必达法则',
+    replaceInPlace: true
+  },
+  {
+    pattern: /0\s*比\s*0|0\s*\/\s*0|∞\s*\/\s*∞|未定式|洛必达(?:法则)?/gi,
+    canonical: '未定式 洛必达法则 极限',
+    label: '0比0/未定式/洛必达'
+  },
+  {
+    pattern: /特征向量|特征值|相似对角化|对角化/g,
+    canonical: '特征值 特征向量 相似对角化',
+    label: '特征向量/相似对角化'
+  },
+  {
+    pattern: /泰勒(?:展开|公式)?|麦克劳林(?:公式|展开)?|麦氏展开/g,
+    canonical: '泰勒展开 麦克劳林',
+    label: '泰勒/麦克劳林'
+  },
+  {
+    pattern: /三角代换|正割换元|正弦换元/g,
+    canonical: '三角换元',
+    label: '三角代换/三角换元'
+  },
+  {
+    pattern: /华里士|wallis/gi,
+    canonical: '点火公式',
+    label: '华里士/点火公式'
+  },
+  {
+    pattern: /施密特|gram[-\s]?schmidt/gi,
+    canonical: '施密特正交化',
+    label: '施密特/正交化'
+  },
+  {
+    pattern: /伴随阵/g,
+    canonical: '伴随矩阵',
+    label: '伴随阵→伴随矩阵',
+    replaceInPlace: true
+  },
+  {
+    pattern: /逆阵/g,
+    canonical: '逆矩阵 可逆矩阵',
+    label: '逆阵→逆矩阵',
+    replaceInPlace: true
+  },
+  {
+    pattern: /满秩|\brank\b/gi,
+    canonical: '矩阵的秩',
+    label: '满秩/矩阵的秩'
+  }
+];
+
+/**
+ * 面向本地 RAG 检索的轻量同义词与错别字归一化。
+ * 对非数学闲聊短句（未命中任何规则）原样返回，appliedAliases 为空。
+ */
+export function normalizeMathQuerySynonyms(query: string): {
+  normalizedQuery: string;
+  appliedAliases: string[];
+} {
+  const trimmed = (query || '').trim();
+  if (!trimmed) {
+    return { normalizedQuery: '', appliedAliases: [] };
+  }
+
+  let working = trimmed;
+  const expansions: string[] = [];
+  const appliedAliases: string[] = [];
+
+  for (const rule of MATH_QUERY_SYNONYM_RULES) {
+    rule.pattern.lastIndex = 0;
+    if (!rule.pattern.test(working)) continue;
+    rule.pattern.lastIndex = 0;
+
+    if (rule.replaceInPlace) {
+      working = working.replace(rule.pattern, rule.canonical);
+    } else if (!working.includes(rule.canonical)) {
+      expansions.push(rule.canonical);
+    }
+    if (!appliedAliases.includes(rule.label)) {
+      appliedAliases.push(rule.label);
+    }
+  }
+
+  if (expansions.length === 0) {
+    return { normalizedQuery: working, appliedAliases };
+  }
+
+  return {
+    normalizedQuery: `${working} ${expansions.join(' ')}`.trim(),
+    appliedAliases
+  };
+}

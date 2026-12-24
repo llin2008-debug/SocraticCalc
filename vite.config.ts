@@ -303,6 +303,13 @@ function socraticChatProxyPlugin(): Plugin {
         if (body.tool_choice !== undefined) {
           upstreamPayload.tool_choice = body.tool_choice;
         }
+        if (
+          body.reasoning_effort === 'low' ||
+          body.reasoning_effort === 'medium' ||
+          body.reasoning_effort === 'high'
+        ) {
+          upstreamPayload.reasoning_effort = body.reasoning_effort;
+        }
 
         const headers: Record<string, string> = {
           'Content-Type': 'application/json'

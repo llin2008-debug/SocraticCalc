@@ -25,6 +25,11 @@ import {
   type SocraticCalcBackupPayload
 } from '../../lib/db/backup';
 import {
+  loadReasoningEffort,
+  saveReasoningEffort,
+  type ReasoningEffort
+} from '../../lib/llm/reasoning';
+import {
   DEFAULT_SEARCH_CONFIG,
   QUOTA_TIER_LIMITS
 } from '../../lib/search/searchConfigStorage';
@@ -68,6 +73,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [showApiKey, setShowApiKey] = useState(false);
   const [showSearchKeys, setShowSearchKeys] = useState(false);
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(() =>
+    loadReasoningEffort()
+  );
   const [liveCounts, setLiveCounts] = useState<{
     sessionCount: number;
     memoryCount: number;
@@ -501,6 +509,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
                 <p className="mt-1 text-[11px] text-muted">
                   模型名随官方迭代更新，若测连报 404 可手动替换为最新模型 ID
+                </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="settings-reasoning-effort"
+                  className="mb-1 block text-xs font-medium text-ink/85"
+                >
+                  推理强度（可选，仅支持 reasoning_effort 的模型生效）
+                </label>
+                <select
+                  id="settings-reasoning-effort"
+                  data-reasoning-effort-select="true"
+                  value={reasoningEffort}
+                  onChange={(e) => {
+                    const next = e.target.value as ReasoningEffort;
+                    setReasoningEffort(next);
+                    saveReasoningEffort(next);
+                  }}
+                  className="w-full rounded-xl border border-ink/15 bg-surface/65 px-3 py-2 text-xs text-ink focus:border-accent focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/15 sm:text-sm"
+                >
+                  <option value="auto">跟随模型（不传参）</option>
+                  <option value="low">低（low · 响应更快）</option>
+                  <option value="medium">中（medium · 均衡推理）</option>
+                  <option value="high">高（high · 深度推导）</option>
+                </select>
+                <p className="mt-1 text-[11px] text-muted">
+                  若上游模型不支持该参数并返回 HTTP 400，会自动省略并静默重试一次
                 </p>
               </div>
 

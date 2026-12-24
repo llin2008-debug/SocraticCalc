@@ -28,18 +28,111 @@ interface QuickSlot {
   title: string;
 }
 
-const QUICK_MATH_SLOTS: ReadonlyArray<QuickSlot> = [
+const CALCULUS_MATH_SLOTS: ReadonlyArray<QuickSlot> = [
   { id: 'lim', label: 'lim', latex: '\\lim_{x \\to 0}{#?}', title: '极限' },
   { id: 'int', label: '∫', latex: '\\int_{#?}^{#?}{#?}\\,dx', title: '定积分' },
+  { id: 'indef-int', label: '∫dx', latex: '\\int {#?}\\,dx', title: '不定积分' },
   { id: 'frac', label: 'a/b', latex: '\\frac{#?}{#?}', title: '分式' },
   { id: 'partial', label: '∂/∂x', latex: '\\frac{\\partial {#?}}{\\partial x}', title: '偏导' },
+  { id: 'sum', label: '∑', latex: '\\sum_{n=1}^{\\infty}{#?}', title: '求和/级数' },
+  { id: 'sqrt', label: '√', latex: '\\sqrt{#?}', title: '根号' },
+  { id: 'ln', label: 'ln|x|', latex: '\\ln|{#?}|', title: '自然对数（含绝对值）' },
+  { id: 'taylor-o', label: 'o(xⁿ)', latex: '+ o(x^{#?})', title: '皮亚诺余项' }
+];
+
+const LINALG_MATH_SLOTS: ReadonlyArray<QuickSlot> = [
   {
-    id: 'matrix',
+    id: 'mat2',
     label: '2×2 矩阵',
     latex: '\\begin{pmatrix} #? & #? \\\\ #? & #? \\end{pmatrix}',
     title: '2×2 圆括号矩阵'
   },
-  { id: 'sum', label: '∑', latex: '\\sum_{n=1}^{\\infty}{#?}', title: '求和/级数' }
+  {
+    id: 'mat3',
+    label: '3×3 矩阵',
+    latex:
+      '\\begin{pmatrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{pmatrix}',
+    title: '3×3 圆括号矩阵'
+  },
+  {
+    id: 'det2',
+    label: '2×2 行列式',
+    latex: '\\begin{vmatrix} #? & #? \\\\ #? & #? \\end{vmatrix}',
+    title: '2×2 行列式'
+  },
+  {
+    id: 'det3',
+    label: '3×3 行列式',
+    latex:
+      '\\begin{vmatrix} #? & #? & #? \\\\ #? & #? & #? \\\\ #? & #? & #? \\end{vmatrix}',
+    title: '3×3 行列式'
+  },
+  {
+    id: 'aug-mat',
+    label: '增广矩阵',
+    latex:
+      '\\left(\\begin{array}{cc|c} #? & #? & #? \\\\ #? & #? & #? \\end{array}\\right)',
+    title: '增广矩阵 (A|b)'
+  },
+  {
+    id: 'col-vec',
+    label: '列向量',
+    latex: '\\begin{pmatrix} #? \\\\ #? \\\\ #? \\end{pmatrix}',
+    title: '3 维列向量'
+  },
+  {
+    id: 'transpose',
+    label: 'Aᵀ 转置',
+    latex: 'A^{\\mathsf{T}}',
+    title: '矩阵转置'
+  },
+  {
+    id: 'inverse',
+    label: 'A⁻¹ 逆矩阵',
+    latex: 'A^{-1}',
+    title: '逆矩阵'
+  },
+  { id: 'lambda', label: 'λ 特征值', latex: '\\lambda', title: '特征值 λ' },
+  {
+    id: 'rank',
+    label: 'rank(A)',
+    latex: '\\mathrm{rank}(A)',
+    title: '矩阵的秩'
+  },
+  {
+    id: 'inner',
+    label: '⟨α,β⟩ 内积',
+    latex: '\\langle \\alpha, \\beta \\rangle',
+    title: '内积'
+  },
+  { id: 'perp', label: '⊥ 正交', latex: '\\perp', title: '正交符号' },
+  { id: 'sim', label: '∼ 相似', latex: '\\sim', title: '矩阵相似' },
+  { id: 'simeq', label: '≃ 等价', latex: '\\simeq', title: '矩阵等价' }
+];
+
+const GENERAL_MATH_SLOTS: ReadonlyArray<QuickSlot> = [
+  { id: 'neq', label: '≠', latex: '\\neq', title: '不等于' },
+  { id: 'leq', label: '≤', latex: '\\leq', title: '小于等于' },
+  { id: 'geq', label: '≥', latex: '\\geq', title: '大于等于' },
+  { id: 'approx', label: '≈', latex: '\\approx', title: '约等于' },
+  { id: 'infty', label: '∞', latex: '\\infty', title: '无穷' },
+  { id: 'implies', label: '⇒', latex: '\\Rightarrow', title: '推出' },
+  { id: 'iff', label: '⇔', latex: '\\Leftrightarrow', title: '等价于' },
+  { id: 'forall', label: '∀', latex: '\\forall', title: '任意' },
+  { id: 'exists', label: '∃', latex: '\\exists', title: '存在' },
+  { id: 'in', label: '∈', latex: '\\in', title: '属于' },
+  { id: 'pm', label: '±', latex: '\\pm', title: '正负' },
+  { id: 'cdot', label: '·', latex: '\\cdot', title: '点乘' }
+];
+
+const BUILTIN_SYMBOL_TABS: ReadonlyArray<{
+  id: 'calculus' | 'linalg' | 'general';
+  label: string;
+  items: ReadonlyArray<QuickSlot>;
+}> = [
+  { id: 'calculus', label: '微积分', items: CALCULUS_MATH_SLOTS },
+  { id: 'linalg', label: '线性代数', items: LINALG_MATH_SLOTS },
+  { id: 'general', label: '通用符号', items: GENERAL_MATH_SLOTS }
 ];
 
 type DynamicMathfieldEl = HTMLElement & {
@@ -113,7 +206,7 @@ async function ensureMathliveLoaded() {
 function formatWrappedLatex(rawLatex: string, mode: 'inline' | 'block'): string {
   const cleaned = rawLatex.trim();
   if (!cleaned) return '';
-  if (mode === 'block' || /\\begin\{(?:p|b|v|B|V)?matrix\}/.test(cleaned)) {
+  if (mode === 'block' || /\\begin\{(?:p|b|v|B|V)?matrix\}|\\begin\{array\}/.test(cleaned)) {
     return `\n$$\n${cleaned}\n$$\n`;
   }
   return `$${cleaned}$`;
@@ -135,7 +228,7 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
   const [latexValue, setLatexValue] = useState('');
   const [wrapMode, setWrapMode] = useState<'inline' | 'block'>('inline');
   const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [activeSymbolTab, setActiveSymbolTab] = useState<string>('common');
+  const [activeSymbolTab, setActiveSymbolTab] = useState<string>('calculus');
 
   const validExtraGroups = useMemo(
     () => extraGroups.filter((group) => group.items.length > 0),
@@ -143,19 +236,32 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
   );
 
   useEffect(() => {
-    if (activeSymbolTab === 'common') return;
+    if (
+      activeSymbolTab === 'calculus' ||
+      activeSymbolTab === 'linalg' ||
+      activeSymbolTab === 'general'
+    ) {
+      return;
+    }
     if (!validExtraGroups.some((group) => group.id === activeSymbolTab)) {
-      setActiveSymbolTab('common');
+      setActiveSymbolTab('calculus');
     }
   }, [activeSymbolTab, validExtraGroups]);
 
   const activeExtraGroup = useMemo(
     () =>
-      activeSymbolTab === 'common'
+      activeSymbolTab === 'calculus' ||
+      activeSymbolTab === 'linalg' ||
+      activeSymbolTab === 'general'
         ? null
         : validExtraGroups.find((group) => group.id === activeSymbolTab) ?? null,
     [activeSymbolTab, validExtraGroups]
   );
+
+  const activeBuiltinSlots = useMemo(() => {
+    const found = BUILTIN_SYMBOL_TABS.find((t) => t.id === activeSymbolTab);
+    return found ? found.items : CALCULUS_MATH_SLOTS;
+  }, [activeSymbolTab]);
 
   const handleInsertRef = useRef<() => void>(() => {});
   const onCloseRef = useRef(onClose);
@@ -449,55 +555,59 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
         </div>
       </div>
 
-      {/* 常用结构快捷槽 + 符号包插件收编（有已启用符号包时显示分组 Tab，统一多行自适应网格） */}
+      {/* 学科分组切换：微积分 / 线性代数 / 通用符号 + 自定义符号包插件 */}
       <div className="min-w-0 space-y-1.5">
-        {validExtraGroups.length > 0 && (
-          <div
-            role="tablist"
-            aria-label="快捷符号分组"
-            data-mathlive-symbol-tabs="true"
-            className="flex min-w-0 flex-wrap items-center gap-1 border-b border-ink/10 pb-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeSymbolTab === 'common'}
-              data-mathlive-symbol-tab="common"
-              onClick={() => setActiveSymbolTab('common')}
-              className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                activeSymbolTab === 'common'
-                  ? 'bg-accent text-white shadow-sm'
-                  : 'bg-surface text-muted hover:text-ink'
-              }`}
-            >
-              常用结构
-            </button>
-            {validExtraGroups.map((group) => {
-              const isSelected = activeSymbolTab === group.id;
-              return (
-                <button
-                  key={group.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  data-mathlive-symbol-tab={group.id}
-                  onClick={() => setActiveSymbolTab(group.id)}
-                  className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                    isSelected
-                      ? 'bg-accent text-white shadow-sm'
-                      : 'bg-accent-soft/60 text-accent hover:bg-accent-soft'
-                  }`}
-                >
-                  {group.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <div
+          role="tablist"
+          aria-label="快捷符号分组"
+          data-mathlive-symbol-tabs="true"
+          className="flex min-w-0 flex-wrap items-center gap-1 border-b border-ink/10 pb-1.5"
+        >
+          {BUILTIN_SYMBOL_TABS.map((tab) => {
+            const isSelected = activeSymbolTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                data-mathlive-symbol-tab={tab.id}
+                onClick={() => setActiveSymbolTab(tab.id)}
+                className={`rounded-lg px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                  isSelected
+                    ? 'bg-accent text-white shadow-sm'
+                    : 'bg-surface text-muted hover:text-ink'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+          {validExtraGroups.map((group) => {
+            const isSelected = activeSymbolTab === group.id;
+            return (
+              <button
+                key={group.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                data-mathlive-symbol-tab={group.id}
+                onClick={() => setActiveSymbolTab(group.id)}
+                className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                  isSelected
+                    ? 'bg-accent text-white shadow-sm'
+                    : 'bg-accent-soft/60 text-accent hover:bg-accent-soft'
+                }`}
+              >
+                {group.label}
+              </button>
+            );
+          })}
+        </div>
 
         <div
           data-mathlive-symbol-grid="true"
-          className="flex max-h-[108px] min-w-0 flex-wrap gap-1.5 overflow-y-auto pb-0.5"
+          className="flex max-h-[124px] min-w-0 flex-wrap gap-1.5 overflow-y-auto pb-0.5"
         >
           {activeExtraGroup
             ? activeExtraGroup.items.map((item) => (
@@ -512,12 +622,13 @@ export const MathLivePopover: React.FC<MathLivePopoverProps> = ({
                   {item.label}
                 </button>
               ))
-            : QUICK_MATH_SLOTS.map((slot) => (
+            : activeBuiltinSlots.map((slot) => (
                 <button
                   key={slot.id}
                   type="button"
                   disabled={disabled || loadState !== 'ready'}
                   title={slot.title}
+                  data-mathlive-slot={slot.id}
                   onClick={() => handleInsertSlot(slot.latex)}
                   className="shrink-0 rounded-lg border border-ink/15 bg-surface px-2 py-1 font-mono text-[11px] font-medium text-ink transition-colors hover:border-accent/45 hover:bg-accent-soft hover:text-accent disabled:opacity-45"
                 >

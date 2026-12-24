@@ -29,9 +29,11 @@ import {
   saveDeclarativePlugin,
   toggleDeclarativePlugin
 } from '../../lib/plugins/pluginRepo';
+import { listMemories } from '../../lib/db/memoryRepo';
 import { loadExamDocumentsAsync } from '../../lib/rag/examStorage';
 import { getQuotaLimits } from '../../lib/search/searchConfigStorage';
 import { UNCLASSIFIED_SUBJECT_ID } from '../../lib/subjects/subjectStorage';
+import type { LearnerMemoryItem } from '../../types/memory';
 import type {
   DeclarativePlugin,
   DeclarativePluginType,
@@ -50,6 +52,7 @@ export interface CreatorStudioViewProps {
   activeGemId: string;
   activeThemeId?: string;
   quotaTier?: QuotaTier;
+  storageRevision?: number;
   initialSubTab?: StudioSubTab;
   initialWidgetId?: string | null;
   onSelectGem?: (gemId: string) => void;
@@ -152,6 +155,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
   activeGemId,
   activeThemeId,
   quotaTier = 'standard',
+  storageRevision = 0,
   initialSubTab = 'create',
   initialWidgetId,
   onSelectGem,
@@ -171,6 +175,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
 
   const [filterType, setFilterType] = useState<'all' | DeclarativePluginType>('all');
   const [ragDocs, setRagDocs] = useState<ExamDocument[]>([]);
+  const [weakMemories, setWeakMemories] = useState<LearnerMemoryItem[]>([]);
   const [importText, setImportText] = useState('');
   const [importOpen, setImportOpen] = useState(false);
   const [notice, setNotice] = useState<{
@@ -179,10 +184,11 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
   } | null>(null);
 
   const [editingGem, setEditingGem] = useState<{
-    mode: 'clone' | 'edit';
-    source: GemPlugin;
+    mode: 'create' | 'clone' | 'edit';
+    source?: GemPlugin;
     name: string;
     description: string;
+    suggestedSubject: 'all' | SubjectType;
     strategyPrompt: string;
     boundRagDocIds: string[];
   } | null>(null);
@@ -206,6 +212,18 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
       setRagDocs(docs);
     });
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listMemories({ onlyEnabled: true, kind: 'weakness' }).then((items) => {
+      if (!cancelled) {
+        setWeakMemories(items.slice(0, 3));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [storageRevision]);
 
   const handleInsertLatexInLab = useCallback(async (latex: string) => {
     try {
@@ -264,12 +282,35 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
     }
   };
 
+  const customGems = plugins.filter(
+    (p): p is GemPlugin => p.type === 'gem' && !p.builtin
+  );
+
+  const handleOpenCreateGem = (prefill?: {
+    name?: string;
+    description?: string;
+    strategyPrompt?: string;
+    suggestedSubject?: 'all' | SubjectType;
+  }) => {
+    setEditingGem({
+      mode: 'create',
+      name: prefill?.name ?? '',
+      description: prefill?.description ?? '',
+      suggestedSubject: prefill?.suggestedSubject ?? 'all',
+      strategyPrompt:
+        prefill?.strategyPrompt ??
+        '仅针对具体题目分步引导，先帮我识别题型特征与起手式，严禁直接给出最终答案。',
+      boundRagDocIds: []
+    });
+  };
+
   const handleOpenCloneGem = (gem: GemPlugin) => {
     setEditingGem({
       mode: 'clone',
       source: gem,
       name: `${gem.name}（改写版）`,
       description: gem.description ?? '',
+      suggestedSubject: gem.config.suggestedSubject ?? 'all',
       strategyPrompt: gem.config.strategyPrompt,
       boundRagDocIds: [...(gem.config.boundRagDocIds ?? [])]
     });
@@ -281,6 +322,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
       source: gem,
       name: gem.name,
       description: gem.description ?? '',
+      suggestedSubject: gem.config.suggestedSubject ?? 'all',
       strategyPrompt: gem.config.strategyPrompt,
       boundRagDocIds: [...(gem.config.boundRagDocIds ?? [])]
     });
@@ -296,20 +338,19 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
 
     try {
       let saved: DeclarativePlugin;
-      if (editingGem.mode === 'clone') {
-        saved = await duplicatePluginAsCustom(editingGem.source, {
-          name: editingGem.name.trim(),
-          description: editingGem.description.trim(),
-          strategyPrompt: editingGem.strategyPrompt.trim(),
-          boundRagDocIds: editingGem.boundRagDocIds
-        });
-      } else {
+      if (editingGem.mode === 'create') {
+        const suffix = Math.random().toString(36).slice(2, 6);
         saved = await saveDeclarativePlugin({
-          ...editingGem.source,
+          id: `custom-gem-${Date.now().toString(36)}-${suffix}`,
+          type: 'gem',
           name: editingGem.name.trim(),
           description: editingGem.description.trim() || undefined,
+          version: '1.0.0',
+          enabled: true,
+          updatedAt: new Date().toISOString(),
           config: {
-            ...editingGem.source.config,
+            badge: '自定',
+            suggestedSubject: editingGem.suggestedSubject,
             strategyPrompt: editingGem.strategyPrompt.trim(),
             boundRagDocIds:
               editingGem.boundRagDocIds.length > 0
@@ -317,6 +358,30 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                 : undefined
           }
         });
+      } else if (editingGem.mode === 'clone' && editingGem.source) {
+        saved = await duplicatePluginAsCustom(editingGem.source, {
+          name: editingGem.name.trim(),
+          description: editingGem.description.trim(),
+          strategyPrompt: editingGem.strategyPrompt.trim(),
+          boundRagDocIds: editingGem.boundRagDocIds
+        });
+      } else if (editingGem.source) {
+        saved = await saveDeclarativePlugin({
+          ...editingGem.source,
+          name: editingGem.name.trim(),
+          description: editingGem.description.trim() || undefined,
+          config: {
+            ...editingGem.source.config,
+            suggestedSubject: editingGem.suggestedSubject,
+            strategyPrompt: editingGem.strategyPrompt.trim(),
+            boundRagDocIds:
+              editingGem.boundRagDocIds.length > 0
+                ? editingGem.boundRagDocIds
+                : undefined
+          }
+        });
+      } else {
+        return;
       }
 
       const nextList = plugins.some((p) => p.id === saved.id)
@@ -328,7 +393,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
       setEditingGem(null);
       setNotice({
         tone: 'emerald',
-        text: `已保存并启用 Gem 导师「${saved.name}」。`
+        text: `已保存并启用 Gem 导师「${saved.name}」，已同步至对话顶栏与今日主页。`
       });
     } catch (err) {
       setNotice({
@@ -461,9 +526,270 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
         </div>
       </section>
 
-      {/* 分区 1：AI 创造模式 */}
+      {/* 分区 1：AI 创造模式 + 薄弱记忆快捷芯片 + 助教 Gem 定制 */}
       {subTab === 'create' && (
         <section className="space-y-3">
+          {/* 薄弱记忆一键定制草稿芯片 */}
+          <div
+            data-studio-weakness-chips="true"
+            className="rounded-2xl border border-border bg-canvas p-3.5 shadow-sm"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-ink">
+                薄弱记忆一键定制
+              </span>
+              <span className="text-[10px] text-muted">
+                基于长期记忆自动提取近期薄弱点，一键预填草稿
+              </span>
+            </div>
+            {weakMemories.length === 0 ? (
+              <p className="mt-2 text-[11px] text-muted">
+                暂未记录薄弱记忆。在对话中沉淀错题或前往「长期记忆」添加薄弱点后，这里会自动浮现快捷定制芯片。
+              </p>
+            ) : (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {weakMemories.map((mem) => {
+                  const tagLabel = mem.tags?.[0] || mem.topic;
+                  return (
+                    <div
+                      key={mem.id}
+                      className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-accent/25 bg-accent-soft/45 p-1"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFreeCreateOpen(true);
+                          setFreeCreateError(null);
+                          setFreeCreateText(
+                            `【创造模式】请针对我的薄弱点「${tagLabel}」（${mem.insight}）设计一个可交互的数学 Canvas 演示，直观讲清易错点与几何直观。`
+                          );
+                        }}
+                        className="rounded-lg bg-canvas px-2 py-1 text-[11px] font-medium text-accent transition-colors hover:bg-accent hover:text-white"
+                      >
+                        针对「{tagLabel}」定制交互画布
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOpenCreateGem({
+                            name: `${tagLabel}专项助教`,
+                            description: `针对薄弱点「${mem.topic}」的分步纠偏教练`,
+                            suggestedSubject: mem.subject ?? 'all',
+                            strategyPrompt: `重点关注学生在「${tagLabel}」上的易错点：${mem.insight}。每轮先提醒核查前提与边界，再一步步追问关键变形，严守防剧透铁律。`
+                          })
+                        }
+                        className="rounded-lg px-2 py-1 text-[11px] font-medium text-ink/80 transition-colors hover:bg-canvas hover:text-accent"
+                      >
+                        定制专项助教
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {notice && (
+            <div
+              role="status"
+              className={`flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                notice.tone === 'emerald'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                  : notice.tone === 'rose'
+                    ? 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+              }`}
+            >
+              <div className="flex items-start gap-1.5">
+                {notice.tone === 'emerald' ? (
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{notice.text}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭提示"
+                onClick={() => setNotice(null)}
+                className="shrink-0 opacity-70 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* 助教 Gem 定制区（接管自定义 Gem 新建 / 编辑 / 删除，实时同步至对话顶栏与今日主页） */}
+          <div
+            data-studio-gem-customizer="true"
+            className="rounded-2xl border border-border bg-canvas p-4 shadow-sm"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-ink">助教 Gem 定制</h3>
+                <p className="mt-0.5 text-[11px] text-muted">
+                  新建、编辑或删除自定义助教策略，保存后实时同步至对话顶栏与今日主页
+                </p>
+              </div>
+              <button
+                type="button"
+                data-studio-new-gem-btn="true"
+                onClick={() => handleOpenCreateGem()}
+                className="inline-flex items-center gap-1 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>新建自定义 Gem</span>
+              </button>
+            </div>
+
+            {editingGem && (
+              <form
+                onSubmit={(e) => void handleSaveGemEditor(e)}
+                className="mt-3 space-y-2.5 rounded-2xl border border-accent/35 bg-surface/65 p-3.5"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-ink sm:text-sm">
+                    {editingGem.mode === 'create'
+                      ? '新建自定义助教 Gem'
+                      : editingGem.mode === 'clone'
+                        ? `复制并改写「${editingGem.source?.name ?? ''}」`
+                        : `编辑自定义 Gem「${editingGem.source?.name ?? ''}」`}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setEditingGem(null)}
+                    className="text-xs text-muted hover:text-ink"
+                  >
+                    取消
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={editingGem.name}
+                    onChange={(e) =>
+                      setEditingGem({ ...editingGem, name: e.target.value })
+                    }
+                    maxLength={40}
+                    placeholder="Gem 名称（如：概率论挑刺教练）"
+                    className="w-full rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:outline-none sm:col-span-2"
+                  />
+                  <select
+                    value={editingGem.suggestedSubject}
+                    onChange={(e) =>
+                      setEditingGem({
+                        ...editingGem,
+                        suggestedSubject: e.target.value as 'all' | SubjectType
+                      })
+                    }
+                    className="w-full rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
+                  >
+                    <option value="all">通用学科</option>
+                    <option value="calculus">高等数学</option>
+                    <option value="linalg">线性代数</option>
+                  </select>
+                </div>
+                <input
+                  type="text"
+                  value={editingGem.description}
+                  onChange={(e) =>
+                    setEditingGem({ ...editingGem, description: e.target.value })
+                  }
+                  maxLength={140}
+                  placeholder="简短简介（选填，将展示在主页与下拉列表中）"
+                  className="w-full rounded-xl border border-ink/15 bg-canvas px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:outline-none"
+                />
+                <textarea
+                  rows={3}
+                  value={editingGem.strategyPrompt}
+                  onChange={(e) =>
+                    setEditingGem({ ...editingGem, strategyPrompt: e.target.value })
+                  }
+                  maxLength={1200}
+                  placeholder="填写教学风格与引导规则提示词（不会突破 AC-2 防剧透铁律）"
+                  className="w-full rounded-xl border border-ink/15 bg-canvas p-2.5 text-xs leading-relaxed text-ink focus:border-accent focus:outline-none"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingGem(null)}
+                    className="rounded-xl border border-ink/15 bg-canvas px-3 py-1.5 text-xs font-medium text-muted hover:text-ink"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    data-studio-save-gem-btn="true"
+                    className="rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover"
+                  >
+                    保存并启用
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="mt-3 space-y-2">
+              {customGems.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-border bg-surface/40 px-3 py-3 text-center text-[11px] text-muted">
+                  暂无自定义 Gem，点击右上角「新建自定义 Gem」或上方薄弱记忆芯片即可快速创建。
+                </p>
+              ) : (
+                customGems.map((gem) => (
+                  <div
+                    key={gem.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface/55 px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-bold text-ink">
+                          {gem.name}
+                        </span>
+                        <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[9px] font-semibold text-accent">
+                          自定
+                        </span>
+                        {gem.id === activeGemId && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            当前启用
+                          </span>
+                        )}
+                      </div>
+                      {gem.description && (
+                        <p className="mt-0.5 truncate text-[11px] text-muted">
+                          {gem.description}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onSelectGem?.(gem.id)}
+                        className="rounded-lg border border-ink/15 bg-canvas px-2 py-1 text-[11px] font-medium text-ink hover:border-accent/40 hover:text-accent"
+                      >
+                        设为当前
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`编辑自定义 Gem ${gem.name}`}
+                        onClick={() => handleOpenEditGem(gem)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-canvas hover:text-ink"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`删除自定义 Gem ${gem.name}`}
+                        onClick={() => void handleDelete(gem)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-rose-500/15 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
           <div className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">
             <h3 className="text-sm font-bold text-ink">
               自然语言创造插件、Skill 与交互 Canvas
@@ -820,9 +1146,11 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-bold text-ink sm:text-sm">
-                  {editingGem.mode === 'clone'
-                    ? `复制并改写「${editingGem.source.name}」`
-                    : `编辑自定义 Gem「${editingGem.source.name}」`}
+                  {editingGem.mode === 'create'
+                    ? '新建自定义 Gem'
+                    : editingGem.mode === 'clone'
+                      ? `复制并改写「${editingGem.source?.name ?? ''}」`
+                      : `编辑自定义 Gem「${editingGem.source?.name ?? ''}」`}
                 </h3>
                 <button
                   type="button"

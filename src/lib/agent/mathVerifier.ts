@@ -11,7 +11,16 @@ export type MathVerifyMode =
   | 'derivative'
   | 'indefinite_integral'
   | 'definite_integral'
-  | 'equation_root';
+  | 'equation_root'
+  | 'matrix_det';
+
+export interface MathVerifySamplePoint {
+  x?: number;
+  actual?: number;
+  expected?: number;
+  error?: number;
+  label?: string;
+}
 
 export interface VerifyMathInput {
   mode: MathVerifyMode | string;
@@ -27,6 +36,7 @@ export interface VerifyMathInput {
   upper?: number | string;
   expectedValue?: number | string;
   root?: number | string;
+  matrix?: unknown;
   domain?: [number, number];
   variable?: string;
 }
@@ -38,6 +48,8 @@ export interface VerifyMathResult {
   validPoints?: number;
   maxError?: number;
   computedValue?: number;
+  expectedValue?: number;
+  samples?: MathVerifySamplePoint[];
   summary: string;
   error?: string;
 }
@@ -698,8 +710,105 @@ function formatErrSci(val: number | undefined): string {
   return val.toExponential(1);
 }
 
+function roundSampleNum(val: number): number {
+  return Number(val.toFixed(6));
+}
+
+function parseNumericMatrix(
+  raw: unknown
+): { ok: true; matrix: number[][] } | { ok: false; error: string } {
+  let rows: unknown[][] | null = null;
+
+  if (Array.isArray(raw)) {
+    if (raw.every((row) => Array.isArray(row))) {
+      rows = raw as unknown[][];
+    } else {
+      return { ok: false, error: 'matrix 必须是二维数组（如 [[1,2],[3,4]]）。' };
+    }
+  } else if (typeof raw === 'string' && raw.trim()) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed) as unknown;
+        if (Array.isArray(parsed) && parsed.every((r) => Array.isArray(r))) {
+          rows = parsed as unknown[][];
+        } else {
+          return { ok: false, error: 'matrix JSON 必须是二维数组。' };
+        }
+      } catch {
+        return { ok: false, error: 'matrix JSON 解析失败。' };
+      }
+    } else {
+      // 兼容 LaTeX \begin{pmatrix}...\end{pmatrix} / \begin{vmatrix}...\end{vmatrix} 或分号字符串 "1,2;3,4"
+      const inner = trimmed
+        .replace(/\\begin\{(?:p|b|v|B|V)?matrix\}/gi, '')
+        .replace(/\\end\{(?:p|b|v|B|V)?matrix\}/gi, '')
+        .replace(/\$\$/g, '')
+        .replace(/\$/g, '')
+        .trim();
+      const rowStrings = inner
+        .split(/\\\\|;|\n/)
+        .map((r) => r.trim())
+        .filter((r) => r.length > 0);
+      rows = rowStrings.map((rowStr) =>
+        rowStr
+          .split(/&|,|\s+/)
+          .map((cell) => cell.trim())
+          .filter((cell) => cell.length > 0)
+      );
+    }
+  } else {
+    return { ok: false, error: 'matrix_det 模式需要提供 matrix 参数（2×2 或 3×3 方阵）。' };
+  }
+
+  const size = rows.length;
+  if (size !== 2 && size !== 3) {
+    return {
+      ok: false,
+      error: `matrix_det 仅支持 2×2 或 3×3 方阵（当前行数：${size}）。`
+    };
+  }
+
+  const numeric: number[][] = [];
+  for (let r = 0; r < size; r += 1) {
+    if (rows[r].length !== size) {
+      return {
+        ok: false,
+        error: `matrix 必须是 ${size}×${size} 方阵（第 ${r + 1} 行列数为 ${rows[r].length}）。`
+      };
+    }
+    const numRow: number[] = [];
+    for (let c = 0; c < size; c += 1) {
+      const cell = rows[r][c];
+      const cellInput =
+        typeof cell === 'number' || typeof cell === 'string' ? cell : undefined;
+      const resolved = resolveNumericOrConstExpr(
+        cellInput,
+        `matrix[${r}][${c}]`
+      );
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+      numRow.push(resolved.value);
+    }
+    numeric.push(numRow);
+  }
+
+  return { ok: true, matrix: numeric };
+}
+
+function computeDeterminant(m: number[][]): number {
+  if (m.length === 2) {
+    return m[0][0] * m[1][1] - m[0][1] * m[1][0];
+  }
+  const [a, b, c] = m[0];
+  const [d, e, f] = m[1];
+  const [g, h, i] = m[2];
+  return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+}
+
 /**
- * 确定性数值验算入口（支持 5 种模式）
+ * 确定性数值验算入口（支持 6 种模式）
  */
 export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult {
   const mode = typeof input.mode === 'string' ? input.mode.trim() : '';
@@ -743,6 +852,7 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
     }
 
     const points = buildSamplePoints(input.domain);
+    const samples: MathVerifySamplePoint[] = [];
     let validPoints = 0;
     let maxError = 0;
     let passedAll = true;
@@ -756,6 +866,14 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
       const tol = 1e-5 * Math.max(1, Math.abs(a), Math.abs(b));
       if (err > maxError) maxError = err;
       if (err > tol) passedAll = false;
+      if (samples.length < 8) {
+        samples.push({
+          x: roundSampleNum(x),
+          actual: roundSampleNum(a),
+          expected: roundSampleNum(b),
+          error: Number(err.toExponential(2))
+        });
+      }
     }
 
     if (validPoints < MIN_VALID_SAMPLE_POINTS) {
@@ -776,6 +894,7 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
       mode,
       validPoints,
       maxError,
+      samples,
       summary: verified
         ? `equivalence 抽点验算通过（${validPoints} 个有效点，最大误差 ${formatErrSci(maxError)}）。`
         : `equivalence 抽点验算发现偏差（${validPoints} 个有效点，最大误差 ${formatErrSci(maxError)}）。`
@@ -817,6 +936,7 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
     }
 
     const points = buildSamplePoints(input.domain);
+    const samples: MathVerifySamplePoint[] = [];
     let validPoints = 0;
     let maxError = 0;
     let passedAll = true;
@@ -839,6 +959,14 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
       const tol = 1e-5 * Math.max(1, Math.abs(numDeriv), Math.abs(expVal));
       if (err > maxError) maxError = err;
       if (err > tol) passedAll = false;
+      if (samples.length < 8) {
+        samples.push({
+          x: roundSampleNum(x),
+          actual: roundSampleNum(numDeriv),
+          expected: roundSampleNum(expVal),
+          error: Number(err.toExponential(2))
+        });
+      }
     }
 
     if (validPoints < MIN_VALID_SAMPLE_POINTS) {
@@ -859,6 +987,7 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
       mode,
       validPoints,
       maxError,
+      samples,
       summary: verified
         ? `derivative 中心差分验算通过（${validPoints} 个有效点，最大误差 ${formatErrSci(maxError)}）。`
         : `derivative 中心差分验算发现偏差（${validPoints} 个有效点，最大误差 ${formatErrSci(maxError)}）。`
@@ -908,6 +1037,7 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
     }
 
     const points = buildSamplePoints(input.domain);
+    const samples: MathVerifySamplePoint[] = [];
     let validPoints = 0;
     let maxError = 0;
     let passedAll = true;
@@ -930,6 +1060,14 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
       const tol = 1e-5 * Math.max(1, Math.abs(numDeriv), Math.abs(target));
       if (err > maxError) maxError = err;
       if (err > tol) passedAll = false;
+      if (samples.length < 8) {
+        samples.push({
+          x: roundSampleNum(x),
+          actual: roundSampleNum(numDeriv),
+          expected: roundSampleNum(target),
+          error: Number(err.toExponential(2))
+        });
+      }
     }
 
     if (validPoints < MIN_VALID_SAMPLE_POINTS) {
@@ -950,6 +1088,7 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
       mode,
       validPoints,
       maxError,
+      samples,
       summary: verified
         ? `indefinite_integral 求导反验通过（${validPoints} 个有效点，最大误差 ${formatErrSci(maxError)}，兼容任意常数 + C）。`
         : `indefinite_integral 求导反验发现偏差（${validPoints} 个有效点，最大误差 ${formatErrSci(maxError)}）。`
@@ -1053,6 +1192,15 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
       validPoints: SIMPSON_SEGMENTS + 1,
       maxError,
       computedValue,
+      expectedValue: expectedRes.value,
+      samples: [
+        {
+          label: `[${roundSampleNum(a)}, ${roundSampleNum(b)}] 辛普森积分`,
+          actual: roundSampleNum(computedValue),
+          expected: roundSampleNum(expectedRes.value),
+          error: Number(maxError.toExponential(2))
+        }
+      ],
       summary: verified
         ? `definite_integral 复化辛普森验算通过（计算值 ${computedValue.toFixed(6)}，误差 ${formatErrSci(maxError)}）。`
         : `definite_integral 复化辛普森验算发现偏差（计算值 ${computedValue.toFixed(6)}，期望 ${expectedRes.value.toFixed(6)}，误差 ${formatErrSci(maxError)}）。`
@@ -1126,9 +1274,83 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
       validPoints: 1,
       maxError,
       computedValue: l - r,
+      expectedValue: 0,
+      samples: [
+        {
+          x: roundSampleNum(rootRes.value),
+          actual: roundSampleNum(l),
+          expected: roundSampleNum(r),
+          error: Number(maxError.toExponential(2)),
+          label: '代入方程两侧'
+        }
+      ],
       summary: verified
         ? `equation_root 代入验算通过（残差 ${formatErrSci(maxError)}）。`
         : `equation_root 代入验算发现偏差（左=${l.toFixed(6)}，右=${r.toFixed(6)}，残差 ${formatErrSci(maxError)}）。`
+    };
+  }
+
+  if (mode === 'matrix_det') {
+    const matRes = parseNumericMatrix(input.matrix);
+    if (!matRes.ok) {
+      return {
+        ok: false,
+        verified: false,
+        mode,
+        summary: matRes.error,
+        error: matRes.error
+      };
+    }
+
+    const expectedRes = resolveNumericOrConstExpr(
+      input.expectedValue ?? input.expected,
+      '期望行列式值 expectedValue'
+    );
+    if (!expectedRes.ok) {
+      return {
+        ok: false,
+        verified: false,
+        mode,
+        summary: expectedRes.error,
+        error: expectedRes.error
+      };
+    }
+
+    const detValue = computeDeterminant(matRes.matrix);
+    if (!Number.isFinite(detValue)) {
+      return {
+        ok: false,
+        verified: false,
+        mode,
+        summary: '行列式计算结果非有限实数。',
+        error: '行列式结果非有限实数。'
+      };
+    }
+
+    const maxError = Math.abs(detValue - expectedRes.value);
+    const tol = 1e-6 * Math.max(1, Math.abs(detValue), Math.abs(expectedRes.value));
+    const verified = maxError < tol;
+    const dim = matRes.matrix.length;
+
+    return {
+      ok: true,
+      verified,
+      mode,
+      validPoints: 1,
+      maxError,
+      computedValue: detValue,
+      expectedValue: expectedRes.value,
+      samples: [
+        {
+          label: `${dim}×${dim} 行列式`,
+          actual: roundSampleNum(detValue),
+          expected: roundSampleNum(expectedRes.value),
+          error: Number(maxError.toExponential(2))
+        }
+      ],
+      summary: verified
+        ? `matrix_det ${dim}×${dim} 行列式验算通过（计算值 ${roundSampleNum(detValue)}，误差 ${formatErrSci(maxError)}）。`
+        : `matrix_det ${dim}×${dim} 行列式验算发现偏差（计算值 ${roundSampleNum(detValue)}，期望 ${roundSampleNum(expectedRes.value)}，误差 ${formatErrSci(maxError)}）。`
     };
   }
 
@@ -1136,7 +1358,7 @@ export function verifyMathNumerically(input: VerifyMathInput): VerifyMathResult 
     ok: false,
     verified: false,
     mode,
-    summary: `不支持的验算模式："${mode}"（仅支持 equivalence / derivative / indefinite_integral / definite_integral / equation_root）。`,
+    summary: `不支持的验算模式："${mode}"（仅支持 equivalence / derivative / indefinite_integral / definite_integral / equation_root / matrix_det）。`,
     error: `不支持的验算模式：${mode}`
   };
 }
