@@ -51,6 +51,11 @@
   --font-reading:
     'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia,
     serif;
+  --font-display:
+    'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia,
+    serif;
+  --hairline: rgba(28, 25, 23, 0.08);
+  --shadow-composer: 0 2px 14px -2px rgba(28, 25, 23, 0.06), 0 1px 3px rgba(28, 25, 23, 0.03);
   --math-vk-height: 0px;
   --hue: 22;
 }
@@ -72,6 +77,11 @@
   --success: #4CA37E;
   --success-soft: rgba(76, 163, 126, 0.16);
   --success-border: rgba(76, 163, 126, 0.34);
+  --font-display:
+    'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia,
+    serif;
+  --hairline: rgba(237, 231, 222, 0.08);
+  --shadow-composer: 0 4px 18px -4px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
 
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -112,6 +122,11 @@
   --success: #3A7257;
   --success-soft: rgba(58, 114, 87, 0.12);
   --success-border: rgba(58, 114, 87, 0.28);
+  --font-display:
+    -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --hairline: rgba(15, 23, 42, 0.08);
+  --shadow-composer: 0 2px 14px -2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.03);
 
   /* 圆角体系（清爽锐利 · 现代锐利） */
   --radius-sm: 6px;
@@ -153,6 +168,11 @@
   --success: #4CA37E;
   --success-soft: rgba(76, 163, 126, 0.16);
   --success-border: rgba(76, 163, 126, 0.34);
+  --font-display:
+    -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --hairline: rgba(255, 255, 255, 0.07);
+  --shadow-composer: 0 6px 24px -4px rgba(0, 0, 0, 0.55), 0 1px 2px rgba(0, 0, 0, 0.35);
 
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -223,11 +243,22 @@
 .sc-btn-primary {
   background-color: var(--btn-primary-bg);
   color: var(--btn-primary-text);
-  transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
 }
 
 .sc-btn-primary:hover:not(:disabled) {
   background-color: var(--btn-primary-hover);
+}
+
+.sc-btn-primary:disabled {
+  background-color: rgb(var(--color-ink) / 0.07);
+  color: rgb(var(--color-muted) / 0.75);
+  box-shadow: none;
+  opacity: 1;
+}
+
+.sc-composer-elevated {
+  box-shadow: var(--shadow-composer);
 }
 
 .sc-success-badge {

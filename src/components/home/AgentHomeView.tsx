@@ -235,19 +235,22 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
   return (
     <div
       data-agent-home-view="true"
-      className="mx-auto flex w-full max-w-[680px] min-w-0 flex-col gap-6 px-1 py-4 sm:py-8"
+      className="mx-auto flex w-full max-w-[680px] min-w-0 flex-col gap-7 px-1 pb-12 pt-5 sm:pt-[9vh]"
     >
-      {/* 1. 顶部无框问候 + 1 行浅灰学情摘要（hydrated 守卫防闪出 0 张卡） */}
-      <header data-home-briefing="true" className="space-y-1.5 text-center sm:text-left">
+      {/* 1. 顶部无框问候 + 1 行浅灰学情摘要（双风格自适应标题字体，hydrated 守卫防闪出 0 张卡） */}
+      <header data-home-briefing="true" className="space-y-2 text-center">
         <h2
-          className="text-[28px] font-semibold leading-tight tracking-[-0.03em] text-ink"
-          style={{ fontWeight: 620 }}
+          className="text-[30px] leading-tight tracking-[-0.025em] text-ink sm:text-[34px]"
+          style={{
+            fontFamily: 'var(--font-display)',
+            fontWeight: 560
+          }}
         >
           {greetingTitle}
         </h2>
         <div className="min-h-[20px] text-[13px] text-muted">
           {hydrated ? (
-            <p className="tabular-nums flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 sm:justify-start">
+            <p className="tabular-nums flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5">
               {flashcardEnabled && (
                 <button
                   type="button"
@@ -257,7 +260,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
                   {dueCards.length} 张待巩固卡片
                 </button>
               )}
-              {flashcardEnabled && <span aria-hidden="true">·</span>}
+              {flashcardEnabled && <span aria-hidden="true" className="opacity-45">·</span>}
               <button
                 type="button"
                 onClick={() => onNavigateTab('notebook')}
@@ -267,7 +270,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
               </button>
               {topWeakTags.length > 0 && (
                 <>
-                  <span aria-hidden="true">·</span>
+                  <span aria-hidden="true" className="opacity-45">·</span>
                   <button
                     type="button"
                     onClick={() => onNavigateTab('memory')}
@@ -284,10 +287,10 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
         </div>
       </header>
 
-      {/* 2. 极简提问框置顶（核心视觉焦点） */}
+      {/* 2. 极简悬浮提问框置顶（核心视觉焦点） */}
       <section
         data-home-prompt-box="true"
-        className="rounded-2xl border border-border bg-canvas p-3 shadow-sm transition-colors focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/10 sm:p-3.5"
+        className="sc-composer-elevated rounded-2xl border border-border bg-canvas px-4 pb-3 pt-3.5 transition-all focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/10"
       >
         <textarea
           data-home-prompt-input="true"
@@ -301,10 +304,10 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
             }
           }}
           placeholder="输入一道高数 / 线代题目或概念，回车开始分步引导…"
-          className="w-full resize-none bg-transparent text-sm leading-relaxed text-ink placeholder:text-muted/75 focus:outline-none sm:text-[15px]"
+          className="w-full resize-none bg-transparent text-sm leading-relaxed text-ink placeholder:text-muted/65 focus:outline-none sm:text-[15px]"
         />
 
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-2">
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 pt-1.5">
           <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
@@ -346,7 +349,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
                     setSelectedGemId(nextId);
                     onSelectGem(nextId);
                   }}
-                  className="appearance-none rounded-lg bg-surface/85 py-1 pl-2 pr-6 text-xs font-medium text-ink/85 transition-colors hover:bg-surface focus:outline-none focus:ring-1 focus:ring-accent/40"
+                  className="appearance-none rounded-lg bg-transparent py-1 pl-2 pr-6 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink focus:outline-none focus:ring-1 focus:ring-accent/35"
                 >
                   {enabledGems.map((gem) => (
                     <option key={gem.id} value={gem.id}>
@@ -354,7 +357,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="pointer-events-none absolute right-1.5 h-3 w-3 text-muted" />
+                <ChevronDown className="pointer-events-none absolute right-1.5 h-3 w-3 text-muted/80" />
               </div>
             )}
           </div>
@@ -365,18 +368,18 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
             disabled={!promptDraft.trim()}
             onClick={handleSubmit}
             aria-label="发送提问"
-            className="sc-btn-primary inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl shadow-sm disabled:cursor-not-allowed disabled:opacity-40"
+            className="sc-btn-primary inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl shadow-sm disabled:cursor-not-allowed"
           >
             <ArrowUp className="h-4 w-4" />
           </button>
         </div>
       </section>
 
-      {/* 3. 单张「今日热身」卡片 */}
+      {/* 3. 单张「今日热身」卡片（弱化硬边框，改用极浅表面层呼吸感） */}
       {flashcardEnabled && (
         <section
           data-home-warmup-card="true"
-          className="rounded-2xl border border-border bg-canvas p-4 shadow-sm sm:p-5"
+          className="rounded-2xl border border-border/75 bg-surface/40 p-4 sm:p-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-baseline gap-2">
@@ -440,7 +443,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
                 {currentWarmupCard.tags.slice(0, 3).map((tag) => (
                   <span
                     key={tag}
-                    className="rounded-md bg-surface px-2 py-0.5 text-muted"
+                    className="rounded-md bg-canvas/85 px-2 py-0.5 text-muted"
                   >
                     #{tag}
                   </span>
@@ -460,7 +463,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
                   data-home-warmup-reveal="true"
                   aria-expanded={showWarmupBack}
                   onClick={() => setShowWarmupBack((prev) => !prev)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-surface px-3 py-1.5 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent"
+                  className="inline-flex items-center gap-1 rounded-lg bg-canvas px-3 py-1.5 text-xs font-medium text-ink/80 transition-colors hover:bg-accent-soft hover:text-accent"
                 >
                   <span>{showWarmupBack ? '收起答案' : '查看答案'}</span>
                   <ChevronDown
@@ -476,7 +479,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
                   aria-hidden={!showWarmupBack}
                 >
                   <div className="sc-collapse-inner">
-                    <div className="mt-3 rounded-xl bg-surface/75 p-3.5">
+                    <div className="mt-3 rounded-xl bg-canvas p-3.5">
                       <MathMarkdown
                         content={currentWarmupCard.back}
                         className="text-sm leading-7 text-ink"
@@ -486,13 +489,13 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
                   disabled={isRating}
                   data-home-warmup-hard="true"
                   onClick={() => void handleRateWarmupCard('hard')}
-                  className="rounded-xl bg-surface px-3 py-1.5 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft/70 hover:text-ink disabled:opacity-50"
+                  className="rounded-xl bg-canvas px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-accent-soft/70 hover:text-ink disabled:opacity-50"
                 >
                   模糊 · 明天
                 </button>

@@ -103,22 +103,22 @@ export const RagCitationsBar: React.FC<RagCitationsBarProps> = React.memo(
     if (ragCitations.length === 0) return null;
 
     return (
-      <div className="w-full max-w-[95%] sm:max-w-[88%]">
+      <div className="w-full max-w-full">
         <button
           type="button"
           aria-expanded={isExpanded}
           onClick={() => onToggleExpand(msgId)}
-          className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-accent/25 bg-accent-soft/75 px-2.5 py-1 text-[11px] font-medium text-accent transition-colors hover:bg-accent-soft"
+          className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-surface/85 px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
         >
           <BookMarked className="h-3.5 w-3.5 shrink-0 text-accent" />
           <span className="truncate">
-            已关联本地真题（{ragCitations.length} 条）
+            关联真题 {ragCitations.length} 条
           </span>
-          <span className="shrink-0 rounded-md bg-canvas/90 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+          <span className="tabular-nums shrink-0 text-[10px] font-medium text-[var(--success)]">
             最高 {Math.round(ragCitations[0].score * 100)}%
           </span>
           <ChevronDown
-            className={`h-3.5 w-3.5 shrink-0 text-accent transition-transform duration-200 ${
+            className={`h-3 w-3 shrink-0 text-muted transition-transform duration-200 ${
               isExpanded ? 'rotate-180' : 'rotate-0'
             }`}
           />
@@ -309,8 +309,8 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
         Boolean(editingDraft.trim()) || Boolean(resolvedImageUrl || msg.assetId || msg.imageDataUrl);
 
       return (
-        <div className="flex min-w-0 flex-col items-end gap-1">
-          <div className="min-w-0 max-w-[90%] rounded-2xl rounded-tr-md border border-accent/25 bg-accent-soft/80 px-3.5 py-2.5 text-ink shadow-sm sm:max-w-[82%]">
+        <div className="group flex min-w-0 flex-col items-end gap-1 py-1">
+          <div className="min-w-0 max-w-[88%] rounded-2xl bg-surface/90 px-4 py-3 text-ink sm:max-w-[78%]">
             {actionLabel && (
               <div className="mb-1.5 flex items-center gap-1.5">
                 <span
@@ -416,7 +416,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
           </div>
 
           {!isEditing && onStartEditUserMessage && (
-            <div className="flex items-center justify-end pr-0.5">
+            <div className="flex items-center justify-end pr-0.5 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
               <button
                 type="button"
                 data-edit-message-btn="true"
@@ -424,7 +424,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
                 aria-label="编辑并重发该消息"
                 title="编辑此消息并重新生成后续回复"
                 onClick={() => onStartEditUserMessage(msg)}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-ink/5 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Pencil className="h-3 w-3 shrink-0" />
                 <span>编辑</span>
@@ -449,7 +449,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
     const verifyBadge = getMathVerificationBadgeMeta(toolTrace);
 
     return (
-      <div className="flex min-w-0 flex-col items-start gap-1.5">
+      <div className="group flex min-w-0 w-full flex-col items-start gap-2 py-1.5">
         {toolTrace.length > 0 && (
           <AgentToolTraceCard
             msgId={msg.id}
@@ -460,7 +460,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
             onDismissPluginInstall={onDismissPluginInstall}
           />
         )}
-        {/* 内嵌沙箱交互组件独立于工具日志折叠态之外，常驻展示于 AI 气泡上方 */}
+        {/* 内嵌沙箱交互组件独立于工具日志折叠态之外，常驻展示于 AI 回复上方 */}
         {widgetRenders.map((entry) => {
           const meta = entry.widgetRender!;
           if (RETIRED_BUILTIN_WIDGET_IDS.has(meta.widgetId)) {
@@ -468,7 +468,7 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               <div
                 key={meta.instanceKey}
                 data-widget-retired={meta.widgetId}
-                className="w-full max-w-[95%] rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 sm:max-w-[88%]"
+                className="w-full rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
               >
                 该内置组件（<code className="rounded bg-canvas px-1 font-mono text-[11px]">{meta.widgetId}</code>）已下线，历史记录已保留。
               </div>
@@ -480,17 +480,14 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               <div
                 key={meta.instanceKey}
                 data-widget-missing={meta.widgetId}
-                className="w-full max-w-[95%] rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 sm:max-w-[88%]"
+                className="w-full rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
               >
                 交互组件 <code className="rounded bg-canvas px-1 font-mono text-[11px]">{meta.widgetId}</code> 已停用或被删除，可在创造工坊重新启用。
               </div>
             );
           }
           return (
-            <div
-              key={meta.instanceKey}
-              className="w-full max-w-[95%] sm:max-w-[88%]"
-            >
+            <div key={meta.instanceKey} className="w-full">
               <SandboxedWidgetHost
                 widget={widgetDef}
                 instanceKey={meta.instanceKey}
@@ -532,61 +529,56 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
           onToggleExpand={onToggleRagExpand}
         />
 
-        <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-ink/10 bg-surface/55 px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-accent text-[10px] font-bold text-white">
-                SC
+        {/* 无框直接落于画布的 Claude / Perplexity 式正文阅读流 */}
+        <div className="min-w-0 w-full">
+          <div className="mb-1.5 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-accent"
+              />
+              <span>苏格拉底助教</span>
+            </span>
+            {msg.isRemedial && (
+              <span className="rounded-md bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                定向纠偏
               </span>
-              <span className="text-xs font-semibold text-ink/85">
-                苏格拉底助教
-              </span>
-              {msg.isRemedial && (
-                <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300">
-                  定向纠偏
+            )}
+            {verifyBadge && (
+              <button
+                type="button"
+                data-math-verify-badge={verifyBadge.verified ? 'verified' : 'mismatch'}
+                aria-expanded={verifyDetailsOpen}
+                title="点击展开数值验算抽样明细"
+                onClick={() => setVerifyDetailsOpen((prev) => !prev)}
+                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                  verifyBadge.verified
+                    ? 'bg-[var(--success-soft)] text-[var(--success)] hover:opacity-85'
+                    : 'bg-amber-500/15 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
+                }`}
+              >
+                <span>
+                  {verifyBadge.verified ? '数值验算通过' : '数值验算发现偏差'}
                 </span>
-              )}
-              {verifyBadge && (
-                <button
-                  type="button"
-                  data-math-verify-badge={verifyBadge.verified ? 'verified' : 'mismatch'}
-                  aria-expanded={verifyDetailsOpen}
-                  title="点击展开数值验算抽样明细"
-                  onClick={() => setVerifyDetailsOpen((prev) => !prev)}
-                  className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset transition-colors ${
-                    verifyBadge.verified
-                      ? 'bg-emerald-500/15 text-emerald-700 ring-emerald-500/25 hover:bg-emerald-500/25 dark:text-emerald-300'
-                      : 'bg-amber-500/15 text-amber-800 ring-amber-500/25 hover:bg-amber-500/25 dark:text-amber-300'
+                <ChevronDown
+                  className={`h-2.5 w-2.5 transition-transform duration-200 ${
+                    verifyDetailsOpen ? 'rotate-180' : 'rotate-0'
                   }`}
-                >
-                  <span>
-                    {verifyBadge.verified ? '数值抽点验算通过' : '数值验算发现偏差'}
-                  </span>
-                  <ChevronDown
-                    className={`h-2.5 w-2.5 transition-transform duration-200 ${
-                      verifyDetailsOpen ? 'rotate-180' : 'rotate-0'
-                    }`}
-                  />
-                </button>
-              )}
-              {msg.fullSolutionUnlocked && (
-                <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
-                  完整解析已解锁
-                </span>
-              )}
-              {msg.stopped && (
-                <span className="rounded-md bg-ink/10 px-1.5 py-0.5 text-[10px] font-medium text-muted">
-                  {msg.interrupted === 'timeout'
-                    ? '响应超时已保留'
-                    : msg.interrupted === 'network'
-                      ? '网络中断已保留'
-                      : '已停止生成'}
-                </span>
-              )}
-            </div>
-            {msg.isDemo && (
-              <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                演示剧本
+                />
+              </button>
+            )}
+            {msg.fullSolutionUnlocked && (
+              <span className="rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                完整解析已解锁
+              </span>
+            )}
+            {msg.stopped && (
+              <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                {msg.interrupted === 'timeout'
+                  ? '响应超时已保留'
+                  : msg.interrupted === 'network'
+                    ? '网络中断已保留'
+                    : '已停止生成'}
               </span>
             )}
           </div>
@@ -762,49 +754,26 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
             </div>
           )}
 
-          <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5 border-t border-ink/10 pt-2">
-            {canUnlockFullSolution && onUnlockFullSolution && (
-              <button
-                type="button"
-                data-unlock-full-solution-btn="true"
-                disabled={isActionDisabled}
-                onClick={() => onUnlockFullSolution()}
-                title="确认已独立思考，立即查看本题完整推导过程与最终答案"
-                className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-canvas px-2 py-1 text-[11px] font-medium text-ink/80 transition-colors hover:border-accent/40 hover:bg-accent-soft/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                <Unlock className="h-3 w-3 shrink-0" />
-                <span>我已思考过，查看完整解析</span>
-              </button>
-            )}
-
-            {isLastAssistantMessage && onRegenerateAssistantMessage && (
-              <button
-                type="button"
-                data-regenerate-message-btn="true"
-                disabled={isRegenerateDisabled}
-                aria-label="重新生成回复"
-                title="按当前模型设置与导师策略重新生成此回复"
-                onClick={() => onRegenerateAssistantMessage(msg)}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-accent-soft/70 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                <span>重新生成</span>
-              </button>
-            )}
-
+          <div
+            className={`mt-2.5 flex flex-wrap items-center gap-1 transition-opacity ${
+              isLastAssistantMessage
+                ? 'opacity-85 hover:opacity-100'
+                : 'opacity-50 group-hover:opacity-100 focus-within:opacity-100'
+            }`}
+          >
             <button
               type="button"
               aria-label="复制含 LaTeX 的 Markdown 原文"
               onClick={() => onCopyMessage(msg)}
               className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
                 isCopied
-                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : 'text-muted hover:bg-ink/5 hover:text-ink'
+                  ? 'bg-[var(--success-soft)] text-[var(--success)]'
+                  : 'text-muted hover:bg-surface hover:text-ink'
               }`}
             >
               {isCopied ? (
                 <>
-                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <Check className="h-3.5 w-3.5 shrink-0" />
                   <span>已复制</span>
                 </>
               ) : (
@@ -815,11 +784,26 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               )}
             </button>
 
+            {isLastAssistantMessage && onRegenerateAssistantMessage && (
+              <button
+                type="button"
+                data-regenerate-message-btn="true"
+                disabled={isRegenerateDisabled}
+                aria-label="重新生成回复"
+                title="按当前模型设置与导师策略重新生成此回复"
+                onClick={() => onRegenerateAssistantMessage(msg)}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>重试</span>
+              </button>
+            )}
+
             {flashcardEnabled && onCreateFlashcard && (
               <button
                 type="button"
                 onClick={() => onCreateFlashcard(msg)}
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-accent-soft/70 hover:text-accent"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
               >
                 <Layers className="h-3.5 w-3.5 shrink-0" />
                 <span>制卡</span>
@@ -832,22 +816,36 @@ export const ChatMessageItem: React.FC<ChatMessageItemProps> = React.memo(
               onClick={() => onManualCollectMessage(msg)}
               className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
                 msg.manualCollected
-                  ? 'cursor-default bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : 'text-muted hover:bg-accent-soft/70 hover:text-accent'
+                  ? 'cursor-default bg-[var(--success-soft)] text-[var(--success)]'
+                  : 'text-muted hover:bg-surface hover:text-ink'
               }`}
             >
               {msg.manualCollected ? (
                 <>
-                  <BookmarkCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <BookmarkCheck className="h-3.5 w-3.5 shrink-0" />
                   <span>已收藏</span>
                 </>
               ) : (
                 <>
                   <BookmarkPlus className="h-3.5 w-3.5 shrink-0" />
-                  <span>收藏至错题本</span>
+                  <span>收藏</span>
                 </>
               )}
             </button>
+
+            {canUnlockFullSolution && onUnlockFullSolution && (
+              <button
+                type="button"
+                data-unlock-full-solution-btn="true"
+                disabled={isActionDisabled}
+                onClick={() => onUnlockFullSolution()}
+                title="确认已独立思考，立即查看本题完整推导过程与最终答案"
+                className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-accent-soft/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Unlock className="h-3 w-3 shrink-0" />
+                <span>查看完整解析</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

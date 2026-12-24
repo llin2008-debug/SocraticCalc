@@ -145,9 +145,9 @@
 
 | 指标 | 拆包前（`ad21ee0` / `c292752~1`） | 拆包瘦身后（`d0e3d4e` / `e3da52c`） | Post-Trial v2.1 终版（当前） | 累计变化 |
 | :--- | ---: | ---: | ---: | ---: |
-| 主入口 JS 文件 | `index-BRsUdrGq.js` | `index-BlusYfE6.js` / `index-DGVbtZGu.js` | `index-BBGTMWoO.js` | — |
-| 主入口原始体积 | `824.53 kB` | `628.94 kB` / `553.66 kB` | **`565.01 kB`** | **-259.52 kB (-31.5%)** |
-| 主入口 gzip 体积 | `263.71 kB` | `204.97 kB` / `180.78 kB` | **`179.25 kB`** | **-84.46 kB (-32.0%)** |
+| 主入口 JS 文件 | `index-BRsUdrGq.js` | `index-BlusYfE6.js` / `index-DGVbtZGu.js` | `index-mAOQSdjy.js` | — |
+| 主入口原始体积 | `824.53 kB` | `628.94 kB` / `553.66 kB` | **`563.57 kB`** | **-260.96 kB (-31.6%)** |
+| 主入口 gzip 体积 | `263.71 kB` | `204.97 kB` / `180.78 kB` | **`179.17 kB`** | **-84.54 kB (-32.1%)** |
 | `vendor-react`（独立缓存） | 内联在主入口 | `143.08 kB` (gzip `45.84 kB`) | `143.08 kB` (gzip `45.84 kB`) | 独立分包 |
 | `vendor-markdown`（独立缓存） | 内联在主入口 | `135.58 kB` (gzip `42.19 kB`) | `135.58 kB` (gzip `42.19 kB`) | 独立分包 |
 | `vendor-katex` | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | `261.07 kB` (gzip `77.50 kB`) | 持平 |

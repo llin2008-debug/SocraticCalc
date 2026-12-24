@@ -371,18 +371,22 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           </div>
         )}
 
-        {/* 全局唯一「+ 新建对话」主按钮 */}
+        {/* 全局唯一「+ 新建对话」克制轻按钮（不与主画布争抢视觉焦点） */}
         <button
           type="button"
           data-sidebar-new-chat="true"
           onClick={onCreateSession}
           title="新建对话"
           aria-label="新建对话"
-          className={`sc-btn-primary flex items-center justify-center gap-1.5 rounded-xl font-semibold shadow-sm ${
-            isCollapsed ? 'mx-auto h-9 w-9 p-0' : 'w-full px-3 py-2 text-xs'
+          className={`flex items-center rounded-xl border border-border bg-canvas/85 font-medium text-ink shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-accent/35 hover:bg-canvas ${
+            isCollapsed
+              ? 'mx-auto h-9 w-9 justify-center p-0'
+              : 'w-full justify-start gap-2 px-2.5 py-2 text-xs'
           }`}
         >
-          <Plus className="h-4 w-4 shrink-0" />
+          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+            <Plus className="h-3.5 w-3.5" />
+          </span>
           {!isCollapsed && <span>新建对话</span>}
         </button>
 
@@ -501,9 +505,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             </div>
 
             {filteredAndSortedSessions.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-ink/15 px-2.5 py-4 text-center text-[11px] text-muted">
-                {archivedOnly ? '暂无已归档会话' : '暂无匹配会话'}
-              </div>
+              <p className="px-2 py-2.5 text-[11px] text-muted/70">
+                {archivedOnly ? '暂无已归档会话' : '暂无近期会话'}
+              </p>
             ) : groupBy === 'none' ? (
               <div className="space-y-0.5">
                 {filteredAndSortedSessions.map(renderSessionRow)}
@@ -565,14 +569,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         </div>
       )}
 
-      {/* 底部固定区：演示开 + 个性化 + 设置 */}
+      {/* 底部固定区：轻量透明控制条（不出现满宽亮色横条） */}
       <div
-        className={`shrink-0 border-t border-ink/10 ${
-          isCollapsed ? 'space-y-1.5 px-2 py-2.5' : 'space-y-1.5 p-2.5'
+        className={`shrink-0 border-t border-ink/[0.07] ${
+          isCollapsed ? 'space-y-1 px-2 py-2.5' : 'space-y-1 px-2.5 py-2'
         } ${variant === 'drawer' ? 'safe-bottom' : ''}`}
       >
         {isCollapsed ? (
-          <div className="flex flex-col items-center gap-1.5">
+          <div className="flex flex-col items-center gap-1">
             <button
               type="button"
               role="switch"
@@ -580,13 +584,19 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               aria-label={demoMode ? '演示开（点击关闭）' : '演示关（点击开启）'}
               title={demoMode ? '演示开（点击切换）' : '演示关（点击切换）'}
               onClick={onToggleDemoMode}
-              className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
+              className={`relative inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
                 demoMode
-                  ? 'sc-success-badge'
-                  : 'border-ink/10 bg-canvas/70 text-muted hover:text-ink'
+                  ? 'text-[var(--success)] hover:bg-canvas/70'
+                  : 'text-muted hover:bg-canvas/70 hover:text-ink'
               }`}
             >
               <Sparkles className="h-4 w-4" />
+              {demoMode && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[var(--success)]"
+                />
+              )}
             </button>
 
             <button
@@ -595,13 +605,13 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               aria-label="打开个性化"
               title="个性化主题与排版"
               onClick={onTogglePersonalization}
-              className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
+              className={`inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
                 personalizationOpen
-                  ? 'border-accent bg-accent-soft text-accent'
-                  : 'border-ink/10 bg-canvas/75 text-muted hover:text-ink'
+                  ? 'bg-canvas text-accent shadow-sm ring-1 ring-ink/[0.08]'
+                  : 'text-muted hover:bg-canvas/70 hover:text-ink'
               }`}
             >
-              <Palette className="h-4 w-4 text-accent" />
+              <Palette className="h-4 w-4" />
             </button>
 
             <button
@@ -609,7 +619,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               aria-label="打开设置"
               title="模型与备份设置"
               onClick={onOpenSettings}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-ink/10 bg-canvas/75 text-muted transition-colors hover:bg-canvas hover:text-ink"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-canvas/70 hover:text-ink"
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -621,51 +631,52 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
               role="switch"
               aria-checked={demoMode}
               onClick={onToggleDemoMode}
-              className={`flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                demoMode
-                  ? 'sc-success-badge'
-                  : 'border-ink/10 bg-canvas/70 text-muted hover:text-ink'
-              }`}
+              className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink/80 transition-colors hover:bg-canvas/65 hover:text-ink"
               title="切换免 API Key 演示模式"
             >
-              <span className="inline-flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span>{demoMode ? '演示开' : '演示关'}</span>
+              <span className="inline-flex items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full transition-colors ${
+                    demoMode ? 'bg-[var(--success)]' : 'bg-ink/20'
+                  }`}
+                />
+                <span>{demoMode ? '演示模式 · 开' : '演示模式 · 关'}</span>
               </span>
               <span
                 aria-hidden="true"
-                className={`inline-flex h-3.5 w-6 items-center rounded-full p-0.5 transition-colors ${
+                className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
                   demoMode
                     ? 'justify-end bg-[var(--success)]'
-                    : 'justify-start bg-ink/25'
+                    : 'justify-start bg-ink/15'
                 }`}
               >
-                <span className="h-2.5 w-2.5 rounded-full bg-white shadow-sm" />
+                <span className="h-3 w-3 rounded-full bg-white shadow-sm" />
               </span>
             </button>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 data-personalization-trigger="true"
                 aria-label="打开个性化"
                 onClick={onTogglePersonalization}
-                className={`inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors ${
+                className={`inline-flex h-8 flex-1 items-center justify-start gap-2 rounded-xl px-2.5 text-xs font-medium transition-colors ${
                   personalizationOpen
-                    ? 'border-accent bg-accent-soft text-accent'
-                    : 'border-ink/10 bg-canvas/75 text-ink/85 hover:bg-canvas hover:text-ink'
+                    ? 'bg-canvas text-accent shadow-sm ring-1 ring-ink/[0.08]'
+                    : 'text-ink/75 hover:bg-canvas/65 hover:text-ink'
                 }`}
                 title="个性化主题与排版"
               >
-                <Palette className="h-3.5 w-3.5 text-accent" />
-                <span>个性化</span>
+                <Palette className="h-3.5 w-3.5 text-muted" />
+                <span>外观与排版</span>
               </button>
 
               <button
                 type="button"
                 aria-label="打开设置"
                 onClick={onOpenSettings}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-ink/10 bg-canvas/75 text-muted transition-colors hover:bg-canvas hover:text-ink"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-canvas/65 hover:text-ink"
                 title="模型与备份设置"
               >
                 <Settings className="h-4 w-4" />

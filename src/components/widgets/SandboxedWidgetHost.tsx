@@ -499,16 +499,16 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
             : 'rounded-2xl border border-ink/15 shadow-sm'
         } ${isFill ? 'flex h-full min-h-0 flex-col' : ''} ${className}`}
       >
-        {/* 头部栏 */}
+        {/* 极简幽灵工具栏（收敛状态徽章与操作按钮，不抢视觉焦点） */}
         {!hideHeader && (
           <div
-            className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ink/10 ${
-              isEmbedded ? 'bg-surface/55 px-2.5 py-1.5' : 'bg-surface/80 px-3 py-2'
+            className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-ink/[0.06] ${
+              isEmbedded ? 'bg-canvas px-3.5 py-1.5' : 'bg-surface/45 px-3.5 py-2'
             }`}
           >
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {isBuiltin ? (
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
               ) : (
                 <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
               )}
@@ -517,26 +517,20 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
                   {displayTitle}
                 </span>
               )}
-              <span
-                className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                  isBuiltin
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                }`}
-              >
-                {isBuiltin ? '官方沙箱' : '第三方沙箱'}
+              <span className="shrink-0 text-[11px] font-medium text-muted">
+                {isBuiltin ? '官方隔离沙箱' : '第三方隔离沙箱'}
               </span>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 data-widget-source-btn={widget.id}
                 onClick={() => void handleToggleSource()}
-                className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-canvas px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:text-ink"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
               >
                 <Code2 className="h-3 w-3" />
-                <span>{sourceOpen ? '收起源码' : '查看源码'}</span>
+                <span>{sourceOpen ? '收起源码' : '源码'}</span>
               </button>
 
               {isRunning ? (
@@ -544,17 +538,17 @@ export const SandboxedWidgetHost: React.FC<SandboxedWidgetHostProps> = React.mem
                   type="button"
                   data-widget-stop-btn={widget.id}
                   onClick={stopWidget}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-500/20 dark:text-rose-300"
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                 >
-                  <Square className="h-3 w-3 fill-current" />
-                  <span>停止组件</span>
+                  <Square className="h-2.5 w-2.5 fill-current" />
+                  <span>停止</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   data-widget-run-btn={widget.id}
                   onClick={() => void startWidget()}
-                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+                  className="sc-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium shadow-sm"
                 >
                   {status === 'idle' ? (
                     <>

@@ -4121,7 +4121,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         data-chat-sticky-header="true"
         className="relative z-20 w-full shrink-0 bg-canvas sm:rounded-t-[22px]"
       >
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 border-b border-ink/10 px-3 py-2 sm:px-5">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 border-b border-ink/[0.06] px-3 py-2 sm:px-5">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <SubjectBadgePicker
@@ -4169,33 +4169,33 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </button>
               )}
 
-              {/* 桌面端直接显示常用操作 */}
+              {/* 桌面端轻量无框幽灵操作栏 */}
               <button
                 type="button"
                 onClick={() => void handleExportMarkdown()}
                 disabled={activeSession.messages.length === 0}
-                className="hidden items-center gap-1 rounded-xl border border-ink/15 bg-surface/75 px-2 py-1 text-xs font-medium text-ink/80 transition-colors hover:border-accent/35 hover:bg-accent-soft/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 md:inline-flex"
+                className="hidden items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 md:inline-flex"
                 title="导出标准 Markdown（.md），适配 MDV 离线阅读"
               >
                 <Download className="h-3.5 w-3.5 shrink-0" />
-                <span className="whitespace-nowrap">导出 .md</span>
+                <span className="whitespace-nowrap">导出</span>
               </button>
 
-              {/* Gem 导师下拉选择器（替换原语气按钮，语气与自定义口吻保留在设置弹窗） */}
+              {/* Gem 导师下拉选择器 */}
               <div ref={gemMenuRef} className="relative">
                 <button
                   type="button"
                   aria-expanded={gemMenuOpen}
                   aria-label="切换 Gem 导师策略"
                   onClick={() => setGemMenuOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-surface/80 px-2 py-1 text-[11px] font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface"
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
                   title="切换当前 Gem 导师教学策略"
                 >
                   <Sparkles className="h-3 w-3 shrink-0 text-accent" />
                   <span className="max-w-[92px] truncate sm:max-w-[132px]">
                     {activeGem?.name ?? '严格苏格拉底导师'}
                   </span>
-                  <ChevronDown className="h-3 w-3 shrink-0 text-muted" />
+                  <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
                 </button>
 
                 {gemMenuOpen && (
@@ -4274,14 +4274,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     })
                   }
                   title="开启后 AI 可按需调用 10 个受控工具（检索真题/查错题/制卡/写笔记/记记忆/提议插件/交互组件/分屏 Canvas）"
-                  className={`hidden items-center gap-1 rounded-xl border px-2 py-1 text-[11px] font-semibold transition-colors md:inline-flex ${
+                  className={`hidden items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors md:inline-flex ${
                     searchConfig.agentToolsEnabled
-                      ? 'border-accent/35 bg-accent-soft/80 text-accent'
-                      : 'border-ink/15 bg-surface/65 text-muted hover:text-ink'
+                      ? 'text-ink hover:bg-surface'
+                      : 'text-muted hover:bg-surface hover:text-ink'
                   }`}
                 >
-                  <Wrench className="h-3 w-3 shrink-0" />
+                  <Wrench
+                    className={`h-3 w-3 shrink-0 ${
+                      searchConfig.agentToolsEnabled ? 'text-accent' : 'text-muted'
+                    }`}
+                  />
                   <span>工具</span>
+                  {searchConfig.agentToolsEnabled && (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full bg-accent"
+                    />
+                  )}
                 </button>
               )}
 
@@ -4758,47 +4768,41 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           )}
                           onToggleExpand={handleToggleRagExpand}
                         />
-                        <div className="min-w-0 w-full max-w-[95%] rounded-2xl rounded-tl-md border border-ink/10 bg-surface/60 px-3.5 py-3 shadow-sm sm:max-w-[88%] sm:px-4">
-                          <div className="mb-1.5 flex items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-accent text-[10px] font-bold text-white">
-                                SC
-                              </span>
-                              <span className="text-xs font-semibold text-ink/85">
-                                苏格拉底助教
-                              </span>
-                              {activeStreamingDraft.isRemedial && (
-                                <span className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300">
-                                  定向纠偏
-                                </span>
-                              )}
-                              {streamVerifyBadge && (
-                                <span
-                                  data-math-verify-badge={
-                                    streamVerifyBadge.verified ? 'verified' : 'mismatch'
-                                  }
-                                  title={streamVerifyBadge.tooltip}
-                                  className={
-                                    streamVerifyBadge.verified
-                                      ? 'rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-500/25 dark:text-emerald-300'
-                                      : 'rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-inset ring-amber-500/25 dark:text-amber-300'
-                                  }
-                                >
-                                  {streamVerifyBadge.verified
-                                    ? '数值抽点验算通过'
-                                    : '数值验算发现偏差'}
-                                </span>
-                              )}
-                              <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
-                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                                生成中
-                              </span>
-                            </div>
-                            {activeStreamingDraft.isDemo && (
-                              <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                                演示剧本
+                        <div className="min-w-0 w-full py-1.5">
+                          <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+                              <span
+                                aria-hidden="true"
+                                className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
+                              />
+                              <span>苏格拉底助教</span>
+                            </span>
+                            {activeStreamingDraft.isRemedial && (
+                              <span className="rounded-md bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">
+                                定向纠偏
                               </span>
                             )}
+                            {streamVerifyBadge && (
+                              <span
+                                data-math-verify-badge={
+                                  streamVerifyBadge.verified ? 'verified' : 'mismatch'
+                                }
+                                title={streamVerifyBadge.tooltip}
+                                className={
+                                  streamVerifyBadge.verified
+                                    ? 'rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success)]'
+                                    : 'rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300'
+                                }
+                              >
+                                {streamVerifyBadge.verified
+                                  ? '数值验算通过'
+                                  : '数值验算发现偏差'}
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1 text-[11px] text-muted">
+                              <Loader2 className="h-3 w-3 animate-spin text-accent" />
+                              生成中
+                            </span>
                           </div>
 
                           {activeStreamingDraft.reasoningText &&
@@ -4917,9 +4921,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       </main>
       </div>
 
-      {/* 底部固定输入栏 + 防卡死快捷操作栏（适配 375px 屏与安全区） */}
-      <footer className="relative z-20 w-full shrink-0 border-t border-ink/10 bg-canvas/95 backdrop-blur sm:rounded-b-[22px]">
-        <div className="safe-bottom relative mx-auto w-full max-w-3xl space-y-2 px-3 pt-2 sm:px-5">
+      {/* 底部悬浮输入栏 + 轻量引导动作条（去掉硬横线，让输入框轻盈浮于画布底部） */}
+      <footer className="relative z-20 w-full shrink-0 bg-canvas/95 backdrop-blur sm:rounded-b-[var(--radius-canvas,22px)]">
+        <div className="safe-bottom relative mx-auto w-full max-w-3xl space-y-2 px-3 pt-1.5 sm:px-5">
           {/* 用户上滑浏览历史时，在输入栏右上方浮现轻巧「回到底部」悬浮按钮 */}
           {showScrollToBottom && activeSession.messages.length > 0 && (
             <div className="pointer-events-none absolute right-3 -top-11 z-20 sm:right-5">
@@ -4972,7 +4976,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
           )}
 
-          {/* 按需浮现的解题动作排：仅当前会话已有消息且非创造会话时显示，空态保持冷静 */}
+          {/* 按需浮现的轻量解题动作条（去彩色边框块，改用极轻纯底胶囊） */}
           {activeSession.messages.length > 0 &&
             activeSession.sessionKind !== 'creator' && (
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -4982,9 +4986,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   disabled={escapeButtonsDisabled}
                   onClick={() => handleQuickAction('STRONG_HINT')}
                   title="获取当前步骤方法名与起手变形（不剧透答案）"
-                  className="inline-flex items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-45 dark:text-amber-300"
+                  className="inline-flex items-center gap-1 rounded-full bg-surface/85 px-2.5 py-1 text-xs font-medium text-ink/80 transition-colors hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-600/85 dark:text-amber-400" />
                   <span>给个强提示</span>
                 </button>
 
@@ -4993,9 +4997,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   disabled={escapeButtonsDisabled}
                   onClick={() => handleQuickAction('SHOW_STEP')}
                   title="仅演示当前卡住的这一步，随后把下一步交给你"
-                  className="inline-flex items-center gap-1 rounded-xl border border-ink/15 bg-surface/80 px-2.5 py-1 text-xs font-semibold text-ink/85 transition-colors hover:border-accent/35 hover:bg-accent-soft/60 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
+                  className="inline-flex items-center gap-1 rounded-full bg-surface/85 px-2.5 py-1 text-xs font-medium text-ink/80 transition-colors hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  <StepForward className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <StepForward className="h-3.5 w-3.5 shrink-0 text-muted" />
                   <span>看当前步解析</span>
                 </button>
 
@@ -5009,7 +5013,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     }
                     onClick={() => void handleTriggerVariantQuiz()}
                     title="主动结束本题引导，生成一道同考点变式单选题检验掌握情况"
-                    className="inline-flex items-center gap-1 rounded-xl border border-accent/30 bg-accent-soft/75 px-2.5 py-1 text-xs font-semibold text-accent transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex items-center gap-1 rounded-full bg-accent-soft/75 px-2.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {isQuizGeneratingForActive ? (
                       <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
@@ -5226,10 +5230,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             onDragOver={handleComposerDragOver}
             onDragLeave={handleComposerDragLeave}
             onDrop={handleComposerDrop}
-            className={`flex flex-col rounded-2xl border transition-colors ${
+            className={`sc-composer-elevated flex flex-col rounded-2xl border transition-all ${
               isDragOverComposer
                 ? 'border-dashed border-accent bg-accent-soft/35 ring-2 ring-accent/20'
-                : 'border-ink/15 bg-surface/80 focus-within:border-accent focus-within:bg-canvas focus-within:ring-2 focus-within:ring-accent/15'
+                : 'border-border bg-canvas focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/10'
             }`}
           >
             {/* 卡内嵌 KaTeX 实时预览条（MathLive 打开时自动隐藏，不干涉外侧提示条与弹窗） */}
@@ -5380,7 +5384,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   aria-label="发送消息"
                   disabled={!canSend}
                   onClick={() => void handleSendMessage()}
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-ink/10 disabled:text-muted sm:h-9 sm:w-9"
+                  className="sc-btn-primary inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-sm disabled:cursor-not-allowed sm:h-9 sm:w-9"
                 >
                   {isActiveSessionSending ? (
                     <Loader2 className="h-4 w-4 animate-spin" />

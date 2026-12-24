@@ -150,32 +150,28 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
       data-canvas-artifact-id={artifact.artifactId}
       className="flex h-full min-h-0 flex-col bg-canvas text-ink"
     >
-      {/* 顶栏 */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink/10 bg-surface/85 px-3 py-2">
+      {/* 极简顶栏（去彩色贴纸徽章，聚焦可视化画布） */}
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-ink/[0.06] bg-canvas px-4 py-2.5">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent">
-              <Sparkles className="h-2.5 w-2.5" />
-              {artifact.skillName || '数学几何可视化 Skill'}
-            </span>
-            {isOfficialDemo && (
-              <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                官方演示
-              </span>
-            )}
-          </div>
-          <h2 className="mt-0.5 truncate text-xs font-bold text-ink sm:text-sm">
+          <h2 className="truncate text-sm font-semibold text-ink">
             {artifact.title}
           </h2>
+          <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted">
+            <Sparkles className="h-3 w-3 shrink-0 text-accent" />
+            <span className="truncate">
+              {artifact.skillName || '数学几何可视化 Skill'}
+              {isOfficialDemo ? ' · 官方演示' : ''}
+            </span>
+          </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             aria-label={fullscreen ? '退出全屏' : '全屏显示 Canvas'}
             title={fullscreen ? '退出全屏' : '全屏显示'}
             onClick={onToggleFullscreen}
-            className="hidden h-8 w-8 items-center justify-center rounded-xl border border-ink/10 bg-canvas text-muted transition-colors hover:text-ink lg:inline-flex"
+            className="hidden h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink lg:inline-flex"
           >
             {fullscreen ? (
               <Minimize2 className="h-4 w-4" />
@@ -189,7 +185,7 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
             aria-label="收起分屏 Canvas"
             title="收起分屏"
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-ink/10 bg-canvas text-muted transition-colors hover:text-ink"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink"
           >
             <X className="h-4 w-4" />
           </button>
