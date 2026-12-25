@@ -9,11 +9,17 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
+  Download,
+  FileText,
+  Image as ImageIcon,
   ListTodo,
   Loader2,
   Maximize2,
   Minimize2,
+  Paperclip,
   Plus,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   Shrink,
@@ -22,8 +28,19 @@ import {
   Square,
   Trash2,
   Undo2,
+  Upload,
   X
 } from 'lucide-react';
+import {
+  AGENT_ATTACHMENT_ACCEPT,
+  formatAttachmentSize,
+  getAttachmentKindLabel,
+  MAX_AGENT_ATTACHMENTS,
+  parseAgentAttachmentFile,
+  stripAttachmentRuntimeFields,
+  type PendingAgentAttachment
+} from '../../lib/agent/attachmentParser';
+import { buildStudyPlanIcs } from '../../lib/agent/icsUtils';
 import {
   PERSONAL_AGENT_WINDOW_SIZE,
   preparePersonalAgentContext
@@ -92,6 +109,7 @@ export interface PersonalAgentPaneProps {
   planRevision: number;
   onProfileChange: (next: PersonalAgentProfile) => void;
   onBriefingRead?: () => void;
+  onOpenPdfInCropWorkbench?: (pdfFile: File) => void;
   onToggleExpanded: () => void;
   onClose: () => void;
 }
@@ -102,16 +120,20 @@ const QUICK_STARTERS: ReadonlyArray<{ label: string; prompt: string }> = [
     prompt: '请根据我的到期抽认卡、待复习错题和期末考试 DDL，帮我制定一份今天的复习待办清单。'
   },
   {
+    label: '考我今日抽认卡',
+    prompt: '请拉取我今天到期的抽认卡，用互动口头抽背模式考考我：每次只出一张卡的正面题干（别提前剧透背面答案），等我口述回答后再点评并自动调用 review_flashcard 更新 SM-2 进度。'
+  },
+  {
     label: '归档整理旧会话',
     prompt: '帮我看看近期会话列表，把较早的旧会话归档整理一下。'
   },
   {
-    label: '生成标准复盘学案',
-    prompt: '帮我用待复习错题准备一份标准复盘版 HTML 学案。'
+    label: '导出计划到手机日历 (.ics)',
+    prompt: '请把我当前的 DDL 和近期复习待办导出为 .ics 日历文件，方便导入手机系统日历。'
   },
   {
-    label: '清理冗余会话（需确认）',
-    prompt: '帮我检查一下有没有空白或可清理的旧会话，列出来给我确认是否删除。'
+    label: '生成标准复盘学案',
+    prompt: '帮我用待复习错题准备一份标准复盘版 HTML 学案。'
   }
 ];
 
@@ -182,6 +204,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   planRevision,
   onProfileChange,
   onBriefingRead,
+  onOpenPdfInCropWorkbench,
   onToggleExpanded,
   onClose
 }) => {
@@ -219,6 +242,12 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const [pendingBarExpanded, setPendingBarExpanded] = useState(false);
   const [busyPendingAction, setBusyPendingAction] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAgentAttachment[]>([]);
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
+  const [attachmentNotice, setAttachmentNotice] = useState('');
+  const [isDragActive, setIsDragActive] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [icsExportTip, setIcsExportTip] = useState('');
 
   // 全屏工作台左侧手动快捷新增 DDL / 待办表单状态
   const [newDdlOpen, setNewDdlOpen] = useState(false);
@@ -232,6 +261,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const scannedPdfFilesRef = useRef<Map<string, File>>(new Map());
+  const sentAttachmentsCacheRef = useRef<Map<string, PendingAgentAttachment[]>>(new Map());
   const onBriefingReadRef = useRef(onBriefingRead);
   onBriefingReadRef.current = onBriefingRead;
   const isSendingRef = useRef(isSending);
@@ -418,22 +450,101 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     await savePersonalAgentThread(next);
   }, []);
 
-  const handleSend = useCallback(
-    async (overrideText?: string) => {
-      const content = (overrideText ?? inputText).trim();
-      if (!content || isSending) return;
+  const handleAttachFiles = useCallback(
+    async (incoming: FileList | File[]) => {
+      const files = Array.from(incoming);
+      if (files.length === 0) return;
 
-      setInputText('');
-      setSettingsOpen(false);
+      const availableSlots = Math.max(
+        0,
+        MAX_AGENT_ATTACHMENTS - pendingAttachments.length
+      );
+      if (availableSlots <= 0) {
+        setAttachmentNotice(`单条消息最多附带 ${MAX_AGENT_ATTACHMENTS} 个附件，请先移除已有附件。`);
+        return;
+      }
 
-      const userMsg: PersonalAgentMessage = {
-        id: `pa_u_${Date.now()}`,
-        role: 'user',
-        text: content,
-        createdAt: new Date().toISOString()
-      };
-      const nextHistory = [...messages, userMsg];
-      await persistMessages(nextHistory);
+      const toProcess = files.slice(0, availableSlots);
+      const notices: string[] = [];
+      if (files.length > availableSlots) {
+        notices.push(`单条最多附带 ${MAX_AGENT_ATTACHMENTS} 个附件，已自动选取前 ${availableSlots} 个。`);
+      }
+
+      setAttachmentBusy(true);
+      setAttachmentNotice('');
+      const parsedList: PendingAgentAttachment[] = [];
+
+      try {
+        for (const file of toProcess) {
+          try {
+            const parsed = await parseAgentAttachmentFile(file);
+            if (parsed.rawPdfFile) {
+              scannedPdfFilesRef.current.set(parsed.id, parsed.rawPdfFile);
+            }
+            parsedList.push(parsed);
+          } catch (err) {
+            notices.push(
+              err instanceof Error ? err.message : `无法解析附件「${file.name}」`
+            );
+          }
+        }
+        if (parsedList.length > 0) {
+          setPendingAttachments((prev) =>
+            [...prev, ...parsedList].slice(0, MAX_AGENT_ATTACHMENTS)
+          );
+        }
+        if (notices.length > 0) {
+          setAttachmentNotice(notices.join(' '));
+        }
+      } finally {
+        setAttachmentBusy(false);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
+      }
+    },
+    [pendingAttachments.length]
+  );
+
+  const handleComposerPaste = useCallback(
+    (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const items = e.clipboardData?.items;
+      if (!items || items.length === 0) return;
+      const imageFiles: File[] = [];
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const f = item.getAsFile();
+          if (f) {
+            const ext = item.type.split('/')[1]?.replace('jpeg', 'jpg') || 'png';
+            const namedFile =
+              f.name && f.name !== 'image.png'
+                ? f
+                : new File([f], `剪贴板截图-${Date.now()}.${ext}`, {
+                    type: f.type
+                  });
+            imageFiles.push(namedFile);
+          }
+        }
+      }
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        void handleAttachFiles(imageFiles);
+      }
+    },
+    [handleAttachFiles]
+  );
+
+  const executeAgentTurnWithHistory = useCallback(
+    async (params: {
+      userText: string;
+      runtimeAttachments?: PendingAgentAttachment[];
+      historyBeforeUser: PersonalAgentMessage[];
+      historyWithUser: PersonalAgentMessage[];
+    }) => {
+      const { userText, runtimeAttachments, historyBeforeUser, historyWithUser } =
+        params;
+      await persistMessages(historyWithUser);
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -443,8 +554,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
 
       try {
         const res = await runPersonalAgentTurn({
-          userInput: content,
-          history: messages,
+          userInput: userText,
+          attachments: runtimeAttachments,
+          history: historyBeforeUser,
           profile,
           settings,
           bridge,
@@ -463,7 +575,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           toolEvents: res.toolEvents.length > 0 ? res.toolEvents : undefined,
           createdAt: new Date().toISOString()
         };
-        await persistMessages([...nextHistory, assistantMsg]);
+        await persistMessages([...historyWithUser, assistantMsg]);
         await refreshPlan();
       } catch (err) {
         const aborted = controller.signal.aborted;
@@ -479,7 +591,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           agentBadge: profile.badge,
           createdAt: new Date().toISOString()
         };
-        await persistMessages([...nextHistory, errMsg]);
+        await persistMessages([...historyWithUser, errMsg]);
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
@@ -489,18 +601,140 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         setStreamEvents([]);
       }
     },
+    [bridge, fullAutoMode, persistMessages, profile, refreshPlan, settings]
+  );
+
+  const handleSend = useCallback(
+    async (overrideText?: string) => {
+      const attachmentsToSend = overrideText ? [] : pendingAttachments;
+      const rawText = (overrideText ?? inputText).trim();
+      if ((!rawText && attachmentsToSend.length === 0) || isSending || attachmentBusy) {
+        return;
+      }
+
+      const content =
+        rawText ||
+        '请阅读我刚上传的附件，提炼核心信息并告诉我可以直接帮你执行哪些整理操作。';
+
+      if (!overrideText) {
+        setInputText('');
+        setPendingAttachments([]);
+        setAttachmentNotice('');
+      }
+      setSettingsOpen(false);
+
+      const userMsgId = `pa_u_${Date.now()}`;
+      if (attachmentsToSend.length > 0) {
+        sentAttachmentsCacheRef.current.set(userMsgId, attachmentsToSend);
+      }
+
+      const userMsg: PersonalAgentMessage = {
+        id: userMsgId,
+        role: 'user',
+        text: content,
+        attachments:
+          attachmentsToSend.length > 0
+            ? attachmentsToSend.map(stripAttachmentRuntimeFields)
+            : undefined,
+        createdAt: new Date().toISOString()
+      };
+
+      await executeAgentTurnWithHistory({
+        userText: content,
+        runtimeAttachments:
+          attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
+        historyBeforeUser: messages,
+        historyWithUser: [...messages, userMsg]
+      });
+    },
     [
-      bridge,
-      fullAutoMode,
+      attachmentBusy,
+      executeAgentTurnWithHistory,
       inputText,
       isSending,
       messages,
-      persistMessages,
-      profile,
-      refreshPlan,
-      settings
+      pendingAttachments
     ]
   );
+
+  const handleRetryAssistant = useCallback(
+    async (assistantIndex: number) => {
+      if (isSending) return;
+      let userIndex = -1;
+      for (let i = assistantIndex - 1; i >= 0; i -= 1) {
+        if (messages[i].role === 'user') {
+          userIndex = i;
+          break;
+        }
+      }
+      if (userIndex === -1) return;
+
+      const userMsg = messages[userIndex];
+      const historyBeforeUser = messages.slice(0, userIndex);
+      const historyWithUser = messages.slice(0, userIndex + 1);
+      const cachedAttachments = sentAttachmentsCacheRef.current.get(userMsg.id);
+
+      await executeAgentTurnWithHistory({
+        userText: userMsg.text,
+        runtimeAttachments: cachedAttachments,
+        historyBeforeUser,
+        historyWithUser
+      });
+    },
+    [executeAgentTurnWithHistory, isSending, messages]
+  );
+
+  const handleCopyMessage = useCallback(async (msgId: string, text: string) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else if (typeof document !== 'undefined') {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedMsgId(msgId);
+      window.setTimeout(() => {
+        setCopiedMsgId((prev) => (prev === msgId ? null : prev));
+      }, 1800);
+    } catch {
+      // 忽略剪贴板权限拒绝
+    }
+  }, []);
+
+  const handleExportPlanIcs = useCallback(async () => {
+    const built = buildStudyPlanIcs(studyPlan, { todayKey });
+    if (built.eventCount === 0) {
+      setIcsExportTip('暂无未完成 DDL 或待办可导出');
+      window.setTimeout(() => setIcsExportTip(''), 2200);
+      return;
+    }
+    try {
+      const { exportFile, sanitizeExportFilename } = await import(
+        '../../services/fileExport'
+      );
+      const fileName = sanitizeExportFilename(
+        `SocraticCalc学习计划-${todayKey}`,
+        '.ics'
+      );
+      await exportFile({
+        content: built.content,
+        fileName,
+        mimeType: 'text/calendar;charset=utf-8',
+        shareTitle: 'SocraticCalc 学习计划日历'
+      });
+      setIcsExportTip(`已导出 ${built.eventCount} 条日程`);
+      window.setTimeout(() => setIcsExportTip(''), 2400);
+    } catch {
+      setIcsExportTip('导出失败，请重试');
+      window.setTimeout(() => setIcsExportTip(''), 2400);
+    }
+  }, [studyPlan, todayKey]);
 
   const updateEventInMessages = useCallback(
     async (
@@ -957,15 +1191,32 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               ({activeDeadlines.length})
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setNewDdlOpen((prev) => !prev)}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
-          >
-            <Plus className="h-3 w-3" />
-            <span>新增</span>
-          </button>
+          <div className="flex items-center gap-1">
+            {(activeDeadlines.length > 0 || pendingTodoCount > 0) && (
+              <button
+                type="button"
+                data-agent-export-ics-btn="true"
+                onClick={() => void handleExportPlanIcs()}
+                title="将未完成 DDL 与待办导出为 .ics 日历文件（可导入手机系统日历）"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+              >
+                <Download className="h-3 w-3" />
+                <span>导出 .ics</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setNewDdlOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+            >
+              <Plus className="h-3 w-3" />
+              <span>新增</span>
+            </button>
+          </div>
         </div>
+        {icsExportTip && (
+          <p className="text-[11px] font-medium text-accent">{icsExportTip}</p>
+        )}
 
         {newDdlOpen && (
           <form
@@ -1528,7 +1779,40 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   );
 
   const innerChatColumn = (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+    <div
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      onDragOver={(e) => {
+        if (settingsOpen) return;
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          setIsDragActive(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsDragActive(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (settingsOpen) return;
+        e.preventDefault();
+        setIsDragActive(false);
+        if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+          void handleAttachFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      {isDragActive && !settingsOpen && (
+        <div className="pointer-events-none absolute inset-2 z-30 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-accent/65 bg-canvas/92 backdrop-blur-xs">
+          <Upload className="h-6 w-6 text-accent" />
+          <p className="text-xs font-semibold text-ink">
+            松开以上传给 {profile.name}
+          </p>
+          <p className="text-[11px] text-muted">
+            支持图片、PDF、Markdown/TXT/LaTeX、ICS 日历、CSV、HTML、JSON
+          </p>
+        </div>
+      )}
       {/* 抽屉模式下的紧凑 DDL/待办单行摘要条 */}
       {!effectiveExpanded && (activeDeadlines.length > 0 || todayTodos.length > 0) && (
         <button
@@ -1613,7 +1897,47 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                       )}
 
                       {msg.role === 'user' ? (
-                        <div className="flex justify-end">
+                        <div className="flex flex-col items-end gap-1.5">
+                          {msg.attachments && msg.attachments.length > 0 && (
+                            <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
+                              {msg.attachments.map((att) => {
+                                const rawPdf = att.isScannedPdf
+                                  ? scannedPdfFilesRef.current.get(att.id)
+                                  : undefined;
+                                return (
+                                  <div
+                                    key={att.id}
+                                    data-agent-msg-attachment="true"
+                                    className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-border/80 bg-surface/70 px-2.5 py-1 text-[11px] text-ink"
+                                  >
+                                    {att.kind === 'image' ? (
+                                      <ImageIcon className="h-3.5 w-3.5 shrink-0 text-accent" />
+                                    ) : (
+                                      <FileText className="h-3.5 w-3.5 shrink-0 text-accent" />
+                                    )}
+                                    <span className="truncate font-medium max-w-[160px]">
+                                      {att.name}
+                                    </span>
+                                    <span className="shrink-0 text-[10px] text-muted">
+                                      {getAttachmentKindLabel(att.kind)} · {att.summary}
+                                    </span>
+                                    {rawPdf && onOpenPdfInCropWorkbench && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onOpenPdfInCropWorkbench(rawPdf);
+                                          if (!isPageView) onClose();
+                                        }}
+                                        className="shrink-0 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/15"
+                                      >
+                                        整卷切题台
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
                           <div className="max-w-[85%] rounded-2xl bg-surface/90 px-3.5 py-2.5 text-xs leading-relaxed text-ink sm:text-[13px]">
                             {msg.text}
                           </div>
@@ -1679,6 +2003,44 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                               </button>
                             </div>
                           )}
+
+                          {/* 助手回复轻量操作条：复制与重试 */}
+                          <div className="flex items-center gap-1 pt-0.5">
+                            <button
+                              type="button"
+                              data-agent-copy-btn="true"
+                              onClick={() => void handleCopyMessage(msg.id, msg.text)}
+                              title="复制回复内容"
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted transition-colors hover:bg-surface hover:text-ink"
+                            >
+                              {copiedMsgId === msg.id ? (
+                                <>
+                                  <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                                  <span className="text-emerald-700 dark:text-emerald-300">
+                                    已复制
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3 w-3" />
+                                  <span>复制</span>
+                                </>
+                              )}
+                            </button>
+                            {!msg.isBriefing && idx > 0 && (
+                              <button
+                                type="button"
+                                data-agent-retry-btn="true"
+                                disabled={isSending}
+                                onClick={() => void handleRetryAssistant(idx)}
+                                title="按上一条指令重新生成"
+                                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-45"
+                              >
+                                <RefreshCw className="h-3 w-3" />
+                                <span>重试</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       )}
                     </React.Fragment>
@@ -1874,15 +2236,106 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
             </div>
           )}
 
-          {/* 底部极简悬浮输入框 */}
-          <div className="safe-bottom shrink-0 px-3.5 pb-3 pt-1">
-            <div className="sc-composer-elevated flex items-end gap-2 rounded-2xl border border-border bg-canvas px-3 py-2 focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/10">
+          {/* 底部极简悬浮输入框（含多格式附件上传、拖拽与截图粘贴） */}
+          <div className="safe-bottom shrink-0 px-3.5 pb-3 pt-1 space-y-1.5">
+            {attachmentNotice && (
+              <div
+                data-agent-attachment-notice="true"
+                role="status"
+                className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/[0.08] px-3 py-1.5 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200"
+              >
+                <span className="min-w-0 flex-1">{attachmentNotice}</span>
+                <button
+                  type="button"
+                  aria-label="关闭提示"
+                  onClick={() => setAttachmentNotice('')}
+                  className="shrink-0 rounded p-0.5 opacity-75 hover:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+
+            {pendingAttachments.length > 0 && (
+              <div
+                data-agent-pending-attachments="true"
+                className="flex flex-wrap gap-1.5"
+              >
+                {pendingAttachments.map((att) => (
+                  <div
+                    key={att.id}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-border bg-surface/75 px-2 py-1 text-[11px] text-ink"
+                  >
+                    {att.previewDataUrl ? (
+                      <img
+                        src={att.previewDataUrl}
+                        alt={att.name}
+                        className="h-6 w-6 shrink-0 rounded-md object-cover ring-1 ring-ink/10"
+                      />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-accent" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="max-w-[150px] truncate font-medium leading-tight">
+                        {att.name}
+                      </p>
+                      <p className="truncate text-[10px] text-muted">
+                        {getAttachmentKindLabel(att.kind)} · {formatAttachmentSize(att.sizeBytes)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`移除附件 ${att.name}`}
+                      onClick={() =>
+                        setPendingAttachments((prev) =>
+                          prev.filter((item) => item.id !== att.id)
+                        )
+                      }
+                      className="ml-0.5 rounded-md p-0.5 text-muted hover:bg-canvas hover:text-ink"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept={AGENT_ATTACHMENT_ACCEPT}
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  void handleAttachFiles(e.target.files);
+                }
+              }}
+            />
+
+            <div className="sc-composer-elevated flex items-end gap-2 rounded-2xl border border-border bg-canvas px-2.5 py-2 focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/10">
+              <button
+                type="button"
+                data-agent-attach-btn="true"
+                disabled={isSending || attachmentBusy || pendingAttachments.length >= MAX_AGENT_ATTACHMENTS}
+                onClick={() => fileInputRef.current?.click()}
+                title="上传附件（图片 / PDF / MD / TXT / LaTeX / ICS / CSV / HTML / JSON，也支持拖拽与粘贴截图）"
+                aria-label="上传附件"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-45"
+              >
+                {attachmentBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                ) : (
+                  <Paperclip className="h-4 w-4" />
+                )}
+              </button>
               <textarea
                 ref={inputRef}
                 data-personal-agent-input="true"
                 rows={1}
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
+                onPaste={handleComposerPaste}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing) return;
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -1890,7 +2343,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                     void handleSend();
                   }
                 }}
-                placeholder={`指挥${profile.name}整理会话、排复习计划或设 DDL…`}
+                placeholder={`指挥${profile.name}排计划、传文件/截图或抽背抽认卡…`}
                 className="max-h-28 min-h-[28px] flex-1 resize-none bg-transparent py-1 text-xs leading-5 text-ink placeholder:text-muted/65 focus:outline-none sm:text-[13px]"
               />
               {isSending ? (
@@ -1906,7 +2359,10 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                 <button
                   type="button"
                   data-personal-agent-send="true"
-                  disabled={!inputText.trim()}
+                  disabled={
+                    (!inputText.trim() && pendingAttachments.length === 0) ||
+                    attachmentBusy
+                  }
                   onClick={() => void handleSend()}
                   aria-label="发送指令"
                   className="sc-btn-primary inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl shadow-sm disabled:cursor-not-allowed"

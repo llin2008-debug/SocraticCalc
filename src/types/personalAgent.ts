@@ -271,10 +271,35 @@ export interface PersonalAgentThreadMeta {
   updatedAt: string;
 }
 
+export type AgentAttachmentKind =
+  | 'image'
+  | 'markdown'
+  | 'text'
+  | 'latex'
+  | 'ics'
+  | 'pdf'
+  | 'csv'
+  | 'html'
+  | 'json';
+
+/** 持久化在消息中的轻量附件元信息（绝不存入 Base64 大图或超大原文，防止撑爆 localStorage 镜像） */
+export interface PersonalAgentAttachmentMeta {
+  id: string;
+  name: string;
+  kind: AgentAttachmentKind;
+  sizeBytes: number;
+  summary: string;
+  charCount?: number;
+  pageCount?: number;
+  isScannedPdf?: boolean;
+  truncated?: boolean;
+}
+
 export interface PersonalAgentMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  attachments?: PersonalAgentAttachmentMeta[];
   agentName?: string;
   agentBadge?: string;
   isBriefing?: boolean;

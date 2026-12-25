@@ -3,6 +3,7 @@
  */
 
 import {
+  LlmServiceError,
   sendChatCompletionStream,
   truncateToolResultContent,
   type ChatMessage
@@ -21,6 +22,11 @@ import {
   savePersonalAgentMeta
 } from '../db/studyPlanRepo';
 import { buildPersonalAgentSystemPrompt } from '../prompts/personalAgent';
+import {
+  buildUserMessageContentWithAttachments,
+  getAttachmentKindLabel,
+  type PendingAgentAttachment
+} from './attachmentParser';
 import { preparePersonalAgentContext } from './personalAgentContext';
 import {
   executePersonalAgentTool,
@@ -30,6 +36,7 @@ import {
 
 export interface RunPersonalAgentTurnParams {
   userInput: string;
+  attachments?: PendingAgentAttachment[];
   history: PersonalAgentMessage[];
   profile: PersonalAgentProfile;
   settings: AppSettings;
@@ -68,6 +75,78 @@ async function runDemoPersonalAgentTurn(
     events.push(ev);
     onEventsUpdate?.([...events]);
   };
+
+  // 演示 0：携带附件上传时的演示响应
+  if (params.attachments && params.attachments.length > 0) {
+    const descList = params.attachments
+      .map(
+        (att) =>
+          `- **${att.name}**（${getAttachmentKindLabel(att.kind)}，${att.summary}）`
+      )
+      .join('\n');
+    const firstTextAtt = params.attachments.find((a) => a.fullText);
+    if (firstTextAtt && /入库|真题库|知识库|存进/.test(text)) {
+      const saveRes = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({
+          action: 'create_study_doc',
+          title: firstTextAtt.name.replace(/\.[^.]+$/, ''),
+          attachmentId: firstTextAtt.id
+        }),
+        bridge,
+        { fullAutoMode }
+      );
+      pushEvent(saveRes.event);
+      const reply = `${greetingPrefix}已将附件《${firstTextAtt.name}》的完整正文存入本地 RAG 知识库并启用检索（上方支持一键撤销）。`;
+      onDelta?.(reply);
+      return { content: reply, toolEvents: events };
+    }
+    const reply = `${greetingPrefix}已收到你上传的 ${params.attachments.length} 个附件：\n\n${descList}\n\n当前为免 Key 演示模式；配置真实模型 API Key 后，我可以直接读取其中的全部细节并帮你批量录入 DDL、制作抽认卡、录入错题或整理入 RAG 知识库（现在也可以直接对我说「把这份文件存入知识库」体验原文入库）。`;
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
+
+  // 演示 0b：导出 DDL 与复习计划为 .ics 日历
+  if (/导出/.test(text) && /ics|日历|日程/i.test(text)) {
+    const expRes = await executePersonalAgentTool(
+      'export_data',
+      JSON.stringify({ target: 'study_plan_ics' }),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(expRes.event);
+    const reply = `${greetingPrefix}已为你将进行中的 DDL 与近期复习待办导出为标准 \`.ics\` 日历文件，直接点击打开即可导入手机或电脑系统日历享受原生提醒。`;
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
+
+  // 演示 0c：抽认卡互动口头抽背
+  if (/考我|抽背|抽查/.test(text) && /抽认卡|卡片/.test(text)) {
+    const dueRes = await executePersonalAgentTool(
+      'manage_flashcards_and_memory',
+      JSON.stringify({ action: 'list_due_flashcards' }),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(dueRes.event);
+    let firstCard: { id?: string; front?: string; deck?: string } | undefined;
+    let totalDue = 0;
+    try {
+      const parsed = JSON.parse(dueRes.toolMessageContent) as {
+        dueCount?: number;
+        cards?: Array<{ id?: string; front?: string; deck?: string }>;
+      };
+      totalDue = parsed.dueCount ?? 0;
+      firstCard = parsed.cards?.[0];
+    } catch {
+      // ignore
+    }
+    const reply = firstCard?.front
+      ? `${greetingPrefix}今天共有 **${totalDue} 张**到期抽认卡，我们逐张来抽背（先不剧透背面答案）：\n\n**第 1 题**（${firstCard.deck || '默认卡组'}）：\n> ${firstCard.front}\n\n直接说出你的思路或答案，我来帮你核对并自动记录 SM-2 复习评级！`
+      : `${greetingPrefix}今天暂时没有到期的抽认卡，复习节奏保持得很好！需要我基于最近错题帮你新建几张复习卡吗？`;
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
 
   // 演示 1：切换主题 / 跳转页面
   if (/深色|暗色|夜间|清爽|浅色|书院/.test(text) && /主题|模式|切换|外观/.test(text)) {
@@ -358,25 +437,48 @@ export async function runPersonalAgentTurn(
     fullAutoMode
   });
 
+  const userContent = buildUserMessageContentWithAttachments(
+    userInput,
+    params.attachments
+  );
+  const hasImageAttachment = Boolean(
+    params.attachments?.some((a) => (a.imageDataUrls?.length ?? 0) > 0)
+  );
+
   let messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt },
     ...prepared.apiHistory,
-    { role: 'user', content: userInput }
+    { role: 'user', content: userContent }
   ];
 
   const allEvents: PersonalAgentToolEvent[] = [];
   let finalContent = '';
 
   for (let step = 1; step <= MAX_PERSONAL_AGENT_STEPS; step += 1) {
-    const res = await sendChatCompletionStream(settings.modelConfig, messages, {
-      temperature: 0.4,
-      signal,
-      tools: [...PERSONAL_AGENT_TOOLS],
-      toolChoice: 'auto',
-      onDelta: (_d, accumulated) => {
-        onDelta?.(accumulated);
+    let res;
+    try {
+      res = await sendChatCompletionStream(settings.modelConfig, messages, {
+        temperature: 0.4,
+        signal,
+        tools: [...PERSONAL_AGENT_TOOLS],
+        toolChoice: 'auto',
+        onDelta: (_d, accumulated) => {
+          onDelta?.(accumulated);
+        }
+      });
+    } catch (err) {
+      if (
+        step === 1 &&
+        hasImageAttachment &&
+        err instanceof LlmServiceError &&
+        (err.code === 'BAD_REQUEST' || err.status === 400 || err.status === 422)
+      ) {
+        throw new Error(
+          '当前配置的模型可能不支持图片/视觉识别（接口返回 400）。请在设置中切换支持多模态的模型（如 GPT-4o / Gemini / Qwen-VL），或改传文字/Markdown 文件。'
+        );
       }
-    });
+      throw err;
+    }
 
     const toolCalls = res.toolCalls ?? [];
     if (toolCalls.length === 0 || res.toolsDegraded) {

@@ -1204,6 +1204,7 @@ export default function App() {
                 planRevision={combinedAuxRevision}
                 onProfileChange={setPersonalAgentProfile}
                 onBriefingRead={handlePersonalAgentBriefingRead}
+                onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
                 onToggleExpanded={() => {
                   const targetTab =
                     lastNonAgentTabRef.current === 'agent'
@@ -1476,6 +1477,7 @@ export default function App() {
                 planRevision={combinedAuxRevision}
                 onProfileChange={setPersonalAgentProfile}
                 onBriefingRead={handlePersonalAgentBriefingRead}
+                onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
                 onToggleExpanded={() => {
                   setPersonalAgentDrawerOpen(false);
                   setActiveTab('agent');

@@ -82,6 +82,8 @@ import {
   resolveSubjectMeta
 } from '../subjects/subjectStorage';
 import { BUILTIN_THEME_PRESETS } from '../theme/appearanceStorage';
+import { getAttachmentFullText } from './attachmentParser';
+import { buildStudyPlanIcs } from './icsUtils';
 
 export interface PersonalAgentHostBridge {
   getSessions: () => ChatSession[];
@@ -464,7 +466,11 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
           },
           topK: { type: 'number', description: 'search 返回条数（默认 4，上限 8）' },
           title: { type: 'string', description: 'create_study_doc 讲义标题或 rename 的新标题' },
-          markdown: { type: 'string', description: 'create_study_doc 或 update_content 的 Markdown 正文' },
+          markdown: { type: 'string', description: 'create_study_doc 或 update_content 的 Markdown 正文（若传入 attachmentId 可省略）' },
+          attachmentId: {
+            type: 'string',
+            description: '仅 create_study_doc 使用：引用用户刚上传文本附件的 attachmentId，直接将完整未截断原文存入 RAG 知识库'
+          },
           mode: {
             type: 'string',
             enum: ['replace', 'append'],
@@ -556,7 +562,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'export_data',
       description:
-        'L2 安全导出数据：一键导出脱敏全量备份 JSON（full_backup，自动剥离全部 API Key）、导出指定会话为 Markdown（session_markdown）、导出抽认卡组为 Markdown（flashcards_markdown）、导出历史学案为离线可打印 HTML（study_guide_html）或导出历史学案为 Markdown（study_guide_markdown）。注：导入恢复涉及文件选择器与覆盖风险，请引导用户在设置页手动操作。',
+        'L2 安全导出数据：一键导出脱敏全量备份 JSON（full_backup，自动剥离全部 API Key）、导出指定会话为 Markdown（session_markdown）、导出抽认卡组为 Markdown（flashcards_markdown）、导出历史学案为离线可打印 HTML（study_guide_html）、导出历史学案为 Markdown（study_guide_markdown）或将 DDL 与复习计划导出为标准 .ics 日历文件（study_plan_ics，可导入手机系统日历）。注：导入恢复涉及文件选择器与覆盖风险，请引导用户在设置页手动操作。',
       parameters: {
         type: 'object',
         properties: {
@@ -567,7 +573,8 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
               'session_markdown',
               'flashcards_markdown',
               'study_guide_html',
-              'study_guide_markdown'
+              'study_guide_markdown',
+              'study_plan_ics'
             ]
           },
           sessionId: { type: 'string', description: 'session_markdown 目标会话 ID' },
@@ -2219,10 +2226,23 @@ export async function executePersonalAgentTool(
       }
 
       if (action === 'create_study_doc') {
-        const title = typeof args.title === 'string' ? args.title.trim() : '';
-        const markdown = typeof args.markdown === 'string' ? args.markdown.trim() : '';
+        const attachmentId =
+          typeof args.attachmentId === 'string' ? args.attachmentId.trim() : '';
+        const stashed = attachmentId ? getAttachmentFullText(attachmentId) : null;
+        const fallbackTitle = stashed
+          ? stashed.name.replace(/\.[^.]+$/, '')
+          : '';
+        const title =
+          (typeof args.title === 'string' ? args.title.trim() : '') ||
+          fallbackTitle;
+        const providedMd =
+          typeof args.markdown === 'string' ? args.markdown.trim() : '';
+        const markdown =
+          stashed && (!providedMd || stashed.fullText.length > providedMd.length)
+            ? stashed.fullText
+            : providedMd;
         if (!title || !markdown) {
-          throw new Error('新建学习讲义必须提供 title 与 markdown 正文');
+          throw new Error('新建学习讲义必须提供 title 与 markdown 正文（或有效 attachmentId）');
         }
         const subjResolved = resolveSubjectInput(args.subjectId ?? args.subject, subjects);
         const tags = Array.isArray(args.tags)
@@ -2959,6 +2979,47 @@ export async function executePersonalAgentTool(
             label: '导出 Markdown 学案',
             status: 'done',
             summary: `已导出 Markdown 学案 → ${exported.fileName}`
+          }
+        };
+      }
+
+      if (target === 'study_plan_ics') {
+        const plan = await loadStudyPlan();
+        const todayKey = getLocalDateKey();
+        const built = buildStudyPlanIcs(plan, { todayKey });
+        if (built.eventCount === 0) {
+          throw new Error('当前没有未完成的 DDL 或今日/未来待办可导出为日历。');
+        }
+        const { exportFile, sanitizeExportFilename } = await import(
+          '../../services/fileExport'
+        );
+        const fileName = sanitizeExportFilename(
+          `SocraticCalc学习计划-${todayKey}`,
+          '.ics'
+        );
+        const exported = await exportFile({
+          content: built.content,
+          fileName,
+          mimeType: 'text/calendar;charset=utf-8',
+          shareTitle: 'SocraticCalc 学习计划日历'
+        });
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            target,
+            fileName: exported.fileName,
+            bytes: exported.bytes,
+            eventCount: built.eventCount,
+            ddlCount: built.ddlCount,
+            todoCount: built.todoCount
+          }),
+          event: {
+            id: makeEventId('exp_ics'),
+            toolName,
+            level: 'L2',
+            label: '导出学习计划日历 (.ics)',
+            status: 'done',
+            summary: `已导出 ${built.ddlCount} 个 DDL 与 ${built.todoCount} 项待办 → ${exported.fileName}`
           }
         };
       }

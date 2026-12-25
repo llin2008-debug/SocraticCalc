@@ -150,7 +150,11 @@ export function preparePersonalAgentContext(params: {
 
   const apiHistory: ChatMessage[] = windowSlice.map((m) => {
     if (m.role === 'user') {
-      return { role: 'user', content: m.text };
+      const attTag =
+        m.attachments && m.attachments.length > 0
+          ? `[曾附带文件: ${m.attachments.map((a) => `${a.name}(${a.kind})`).join('、')}]\n`
+          : '';
+      return { role: 'user', content: `${attTag}${m.text}` };
     }
     const digest = buildCompactToolDigest(m.toolEvents);
     const body = digest ? `${digest}\n${m.text}` : m.text;

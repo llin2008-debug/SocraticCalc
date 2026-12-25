@@ -40,6 +40,39 @@ import {
   splitExamTextIntoSegments,
   chunkExamWithAiOrFallback
 } from '../src/lib/rag/aiExamChunker.ts';
+import {
+  buildUserMessageContentWithAttachments,
+  clearAttachmentFullTextStash,
+  detectUnsupportedFormatGuidance,
+  extractTextFromHtml,
+  parseCsvToMarkdown,
+  parseJsonAttachment,
+  registerAttachmentFullText,
+  stripAttachmentRuntimeFields
+} from '../src/lib/agent/attachmentParser.ts';
+import {
+  buildStudyPlanIcs,
+  parseIcsContent
+} from '../src/lib/agent/icsUtils.ts';
+import {
+  buildFullBackupPayload,
+  parseAndValidateBackupJson,
+  syncBackupMirrorsToLocalStorage
+} from '../src/lib/db/backup.ts';
+import {
+  STUDY_GUIDE_FALLBACK_STORAGE_KEY,
+  STUDY_GUIDE_HISTORY_KEY,
+  STUDY_GUIDE_PLUGIN_ID
+} from '../src/lib/db/studyGuideRepo.ts';
+import {
+  PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY,
+  PERSONAL_AGENT_META_KEY,
+  PERSONAL_AGENT_PLUGIN_ID,
+  PERSONAL_AGENT_THREAD_KEY,
+  STUDY_PLAN_DATA_KEY,
+  STUDY_PLAN_FALLBACK_STORAGE_KEY,
+  STUDY_PLAN_PLUGIN_ID
+} from '../src/lib/db/studyPlanRepo.ts';
 import { buildPersonalAgentSystemPrompt } from '../src/lib/prompts/personalAgent.ts';
 import {
   loadPersonalAgentFullAuto,
@@ -2361,6 +2394,445 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
       (globalThis as { document?: unknown }).document = prevDocument;
+      resetDexieReadyForReload();
+    }
+  });
+
+  it('parses multi-format attachments (ICS/CSV/HTML/JSON/images), exports study_plan_ics & archives full attachmentId to RAG', async () => {
+    // 1. ICS parse (folded lines, VALARM isolation, VALUE=DATE & TZID) + buildStudyPlanIcs
+    const sampleIcs = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'X-WR-CALNAME:大一上学期考试周',
+      'BEGIN:VEVENT',
+      'SUMMARY:高等数学(上)期末',
+      ' 考试',
+      'DTSTART;TZID=Asia/Shanghai:20270108T090000',
+      'DTEND;TZID=Asia/Shanghai:20270108T110000',
+      'LOCATION:一教 201',
+      'DESCRIPTION:闭卷\\, 带计算器与学生证\\n重点复盘积分与泰勒',
+      'BEGIN:VALARM',
+      'ACTION:DISPLAY',
+      'SUMMARY:不应覆盖主标题的闹钟',
+      'END:VALARM',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'SUMMARY:线代大作业截止',
+      'DTSTART;VALUE=DATE:20270103',
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n');
+
+    const icsParsed = parseIcsContent(sampleIcs, { nowDateKey: '2026-12-25' });
+    assert.equal(icsParsed.calendarName, '大一上学期考试周');
+    assert.equal(icsParsed.totalEvents, 2);
+    assert.equal(icsParsed.includedEvents[0].summary, '线代大作业截止');
+    assert.equal(icsParsed.includedEvents[0].startDateKey, '2027-01-03');
+    assert.equal(icsParsed.includedEvents[0].allDay, true);
+    assert.equal(icsParsed.includedEvents[1].summary, '高等数学(上)期末考试');
+    assert.equal(icsParsed.includedEvents[1].startTime, '09:00');
+    assert.equal(icsParsed.includedEvents[1].endTime, '11:00');
+    assert.equal(icsParsed.includedEvents[1].location, '一教 201');
+    assert.ok(icsParsed.formattedSummary.includes('一教 201'));
+
+    const builtIcs = buildStudyPlanIcs(
+      {
+        deadlines: [
+          {
+            id: 'd_act',
+            title: '高数期末考试',
+            dueDate: '2027-01-08',
+            subject: '高等数学',
+            priority: 'high',
+            createdAt: '2026-12-25T00:00:00Z',
+            updatedAt: '2026-12-25T00:00:00Z'
+          },
+          {
+            id: 'd_done',
+            title: '已考完的测验',
+            dueDate: '2026-12-20',
+            priority: 'low',
+            completed: true,
+            createdAt: '2026-12-01T00:00:00Z',
+            updatedAt: '2026-12-20T00:00:00Z'
+          }
+        ],
+        todos: [
+          {
+            id: 't_today',
+            date: '2026-12-25',
+            title: '复盘定积分换元 3 题',
+            estimatedMinutes: 30,
+            completed: false,
+            createdAt: '2026-12-25T00:00:00Z',
+            updatedAt: '2026-12-25T00:00:00Z'
+          },
+          {
+            id: 't_past',
+            date: '2026-12-20',
+            title: '过期未勾待办',
+            completed: false,
+            createdAt: '2026-12-20T00:00:00Z',
+            updatedAt: '2026-12-20T00:00:00Z'
+          }
+        ],
+        updatedAt: '2026-12-25T00:00:00Z'
+      },
+      { todayKey: '2026-12-25', now: new Date('2026-12-25T09:00:00Z') }
+    );
+    assert.equal(builtIcs.ddlCount, 1);
+    assert.equal(builtIcs.todoCount, 1);
+    assert.equal(builtIcs.eventCount, 2);
+    assert.ok(builtIcs.content.includes('BEGIN:VCALENDAR'));
+    assert.ok(builtIcs.content.includes('SUMMARY:[DDL] 高数期末考试'));
+    assert.ok(builtIcs.content.includes('TRIGGER:-P1D'));
+    assert.ok(builtIcs.content.includes('SUMMARY:[复习] 复盘定积分换元 3 题'));
+    assert.equal(builtIcs.content.includes('已考完的测验'), false);
+    assert.equal(builtIcs.content.includes('过期未勾待办'), false);
+
+    // 2. CSV/TSV, HTML (script stripped), JSON (backup interception), Office/Anki guidance
+    const csvRes = parseCsvToMarkdown(
+      '正面,背面\n"分部积分公式","$\\int u\\,dv = uv - \\int v\\,du$"\n"等价无穷小","$\\sin x \\sim x$"'
+    );
+    assert.equal(csvRes.rowCount, 3);
+    assert.equal(csvRes.colCount, 2);
+    assert.ok(csvRes.markdown.includes('| 正面 | 背面 |'));
+    assert.ok(csvRes.markdown.includes('分部积分公式'));
+
+    const htmlRes = extractTextFromHtml(
+      '<html><head><title>线代复习学案</title><style>.x{color:red}</style><script>alert(1)</script></head><body><h1>正交对角化</h1><p>实对称矩阵必可正交对角化</p></body></html>'
+    );
+    assert.equal(htmlRes.title, '线代复习学案');
+    assert.ok(htmlRes.text.includes('实对称矩阵必可正交对角化'));
+    assert.equal(htmlRes.text.includes('alert(1)'), false);
+
+    const backupBlocked = parseJsonAttachment(
+      JSON.stringify({ format: 'socraticcalc-backup', schemaVersion: 1, tables: {} }),
+      'backup.json'
+    );
+    assert.equal(backupBlocked.blocked, true);
+    const normalJson = parseJsonAttachment(
+      JSON.stringify({ course: '高等数学', week: 16 }),
+      'schedule.json'
+    );
+    assert.equal(normalJson.blocked, false);
+
+    assert.ok(detectUnsupportedFormatGuidance('高数课件.pptx')?.includes('PDF'));
+    assert.ok(detectUnsupportedFormatGuidance('词汇表.xlsx')?.includes('CSV'));
+    assert.ok(detectUnsupportedFormatGuidance('高数牌组.apkg')?.includes('Anki'));
+    assert.equal(detectUnsupportedFormatGuidance('notes.md'), null);
+
+    // 3. Multimodal content builder + metadata stripping + history context tag
+    const multimodal = buildUserMessageContentWithAttachments('看看截图里的考试时间', [
+      {
+        id: 'att_img_1',
+        name: 'exam-notice.png',
+        kind: 'image',
+        sizeBytes: 12000,
+        summary: '800×600 · 12 KB',
+        imageDataUrls: ['data:image/png;base64,AAAA'],
+        previewDataUrl: 'data:image/png;base64,AAAA'
+      }
+    ]);
+    assert.ok(Array.isArray(multimodal));
+    assert.equal(multimodal.length, 2);
+    assert.equal(multimodal[0].type, 'text');
+    assert.equal(multimodal[1].type, 'image_url');
+
+    const strippedMeta = stripAttachmentRuntimeFields({
+      id: 'att_img_1',
+      name: 'exam-notice.png',
+      kind: 'image',
+      sizeBytes: 12000,
+      summary: '800×600 · 12 KB',
+      imageDataUrls: ['data:image/png;base64,AAAA'],
+      previewDataUrl: 'data:image/png;base64,AAAA',
+      fullText: 'HUGE_TEXT'
+    });
+    assert.equal('imageDataUrls' in strippedMeta, false);
+    assert.equal('fullText' in strippedMeta, false);
+
+    const preparedCtx = preparePersonalAgentContext({
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          text: '帮我整理下这份日历',
+          attachments: [strippedMeta],
+          createdAt: '2026-12-25T10:00:00Z'
+        }
+      ]
+    });
+    assert.ok(
+      typeof preparedCtx.apiHistory[0].content === 'string' &&
+        preparedCtx.apiHistory[0].content.includes('[曾附带文件: exam-notice.png(image)]')
+    );
+
+    // 4. attachmentId full-text archive to RAG + export_data(study_plan_ics) + 10-tool cap + prompt check
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevDocument = (globalThis as { document?: unknown }).document;
+    const downloadedFiles: string[] = [];
+
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        }
+      },
+      dispatchEvent: () => true,
+      setTimeout: (fn: () => void) => {
+        fn();
+        return 0;
+      }
+    };
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => ({
+        href: '',
+        download: '',
+        style: {},
+        click() {
+          downloadedFiles.push(this.download);
+        }
+      }),
+      body: {
+        appendChild: () => {},
+        removeChild: () => {}
+      }
+    };
+    resetDexieReadyForReload();
+    clearAttachmentFullTextStash();
+
+    try {
+      assert.equal(PERSONAL_AGENT_TOOLS.length, 10);
+
+      const bridge: PersonalAgentHostBridge = {
+        getSessions: () => [],
+        getSubjects: () => [],
+        getEnabledGems: () => [],
+        getPageContext: () => ({
+          activeTab: 'agent',
+          currentThemeId: 'parchment-light',
+          activeGemName: '默认导师',
+          sessionCount: 0,
+          archivedSessionCount: 0,
+          dueFlashcardCount: 1,
+          pendingMistakeCount: 0,
+          demoMode: false
+        }),
+        onNavigateTab: () => {},
+        onSelectSession: () => {},
+        onCreateSession: () => ({
+          id: 's_new',
+          title: '新对话',
+          subject: 'calculus',
+          messages: [],
+          createdAt: '',
+          updatedAt: ''
+        }),
+        onMutateSessions: () => {},
+        onDeleteSessions: () => {},
+        onSelectTheme: () => {},
+        onSelectGem: () => {},
+        onTriggerStudyGuide: () => {},
+        onDataMutated: () => {}
+      };
+
+      registerAttachmentFullText({
+        id: 'att_md_full',
+        name: '高数期末总复习.md',
+        kind: 'markdown',
+        fullText: '# 高数期末总复习\n\n### 第 1 题\n求 $\\lim_{x \\to 0} \\frac{\\sin x - x}{x^3}$。\n\nFULL_UNTRUNCATED_SENTINEL_999'
+      });
+
+      const ragCreateRes = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({
+          action: 'create_study_doc',
+          attachmentId: 'att_md_full',
+          subject: 'calculus'
+        }),
+        bridge
+      );
+      assert.equal(ragCreateRes.event.status, 'done');
+      const createdDocId = (JSON.parse(ragCreateRes.toolMessageContent) as { docId: string }).docId;
+      const readCreated = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({ action: 'read_doc', docId: createdDocId }),
+        bridge
+      );
+      assert.ok(readCreated.toolMessageContent.includes('FULL_UNTRUNCATED_SENTINEL_999'));
+
+      await saveStudyPlan({
+        deadlines: [
+          {
+            id: 'd_ics_1',
+            title: '微积分期末考',
+            dueDate: '2027-01-10',
+            priority: 'high',
+            createdAt: '2026-12-25T00:00:00Z',
+            updatedAt: '2026-12-25T00:00:00Z'
+          }
+        ],
+        todos: [],
+        updatedAt: '2026-12-25T00:00:00Z'
+      });
+      const icsExpRes = await executePersonalAgentTool(
+        'export_data',
+        JSON.stringify({ target: 'study_plan_ics' }),
+        bridge
+      );
+      assert.equal(icsExpRes.event.status, 'done');
+      assert.ok(downloadedFiles.some((f) => f.endsWith('.ics')));
+
+      const prompt = buildPersonalAgentSystemPrompt({
+        profile: sanitizePersonalAgentProfile({ name: '学习管家' }),
+        pageContext: bridge.getPageContext(),
+        studyPlan: await loadStudyPlan()
+      });
+      assert.ok(prompt.includes('study_plan_ics'));
+      assert.ok(prompt.includes('attachmentId'));
+      assert.ok(prompt.includes('互动口头抽背'));
+    } finally {
+      clearAttachmentFullTextStash();
+      (globalThis as { window?: unknown }).window = prevWindow;
+      (globalThis as { document?: unknown }).document = prevDocument;
+      resetDexieReadyForReload();
+    }
+  });
+
+  it('includes personalAgentProfile & appearance in backup payload without secrets and syncs localStorage mirrors on restore', async () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        }
+      },
+      dispatchEvent: () => true
+    };
+    resetDexieReadyForReload();
+
+    try {
+      store.set(
+        'socraticcalc_personal_agent_profile_v1',
+        JSON.stringify({ name: '严厉考前督导', style: 'strict', ddlAlertDays: 5 })
+      );
+      store.set(
+        'socraticcalc_appearance_v1',
+        JSON.stringify({ themeId: 'parchment-dark', fontSize: 16 })
+      );
+      store.set(
+        'socraticcalc_settings_v1',
+        JSON.stringify({
+          modelConfig: {
+            baseUrl: 'https://api.example.com/v1',
+            apiKey: 'SECRET_SHOULD_NEVER_EXPORT',
+            model: 'gpt-4o-mini',
+            demoMode: false
+          },
+          toneConfig: { preset: 'rigorous', customNote: '' },
+          enableRag: true
+        })
+      );
+
+      const payload = await buildFullBackupPayload();
+      assert.equal(payload.personalAgentProfile?.name, '严厉考前督导');
+      assert.equal(payload.personalAgentProfile?.style, 'strict');
+      assert.equal(payload.appearance?.themeId, 'parchment-dark');
+      const serialized = JSON.stringify(payload);
+      assert.equal(serialized.includes('SECRET_SHOULD_NEVER_EXPORT'), false);
+
+      // Parse new backup & backward-compatible legacy backup without profile/appearance
+      const parsedNew = parseAndValidateBackupJson(serialized);
+      assert.equal(parsedNew.ok, true);
+      if (parsedNew.ok) {
+        assert.equal(parsedNew.payload.personalAgentProfile?.name, '严厉考前督导');
+        assert.equal(parsedNew.payload.appearance?.themeId, 'parchment-dark');
+      }
+
+      const legacyObj = JSON.parse(serialized) as Record<string, unknown>;
+      delete legacyObj.personalAgentProfile;
+      delete legacyObj.appearance;
+      const parsedLegacy = parseAndValidateBackupJson(JSON.stringify(legacyObj));
+      assert.equal(parsedLegacy.ok, true);
+      if (parsedLegacy.ok) {
+        assert.equal(parsedLegacy.payload.personalAgentProfile, undefined);
+        assert.equal(parsedLegacy.payload.appearance, undefined);
+      }
+
+      // Simulate stale newer localStorage mirrors that must be overwritten/cleared during restore
+      store.set(
+        STUDY_PLAN_FALLBACK_STORAGE_KEY,
+        JSON.stringify({ deadlines: [{ id: 'stale' }], todos: [], updatedAt: '2099-01-01T00:00:00Z' })
+      );
+      store.set(
+        PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY,
+        JSON.stringify({ messages: [{ id: 'stale_msg' }], updatedAt: '2099-01-01T00:00:00Z' })
+      );
+      store.set(
+        PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY,
+        JSON.stringify({ unreadBriefing: true, contextSummary: 'stale', summarizedCount: 9, updatedAt: '2099-01-01T00:00:00Z' })
+      );
+      store.set(
+        STUDY_GUIDE_FALLBACK_STORAGE_KEY,
+        JSON.stringify({ items: [{ id: 'stale_guide' }], updatedAt: '2099-01-01T00:00:00Z' })
+      );
+
+      syncBackupMirrorsToLocalStorage([
+        {
+          pluginId: STUDY_PLAN_PLUGIN_ID,
+          key: STUDY_PLAN_DATA_KEY,
+          value: {
+            deadlines: [{ id: 'restored_ddl', title: '恢复的 DDL', dueDate: '2027-01-05', priority: 'high', createdAt: '', updatedAt: '' }],
+            todos: [],
+            updatedAt: '2026-12-20T00:00:00Z'
+          },
+          updatedAt: '2026-12-20T00:00:00Z'
+        },
+        {
+          pluginId: PERSONAL_AGENT_PLUGIN_ID,
+          key: PERSONAL_AGENT_THREAD_KEY,
+          value: [{ id: 'restored_msg', role: 'user', text: '旧机消息', createdAt: '2026-12-20T00:00:00Z' }],
+          updatedAt: '2026-12-20T00:00:00Z'
+        },
+        {
+          pluginId: PERSONAL_AGENT_PLUGIN_ID,
+          key: PERSONAL_AGENT_META_KEY,
+          value: { unreadBriefing: false, contextSummary: 'restored', summarizedCount: 1, updatedAt: '2026-12-20T00:00:00Z' },
+          updatedAt: '2026-12-20T00:00:00Z'
+        }
+        // Intentionally omit STUDY_GUIDE_PLUGIN_ID row -> stale guide mirror must be cleared!
+      ]);
+
+      assert.ok(store.get(STUDY_PLAN_FALLBACK_STORAGE_KEY)?.includes('restored_ddl'));
+      assert.equal(store.get(STUDY_PLAN_FALLBACK_STORAGE_KEY)?.includes('stale'), false);
+      assert.ok(store.get(PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY)?.includes('restored_msg'));
+      assert.ok(store.get(PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY)?.includes('restored'));
+      assert.equal(store.has(STUDY_GUIDE_FALLBACK_STORAGE_KEY), false);
+
+      // Even if a backup has study guides, verify mirror sync writes envelope cleanly
+      syncBackupMirrorsToLocalStorage([
+        {
+          pluginId: STUDY_GUIDE_PLUGIN_ID,
+          key: STUDY_GUIDE_HISTORY_KEY,
+          value: [{ id: 'restored_sg', generatedAt: '2026-12-20T00:00:00Z', payload: buildDemoStudyGuide([], 'compact') }],
+          updatedAt: '2026-12-20T00:00:00Z'
+        }
+      ]);
+      assert.ok(store.get(STUDY_GUIDE_FALLBACK_STORAGE_KEY)?.includes('restored_sg'));
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
       resetDexieReadyForReload();
     }
   });

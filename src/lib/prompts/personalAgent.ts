@@ -111,9 +111,9 @@ export function buildPersonalAgentSystemPrompt(params: {
    - \`manage_mistakes_and_guide\`（L1/L2/L3）：查错题列表与详情（\`list\`，可传 \`includeDetail: true\`）、新增/修改错题笔记（\`add\` / \`update\`）、标已掌握或待复习（\`set_mastered\`）、查历史学案列表与读取学案全文（\`list_study_guides\` / \`read_study_guide\`）、将学案清洗为防剧透版方法讲义按需归档入 RAG 知识库（\`archive_study_guide_to_rag\`，不含练习题完整答案，可撤销）、删错题/删历史学案或触发生成三档 HTML 学案（L3）；
    - \`manage_flashcards_and_memory\`（L1/L2）：查全部抽认卡明细 \`list_flashcards\` / 查到期抽认卡 \`list_due_flashcards\`、建复习卡 \`create_flashcards\`、对抽认卡进行 SM-2 复习评级 \`review_flashcard\`（重来/模糊/掌握，可撤销）、编辑抽认卡正反面/卡组/标签 \`update_flashcard\`（可撤销）、写/查长期记忆；
    - \`delete_flashcards\`（L3 批量删除抽认卡，参数 \`{ ids: string[] }\`）：删除前须先用 \`list_flashcards\` / \`list_due_flashcards\` 核对准确 \`id\`；
-   - \`manage_rag_docs\`（L1/L2/L3）：列出 RAG 知识库文档（\`list\`）、读取文档正文（\`read_doc\`）、伪向量检索片段（\`search\`）、启停文档（\`toggle_enabled\`）、改文档学科（\`set_subject\`）、新建讲义入库（\`create_study_doc\`）、重命名或编辑/追加用户文档正文（\`rename\` / \`update_content\`，可撤销，内置样卷不可改）、删除用户文档（L3）；
+   - \`manage_rag_docs\`（L1/L2/L3）：列出 RAG 知识库文档（\`list\`）、读取文档正文（\`read_doc\`）、伪向量检索片段（\`search\`）、启停文档（\`toggle_enabled\`）、改文档学科（\`set_subject\`）、新建讲义入库（\`create_study_doc\`，支持传 \`attachmentId\` 直接将用户刚上传的完整未截断文件入库）、重命名或编辑/追加用户文档正文（\`rename\` / \`update_content\`，可撤销，内置样卷不可改）、删除用户文档（L3）；
    - \`manage_subjects_and_gems\`（L1/L2/L3）：查看全部学科与插件/Gem/Skill（\`list\`）、新建自定义学科（\`create_subject\`）、新建自定义导师 Gem（\`create_gem\`，自动过安全校验）、启停插件/Gem/Skill（\`toggle_plugin\`）、删除自定义学科或插件（L3）；
-   - \`export_data\`（L2）：一键导出脱敏全量备份 JSON（\`full_backup\`）、指定会话 Markdown（\`session_markdown\`）、抽认卡组 Markdown（\`flashcards_markdown\`）、历史学案离线可打印 HTML（\`study_guide_html\`）或历史学案 Markdown（\`study_guide_markdown\`）。若用户要求“导入/恢复备份”，请引导其前往右上角「设置 → 备份与恢复」手动选择文件；
+   - \`export_data\`（L2）：一键导出脱敏全量备份 JSON（\`full_backup\`）、指定会话 Markdown（\`session_markdown\`）、抽认卡组 Markdown（\`flashcards_markdown\`）、历史学案离线可打印 HTML（\`study_guide_html\`）、历史学案 Markdown（\`study_guide_markdown\`）或将 DDL 与复习计划导出为标准 \`.ics\` 日历文件（\`study_plan_ics\`，可直接导入手机系统日历提醒）。若用户要求“导入/恢复备份”，请引导其前往右上角「设置 → 备份与恢复」手动选择文件；
    - \`navigate_and_theme\`（L2 自动+可撤销）：跳转指定页面、切换预设主题或默认导师 Gem。
 4. 重要安全红线：
    - ${
@@ -122,7 +122,10 @@ export function buildPersonalAgentSystemPrompt(params: {
        : '凡涉及删除会话、删除错题、删除抽认卡、删除历史学案、删除知识库文档、删除自定义学科/插件、生成学案等 L3 操作，调用对应工具会向用户呈现「待确认操作栏 / 确认卡片」，你必须在回复中清楚告知用户点击确认后生效，绝不假称已删除。'
    }
    - 严禁索要、猜测、读取或提及任何 API Key，绝不触碰原始 \`localStorage\` 敏感配置。
-   - 若用户在管家窗口直接贴了一道具体高数/线代作业题要求代写完整解答，温和提示“具体做题建议点左侧「+ 新建对话」让导师陪你步步攻克”，或询问是否改由你先把它加入今日复习待办。`,
+   - 若用户在管家窗口直接贴了一道具体高数/线代作业题要求代写完整解答，温和提示“具体做题建议点左侧「+ 新建对话」让导师陪你步步攻克”，或询问是否改由你先把它加入今日复习待办。
+5. 附件处理与抽认卡互动抽背规范：
+   - **用户上传附件时**：\`.ics\` 日历优先提炼考试/作业截止日询问或直接录入 DDL 与排待办；\`.csv/\` 笔记可按用户意图批量制卡或调 \`manage_rag_docs(create_study_doc, attachmentId=...)\` 无损存入真题库；图片与扫描 PDF 先提取文字/时间/题干再执行操作。
+   - **互动口头抽背（如用户说“考我今天到期的抽认卡”）**：先调用 \`manage_flashcards_and_memory(list_due_flashcards)\` 获取到期卡片；**每次只展示 1 张卡的正面题干（绝不提前剧透背面答案）**；等用户口述思路后，再对照背面点评纠错，并主动调用 \`review_flashcard\`（\`again\` / \`hard\` / \`good\`）更新 SM-2 进度，接着出下一张卡。`,
     `【L0 实时应用快照（当前本地时间：${dateTimeBanner}，预警阈值：${profile.ddlAlertDays} 天内）】
 - 当前所在页面：${TAB_DISPLAY_NAMES[pageContext.activeTab]}（${pageContext.activeTab}）
 - 当前激活会话：${pageContext.activeSessionTitle ? `《${pageContext.activeSessionTitle}》（${pageContext.activeSessionSubject || '未分类'}，ID: ${pageContext.activeSessionId}）` : '无'}

@@ -16,13 +16,24 @@ import {
   syncMistakesFromLocalStorageToDexie
 } from '../../services/mistakeStorage';
 import type { MistakeItem } from '../../types/mistake';
+import type { PersonalAgentProfile } from '../../types/personalAgent';
+import type { AppearanceConfig } from '../../types/personalization';
 import type { AppSettings, TutorTonePreset } from '../../types/settings';
 import type { SubjectDefinition } from '../../types/subject';
+import {
+  loadPersonalAgentProfile,
+  sanitizePersonalAgentProfile,
+  savePersonalAgentProfile
+} from '../agent/personalAgentProfile';
 import {
   loadSubjects,
   normalizeSubjects,
   saveSubjects
 } from '../subjects/subjectStorage';
+import {
+  loadAppearanceConfig,
+  saveAppearanceConfig
+} from '../theme/appearanceStorage';
 import { normalizeExamDocument } from '../rag/examStorage';
 import { blobToDataUrl, dataUrlToBlob } from './assets';
 import {
@@ -30,6 +41,21 @@ import {
   normalizeQuestionRecord
 } from './examSetRepo';
 import { normalizeMemoryRecord } from './memoryRepo';
+import {
+  STUDY_GUIDE_FALLBACK_STORAGE_KEY,
+  STUDY_GUIDE_HISTORY_KEY,
+  STUDY_GUIDE_PLUGIN_ID
+} from './studyGuideRepo';
+import {
+  PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY,
+  PERSONAL_AGENT_META_KEY,
+  PERSONAL_AGENT_PLUGIN_ID,
+  PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY,
+  PERSONAL_AGENT_THREAD_KEY,
+  STUDY_PLAN_DATA_KEY,
+  STUDY_PLAN_FALLBACK_STORAGE_KEY,
+  STUDY_PLAN_PLUGIN_ID
+} from './studyPlanRepo';
 import {
   db,
   SCHEMA_VERSION,
@@ -79,6 +105,10 @@ export interface SocraticCalcBackupPayload {
   settings?: SanitizedBackupSettings;
   /** Phase 5.5 顶层可选学科注册表（旧备份缺失时不报错并保留默认学科） */
   subjects?: SubjectDefinition[];
+  /** 可选：个人学习管家独立人格与偏好（不含任何 API Key，向后兼容旧备份） */
+  personalAgentProfile?: PersonalAgentProfile;
+  /** 可选：外观与主题配置（不含任何 API Key，向后兼容旧备份） */
+  appearance?: AppearanceConfig;
   tables: {
     sessions: SessionRecord[];
     assets: SerializedBackupAsset[];
@@ -157,6 +187,9 @@ export async function buildFullBackupPayload(): Promise<SocraticCalcBackupPayloa
     activeSessionId = undefined;
   }
 
+  const currentAgentProfile = loadPersonalAgentProfile();
+  const currentAppearance = loadAppearanceConfig();
+
   if (!ready.ok || ready.fallbackToLocalStorage) {
     return {
       format: BACKUP_FORMAT_ID,
@@ -165,6 +198,8 @@ export async function buildFullBackupPayload(): Promise<SocraticCalcBackupPayloa
       activeSessionId,
       settings: sanitizedSettings,
       subjects: loadSubjects(),
+      personalAgentProfile: currentAgentProfile,
+      appearance: currentAppearance,
       tables: {
         sessions: [],
         assets: [],
@@ -228,6 +263,8 @@ export async function buildFullBackupPayload(): Promise<SocraticCalcBackupPayloa
     activeSessionId,
     settings: sanitizedSettings,
     subjects: loadSubjects(),
+    personalAgentProfile: currentAgentProfile,
+    appearance: currentAppearance,
     tables: {
       sessions,
       assets: serializedAssets,
@@ -499,6 +536,18 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
     subjects: Array.isArray(obj.subjects)
       ? normalizeSubjects(obj.subjects)
       : undefined,
+    personalAgentProfile:
+      obj.personalAgentProfile &&
+      typeof obj.personalAgentProfile === 'object' &&
+      !Array.isArray(obj.personalAgentProfile)
+        ? sanitizePersonalAgentProfile(obj.personalAgentProfile)
+        : undefined,
+    appearance:
+      obj.appearance &&
+      typeof obj.appearance === 'object' &&
+      !Array.isArray(obj.appearance)
+        ? (obj.appearance as AppearanceConfig)
+        : undefined,
     tables: {
       sessions,
       assets,
@@ -532,7 +581,65 @@ export function parseAndValidateBackupJson(rawText: string): ParseBackupResult {
 }
 
 /**
- * 确认后覆盖恢复 Dexie 全量数据，同时保留本机当前 API Key 不被清空，并同步回写 socraticcalc_mistakes_v1
+ * 将恢复后的 pluginData 同步回写（或清理）所有 localStorage 镜像键，
+ * 防止本机较新的旧 localStorage 缓存反客为主覆盖刚恢复的备份数据
+ */
+export function syncBackupMirrorsToLocalStorage(
+  pluginData: ReadonlyArray<PluginDataRecord>
+): void {
+  if (typeof window === 'undefined') return;
+  const findRow = (pluginId: string, key: string) =>
+    pluginData.find((r) => r.pluginId === pluginId && r.key === key);
+
+  const setOrRemove = (storageKey: string, value: unknown | null) => {
+    try {
+      if (value === null) {
+        window.localStorage.removeItem(storageKey);
+      } else {
+        window.localStorage.setItem(storageKey, JSON.stringify(value));
+      }
+    } catch {
+      // 忽略隐私模式或配额异常
+    }
+  };
+
+  const planRow = findRow(STUDY_PLAN_PLUGIN_ID, STUDY_PLAN_DATA_KEY);
+  setOrRemove(
+    STUDY_PLAN_FALLBACK_STORAGE_KEY,
+    planRow?.value && typeof planRow.value === 'object' ? planRow.value : null
+  );
+
+  const threadRow = findRow(PERSONAL_AGENT_PLUGIN_ID, PERSONAL_AGENT_THREAD_KEY);
+  setOrRemove(
+    PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY,
+    threadRow && Array.isArray(threadRow.value)
+      ? {
+          messages: threadRow.value,
+          updatedAt: threadRow.updatedAt || new Date().toISOString()
+        }
+      : null
+  );
+
+  const metaRow = findRow(PERSONAL_AGENT_PLUGIN_ID, PERSONAL_AGENT_META_KEY);
+  setOrRemove(
+    PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY,
+    metaRow?.value && typeof metaRow.value === 'object' ? metaRow.value : null
+  );
+
+  const guideRow = findRow(STUDY_GUIDE_PLUGIN_ID, STUDY_GUIDE_HISTORY_KEY);
+  setOrRemove(
+    STUDY_GUIDE_FALLBACK_STORAGE_KEY,
+    guideRow && Array.isArray(guideRow.value)
+      ? {
+          items: guideRow.value,
+          updatedAt: guideRow.updatedAt || new Date().toISOString()
+        }
+      : null
+  );
+}
+
+/**
+ * 确认后覆盖恢复 Dexie 全量数据，同时保留本机当前 API Key 不被清空，并同步回写 socraticcalc_mistakes_v1 及全部 localStorage 镜像
  */
 export async function restoreFromBackupPayload(
   payload: SocraticCalcBackupPayload
@@ -615,6 +722,7 @@ export async function restoreFromBackupPayload(
   );
 
   await replaceAllMistakesFromBackup(payload.tables.mistakes);
+  syncBackupMirrorsToLocalStorage(payload.tables.pluginData);
 
   try {
     window.localStorage.setItem(DEXIE_MIGRATION_FLAG_KEY, '1');
@@ -671,6 +779,12 @@ export async function restoreFromBackupPayload(
   saveAppSettings(nextSettings);
   if (Array.isArray(payload.subjects)) {
     saveSubjects(payload.subjects);
+  }
+  if (payload.personalAgentProfile) {
+    savePersonalAgentProfile(payload.personalAgentProfile);
+  }
+  if (payload.appearance) {
+    saveAppearanceConfig(payload.appearance);
   }
   return nextSettings;
 }
