@@ -9,14 +9,21 @@ import {
   Menu,
   Palette,
   Plus,
+  RefreshCw,
   Sparkles,
-  Wand2
+  Wand2,
+  X
 } from 'lucide-react';
-import {
-  ChatWorkspace,
-  type ChatWorkspaceControlHandle
-} from './components/chat/ChatWorkspace';
+import type { ChatWorkspaceControlHandle } from './components/chat/ChatWorkspace';
 import { AgentHomeView } from './components/home/AgentHomeView';
+import {
+  applyPwaUpdate,
+  dismissPwaUpdateBanner,
+  getPwaUpdateSnapshot,
+  initPwaUpdater,
+  subscribePwaUpdate,
+  type PwaUpdateSnapshot
+} from './lib/pwa/pwaUpdater';
 import type { MathSymbolGroup } from './components/chat/MathSymbolBar';
 import {
   AppSidebar,
@@ -96,6 +103,11 @@ import type { SearchAndAgentConfig } from './types/search';
 import type { AppSettings } from './types/settings';
 import type { SubjectDefinition } from './types/subject';
 
+const LazyChatWorkspace = React.lazy(() =>
+  import('./components/chat/ChatWorkspace').then((m) => ({
+    default: m.ChatWorkspace
+  }))
+);
 const LazyNotebookView = React.lazy(
   () => import('./components/notebook/NotebookView')
 );
@@ -191,6 +203,14 @@ const BASE_TABS: AppSidebarNavItem[] = [
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppSidebarTabId>('home');
+  const [chatWorkspaceMounted, setChatWorkspaceMounted] = useState(false);
+  const [pwaUpdate, setPwaUpdate] = useState<PwaUpdateSnapshot>(() =>
+    getPwaUpdateSnapshot()
+  );
+  const [pendingAgentDraft, setPendingAgentDraft] = useState<{
+    text: string;
+    nonce: number;
+  } | null>(null);
   const [dueFlashcardCount, setDueFlashcardCount] = useState(0);
   const [pendingCropPdfFile, setPendingCropPdfFile] = useState<File | null>(null);
   const [studioSubTab, setStudioSubTab] = useState<StudioSubTab>('create');
@@ -258,6 +278,92 @@ export default function App() {
   }, []);
 
   const chatControlRef = useRef<ChatWorkspaceControlHandle | null>(null);
+  const pendingChatActionsRef = useRef<Array<() => void>>([]);
+
+  const runOrQueueChatAction = useCallback((action: () => void) => {
+    if (chatControlRef.current) {
+      window.requestAnimationFrame(action);
+      return;
+    }
+    pendingChatActionsRef.current.push(action);
+  }, []);
+
+  const handleChatControlReady = useCallback(() => {
+    const queued = pendingChatActionsRef.current.splice(0);
+    if (queued.length === 0) return;
+    window.requestAnimationFrame(() => {
+      for (const fn of queued) {
+        try {
+          fn();
+        } catch {
+          // 忽略单条队列动作异常
+        }
+      }
+    });
+  }, []);
+
+  // 一旦访问过解题对话（或触发带题跳转），永久粘性保活挂载；同时在首屏空闲后静默预拉取 ChatWorkspace 懒包
+  useEffect(() => {
+    if (
+      activeTab === 'chat' ||
+      pendingExamProblem !== null ||
+      pendingExamQuestion !== null ||
+      pendingSessionJump !== null
+    ) {
+      setChatWorkspaceMounted(true);
+    }
+  }, [activeTab, pendingExamProblem, pendingExamQuestion, pendingSessionJump]);
+
+  useEffect(() => {
+    if (chatWorkspaceMounted) return;
+    let cancelled = false;
+    const prefetch = () => {
+      if (!cancelled) {
+        void import('./components/chat/ChatWorkspace').catch(() => {});
+      }
+    };
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(prefetch, { timeout: 2200 });
+      return () => {
+        cancelled = true;
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(prefetch, 1400);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [chatWorkspaceMounted]);
+
+  // 注册 PWA Service Worker 新版本探测与提示条订阅
+  useEffect(() => {
+    initPwaUpdater();
+    return subscribePwaUpdate(setPwaUpdate);
+  }, []);
+
+  const handleHandOffToAgent = useCallback(
+    (payload: { sessionId: string; sessionTitle: string; draftPrompt: string }) => {
+      chatControlRef.current?.closeCanvasSplitPane();
+      setMobileSidebarOpen(false);
+      setPendingAgentDraft({
+        text: payload.draftPrompt,
+        nonce: Date.now()
+      });
+      if (activeTab !== 'agent') {
+        setPersonalAgentDrawerOpen(true);
+      }
+    },
+    [activeTab]
+  );
+
+  const handleConsumePendingAgentDraft = useCallback(() => {
+    setPendingAgentDraft(null);
+  }, []);
 
   const {
     isHydrated,
@@ -507,11 +613,11 @@ export default function App() {
       }
       setActiveTab('chat');
       setMobileSidebarOpen(false);
-      window.requestAnimationFrame(() => {
+      runOrQueueChatAction(() => {
         chatControlRef.current?.focusComposer();
       });
     },
-    [createSession]
+    [createSession, runOrQueueChatAction]
   );
 
   const handleStartCreatorChat = useCallback(
@@ -1121,9 +1227,9 @@ export default function App() {
         <div className="flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-canvas sm:rounded-[var(--radius-canvas,22px)] sm:border sm:border-border sm:shadow-sm">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/*
-           * 对话工作区始终挂载，只切换可见性：
-           * ChatWorkspace 卸载时会主动 abort 请求并清除草稿/流式状态，因此切到错题本、
-           * 真题库等标签时用隐藏而不是条件卸载。后台请求、工具调用、输入和滚动位置都保留。
+           * 对话工作区采用「按需懒加载 + 首次挂载后粘性保活」策略：
+           * 首屏落在主页/Agent 时不阻塞解析 200KB+ 解题组件；进入一次 chat 后只切显隐不卸载，
+           * 确保后台流式请求、工具调用、输入草稿和滚动位置完整保留。
            */}
           <div
             data-chat-keep-alive="true"
@@ -1134,56 +1240,69 @@ export default function App() {
                 : 'hidden'
             }
           >
-            <ChatWorkspace
-              sessions={sessions}
-              activeSessionId={activeSessionId}
-              isHydrated={isHydrated}
-              storageWarning={storageWarning}
-              onDismissStorageWarning={dismissStorageWarning}
-              setSessions={setSessions}
-              setActiveSessionId={setActiveSessionId}
-              onCreateSession={handleCreateSession}
-              onSelectSession={handleSelectSession}
-              onRenameSession={renameSession}
-              onUpdateSessionSubject={updateSessionSubject}
-              onDeleteSession={handleDeleteSession}
-              subjects={subjects}
-              controlRef={chatControlRef}
-              onSendingSessionChange={setSendingSessionId}
-              onExamSetsMutated={handleExamSetsMutated}
-              settings={settings}
-              onOpenSettings={() => setSettingsOpen(true)}
-              enabledGems={enabledGems}
-              activeGem={activeGem}
-              onSelectGem={(gemId) =>
-                setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
-              }
-              onOpenPluginManager={() => openStudio('manage')}
-              onOpenStudio={(sub) => openStudio(sub ?? 'create')}
-              extraSymbolGroups={extraSymbolGroups}
-              quickCommands={quickCommands}
-              enabledWidgets={enabledWidgets}
-              flashcardEnabled={appearance.flashcardPluginEnabled}
-              searchConfig={searchConfig}
-              memoryInjectionEnabled={appearance.memoryInjectionEnabled}
-              onChangeSearchConfig={setSearchConfig}
-              onNavigateTab={(tab) => {
-                setActiveTab(tab);
-                setMobileSidebarOpen(false);
-              }}
-              onStorageMutated={handleChatStorageMutated}
-              onPluginsChanged={setPlugins}
-              pendingSessionJump={pendingSessionJump}
-              onConsumePendingSessionJump={() => setPendingSessionJump(null)}
-              pendingExamProblem={pendingExamProblem}
-              onConsumePendingProblem={() => setPendingExamProblem(null)}
-              pendingExamQuestion={pendingExamQuestion}
-              onConsumePendingExamQuestion={() => setPendingExamQuestion(null)}
-              onBackToExamSet={handleBackToExamSet}
-              onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
-              storageRevision={storageRevision}
-              isVisible={activeTab === 'chat'}
-            />
+            {chatWorkspaceMounted && (
+              <React.Suspense
+                fallback={
+                  <div className="flex h-full min-h-0 flex-1 items-center justify-center gap-2 bg-canvas text-xs text-muted">
+                    <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                    <span>正在加载苏格拉底解题工作区…</span>
+                  </div>
+                }
+              >
+                <LazyChatWorkspace
+                  sessions={sessions}
+                  activeSessionId={activeSessionId}
+                  isHydrated={isHydrated}
+                  storageWarning={storageWarning}
+                  onDismissStorageWarning={dismissStorageWarning}
+                  setSessions={setSessions}
+                  setActiveSessionId={setActiveSessionId}
+                  onCreateSession={handleCreateSession}
+                  onSelectSession={handleSelectSession}
+                  onRenameSession={renameSession}
+                  onUpdateSessionSubject={updateSessionSubject}
+                  onDeleteSession={handleDeleteSession}
+                  subjects={subjects}
+                  controlRef={chatControlRef}
+                  onControlReady={handleChatControlReady}
+                  onHandOffToAgent={handleHandOffToAgent}
+                  onSendingSessionChange={setSendingSessionId}
+                  onExamSetsMutated={handleExamSetsMutated}
+                  settings={settings}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                  enabledGems={enabledGems}
+                  activeGem={activeGem}
+                  onSelectGem={(gemId) =>
+                    setAppearance((prev) => ({ ...prev, activeGemId: gemId }))
+                  }
+                  onOpenPluginManager={() => openStudio('manage')}
+                  onOpenStudio={(sub) => openStudio(sub ?? 'create')}
+                  extraSymbolGroups={extraSymbolGroups}
+                  quickCommands={quickCommands}
+                  enabledWidgets={enabledWidgets}
+                  flashcardEnabled={appearance.flashcardPluginEnabled}
+                  searchConfig={searchConfig}
+                  memoryInjectionEnabled={appearance.memoryInjectionEnabled}
+                  onChangeSearchConfig={setSearchConfig}
+                  onNavigateTab={(tab) => {
+                    setActiveTab(tab);
+                    setMobileSidebarOpen(false);
+                  }}
+                  onStorageMutated={handleChatStorageMutated}
+                  onPluginsChanged={setPlugins}
+                  pendingSessionJump={pendingSessionJump}
+                  onConsumePendingSessionJump={() => setPendingSessionJump(null)}
+                  pendingExamProblem={pendingExamProblem}
+                  onConsumePendingProblem={() => setPendingExamProblem(null)}
+                  pendingExamQuestion={pendingExamQuestion}
+                  onConsumePendingExamQuestion={() => setPendingExamQuestion(null)}
+                  onBackToExamSet={handleBackToExamSet}
+                  onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
+                  storageRevision={storageRevision}
+                  isVisible={activeTab === 'chat'}
+                />
+              </React.Suspense>
+            )}
           </div>
           {activeTab === 'agent' && (
             <React.Suspense
@@ -1205,6 +1324,8 @@ export default function App() {
                 onProfileChange={setPersonalAgentProfile}
                 onBriefingRead={handlePersonalAgentBriefingRead}
                 onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
+                pendingDraft={pendingAgentDraft}
+                onConsumePendingDraft={handleConsumePendingAgentDraft}
                 onToggleExpanded={() => {
                   const targetTab =
                     lastNonAgentTabRef.current === 'agent'
@@ -1269,7 +1390,7 @@ export default function App() {
                   onOpenFormulaInChat={(gemId) => {
                     setAppearance((prev) => ({ ...prev, activeGemId: gemId }));
                     handleCreateSession();
-                    window.requestAnimationFrame(() => {
+                    runOrQueueChatAction(() => {
                       chatControlRef.current?.openFormulaKeyboard();
                     });
                   }}
@@ -1280,7 +1401,7 @@ export default function App() {
                       return;
                     }
                     handleCreateSession();
-                    window.requestAnimationFrame(() => {
+                    runOrQueueChatAction(() => {
                       chatControlRef.current?.attachImageFile(file);
                     });
                   }}
@@ -1478,6 +1599,8 @@ export default function App() {
                 onProfileChange={setPersonalAgentProfile}
                 onBriefingRead={handlePersonalAgentBriefingRead}
                 onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
+                pendingDraft={pendingAgentDraft}
+                onConsumePendingDraft={handleConsumePendingAgentDraft}
                 onToggleExpanded={() => {
                   setPersonalAgentDrawerOpen(false);
                   setActiveTab('agent');
@@ -1534,10 +1657,49 @@ export default function App() {
             onDataRestored={(restoredSettings) => {
               setSettings(restoredSettings);
               setSubjects(loadSubjects());
+              setPersonalAgentProfile(loadPersonalAgentProfile());
+              setAppearance(loadAppearanceConfig());
               setStorageRevision((prev) => prev + 1);
             }}
           />
         </React.Suspense>
+      )}
+      {pwaUpdate.needRefresh && !pwaUpdate.dismissed && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-pwa-update-banner="true"
+          className="sc-popover-enter safe-bottom fixed bottom-4 right-4 left-4 z-[65] mx-auto flex max-w-sm items-center justify-between gap-2.5 rounded-2xl border border-accent/35 bg-canvas/95 px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md sm:left-auto"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Sparkles className="h-4 w-4 shrink-0 text-accent" />
+            <div className="min-w-0">
+              <p className="font-semibold text-ink">发现新版本</p>
+              <p className="truncate text-[11px] text-muted">
+                已缓存最新更新，刷新立即生效
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-pwa-apply-update-btn="true"
+              onClick={() => void applyPwaUpdate()}
+              className="inline-flex min-h-[32px] items-center gap-1 rounded-xl bg-accent px-3 text-[11px] font-semibold text-white shadow-xs transition-colors hover:bg-accent-hover"
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>立即更新</span>
+            </button>
+            <button
+              type="button"
+              aria-label="稍后提醒"
+              onClick={() => dismissPwaUpdateBanner()}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-ink"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
       )}
       {exitToastVisible && (
         <div

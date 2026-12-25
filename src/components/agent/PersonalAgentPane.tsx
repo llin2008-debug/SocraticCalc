@@ -110,6 +110,8 @@ export interface PersonalAgentPaneProps {
   onProfileChange: (next: PersonalAgentProfile) => void;
   onBriefingRead?: () => void;
   onOpenPdfInCropWorkbench?: (pdfFile: File) => void;
+  pendingDraft?: { text: string; nonce: number } | null;
+  onConsumePendingDraft?: () => void;
   onToggleExpanded: () => void;
   onClose: () => void;
 }
@@ -205,6 +207,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   onProfileChange,
   onBriefingRead,
   onOpenPdfInCropWorkbench,
+  pendingDraft,
+  onConsumePendingDraft,
   onToggleExpanded,
   onClose
 }) => {
@@ -248,6 +252,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const [isDragActive, setIsDragActive] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [icsExportTip, setIcsExportTip] = useState('');
+  const [handoffBanner, setHandoffBanner] = useState('');
 
   // 全屏工作台左侧手动快捷新增 DDL / 待办表单状态
   const [newDdlOpen, setNewDdlOpen] = useState(false);
@@ -276,6 +281,15 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   useEffect(() => {
     setProfileDraft(profile);
   }, [profile]);
+
+  // 接收来自解题页等模块一键「转交管家」的预填草稿
+  useEffect(() => {
+    if (!open || !pendingDraft?.text) return;
+    setSettingsOpen(false);
+    setInputText(pendingDraft.text);
+    setHandoffBanner('已带入当前解题会话上下文，可直接点击发送或按需修改指令。');
+    onConsumePendingDraft?.();
+  }, [open, pendingDraft, onConsumePendingDraft]);
 
   useEffect(() => {
     const syncFullAuto = () => setFullAutoMode(loadPersonalAgentFullAuto());
@@ -620,6 +634,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         setInputText('');
         setPendingAttachments([]);
         setAttachmentNotice('');
+        setHandoffBanner('');
       }
       setSettingsOpen(false);
 
@@ -2238,6 +2253,24 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
 
           {/* 底部极简悬浮输入框（含多格式附件上传、拖拽与截图粘贴） */}
           <div className="safe-bottom shrink-0 px-3.5 pb-3 pt-1 space-y-1.5">
+            {handoffBanner && (
+              <div
+                data-agent-handoff-banner="true"
+                role="status"
+                className="flex items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent-soft/75 px-3 py-1.5 text-[11px] font-medium text-accent"
+              >
+                <span className="min-w-0 flex-1">{handoffBanner}</span>
+                <button
+                  type="button"
+                  aria-label="关闭转交提示"
+                  onClick={() => setHandoffBanner('')}
+                  className="shrink-0 rounded p-0.5 opacity-75 hover:opacity-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+
             {attachmentNotice && (
               <div
                 data-agent-attachment-notice="true"

@@ -272,6 +272,12 @@ export interface ChatWorkspaceProps {
   onConsumePendingExamQuestion?: () => void;
   onBackToExamSet?: (examSetId: string) => void;
   onOpenPdfInCropWorkbench?: (pdfFile: File) => void;
+  onControlReady?: () => void;
+  onHandOffToAgent?: (payload: {
+    sessionId: string;
+    sessionTitle: string;
+    draftPrompt: string;
+  }) => void;
   storageRevision?: number;
   isVisible?: boolean;
 }
@@ -838,6 +844,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onConsumePendingExamQuestion,
   onBackToExamSet,
   onOpenPdfInCropWorkbench,
+  onControlReady,
+  onHandOffToAgent,
   storageRevision = 0,
   isVisible = true
 }) => {
@@ -1241,10 +1249,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         setCanvasFullscreen(false);
       }
     };
+    onControlReady?.();
     return () => {
       controlRef.current = null;
     };
-  }, [abortActiveRequest, controlRef]);
+  }, [abortActiveRequest, controlRef, onControlReady]);
 
   // 组件卸载时中止进行中的异步请求与提示定时器，防止内存泄漏与状态串台
   useEffect(() => {
@@ -4322,6 +4331,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 )}
               </div>
 
+              {onHandOffToAgent && (
+                <button
+                  type="button"
+                  data-chat-handoff-agent="true"
+                  disabled={activeSession.messages.length === 0}
+                  onClick={() =>
+                    onHandOffToAgent({
+                      sessionId: activeSession.id,
+                      sessionTitle: activeSession.title,
+                      draftPrompt: `请读取我刚才的解题会话《${activeSession.title}》（sessionId: ${activeSession.id}），帮我提炼关键易错点并做成 2~3 张抽认卡，同时顺便排入近期复习待办。`
+                    })
+                  }
+                  title="把当前解题会话交给个人管家：一键制抽认卡、记错题或排复习计划"
+                  className="hidden items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-accent-soft/75 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 md:inline-flex"
+                >
+                  <Sparkles className="h-3 w-3 shrink-0 text-accent" />
+                  <span>转交管家</span>
+                </button>
+              )}
+
               {onChangeSearchConfig && (
                 <button
                   type="button"
@@ -4394,6 +4423,25 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       <Download className="h-3.5 w-3.5 text-accent" />
                       <span>导出 .md 笔记</span>
                     </button>
+                    {onHandOffToAgent && (
+                      <button
+                        type="button"
+                        data-chat-handoff-agent-mobile="true"
+                        disabled={activeSession.messages.length === 0}
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          onHandOffToAgent({
+                            sessionId: activeSession.id,
+                            sessionTitle: activeSession.title,
+                            draftPrompt: `请读取我刚才的解题会话《${activeSession.title}》（sessionId: ${activeSession.id}），帮我提炼关键易错点并做成 2~3 张抽认卡，同时顺便排入近期复习待办。`
+                          });
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface disabled:opacity-40"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-accent" />
+                        <span>转交管家制卡/排计划</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {

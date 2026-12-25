@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -479,13 +480,56 @@ function mathliveFontsPlugin(): Plugin {
   };
 }
 
+function resolveBuildInfo(): {
+  version: string;
+  commit: string;
+  buildTime: string;
+} {
+  let version = '0.1.0';
+  try {
+    const pkgRaw = fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8');
+    const pkg = JSON.parse(pkgRaw) as { version?: string };
+    if (typeof pkg.version === 'string' && pkg.version.trim()) {
+      version = pkg.version.trim();
+    }
+  } catch {
+    // 忽略读取失败
+  }
+
+  let commit =
+    process.env.CF_PAGES_COMMIT_SHA?.slice(0, 7) ||
+    process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ||
+    '';
+  if (!commit) {
+    try {
+      commit = execSync('git rev-parse --short HEAD', {
+        cwd: __dirname,
+        stdio: ['ignore', 'pipe', 'ignore']
+      })
+        .toString('utf8')
+        .trim();
+    } catch {
+      commit = 'local';
+    }
+  }
+
+  return {
+    version,
+    commit,
+    buildTime: new Date().toISOString()
+  };
+}
+
 export default defineConfig({
+  define: {
+    __APP_BUILD_INFO__: JSON.stringify(resolveBuildInfo())
+  },
   plugins: [
     react(),
     mathliveFontsPlugin(),
     socraticChatProxyPlugin(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       includeAssets: ['favicon.svg', 'pwa-192x192.png', 'pwa-512x512.png'],
       manifest: {
         name: 'SocraticCalc — 数理防剧透解题助手',

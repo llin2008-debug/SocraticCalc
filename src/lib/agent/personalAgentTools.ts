@@ -76,6 +76,10 @@ import {
 } from '../rag/examStorage';
 import { retrieveExamChunks } from '../rag/retriever';
 import {
+  loadSearchConfig,
+  performWebSearch
+} from '../search/searchConfigStorage';
+import {
   addCustomSubject,
   deleteCustomSubject,
   loadSubjects,
@@ -428,7 +432,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'manage_rag_docs',
       description:
-        'L1/L2/L3 RAG 知识库与真题讲义文档管理：列出文档(list)、读取文档正文与切分题纲(read_doc)、伪向量检索片段(search)、启用/停用文档(toggle_enabled，可撤销)、改文档学科(set_subject，可撤销)、新建 Markdown 学习讲义入库(create_study_doc，可撤销)、重命名用户文档(rename，可撤销)、编辑或追加用户文档正文(update_content，可撤销)；删除用户文档(delete)为 L3 高危操作（内置示例卷不可改删）。',
+        'L1/L2/L3 本地 RAG 知识库与受控联网检索：列出文档(list)、读取文档正文与切分题纲(read_doc)、本地伪向量检索片段(search)、安全联网查证外部考试日期/数学定理/公开资料(web_search，走 /api/search 白名单)、启用/停用文档(toggle_enabled，可撤销)、改文档学科(set_subject，可撤销)、新建 Markdown 学习讲义入库(create_study_doc，支持 attachmentId 全文入库，可撤销)、重命名用户文档(rename，可撤销)、编辑或追加用户文档正文(update_content，可撤销)；删除用户文档(delete)为 L3 高危操作（内置示例卷不可改删）。',
       parameters: {
         type: 'object',
         properties: {
@@ -438,6 +442,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
               'list',
               'read_doc',
               'search',
+              'web_search',
               'toggle_enabled',
               'set_subject',
               'create_study_doc',
@@ -456,7 +461,11 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
             type: 'string',
             description: '按文档标题/文件名关键词匹配（未传 docId 时可用）'
           },
-          query: { type: 'string', description: '仅 search 使用：检索问题或关键词' },
+          query: { type: 'string', description: 'search 或 web_search 使用：检索问题或关键词' },
+          limit: {
+            type: 'number',
+            description: '仅 web_search 使用：联网返回条数（默认 5，上限 8）'
+          },
           subject: { type: 'string', enum: ['all', 'calculus', 'linalg'] },
           subjectId: { type: 'string', description: '学科 ID 或名称' },
           enabled: { type: 'boolean', description: 'toggle_enabled 目标启用状态' },
@@ -2221,6 +2230,57 @@ export async function executePersonalAgentTool(
             status: 'done',
             summary: `检索「${query.slice(0, 18)}」命中 ${hits.length} 条真题/讲义片段`,
             navigateTo: { tab: 'rag', label: '打开真题库' }
+          }
+        };
+      }
+
+      if (action === 'web_search') {
+        const query = typeof args.query === 'string' ? args.query.trim() : '';
+        if (!query) {
+          throw new Error('联网检索必须提供 query 关键词');
+        }
+        const limit =
+          typeof args.limit === 'number' && Number.isFinite(args.limit)
+            ? Math.max(1, Math.min(8, Math.floor(args.limit)))
+            : 5;
+        const searchConfig = loadSearchConfig();
+        const searchRes = await performWebSearch({
+          query,
+          config: searchConfig,
+          limit
+        });
+        const providerLabel =
+          searchRes.provider === 'bocha'
+            ? '博查'
+            : searchRes.provider === 'tavily'
+              ? 'Tavily'
+              : searchRes.provider === 'open'
+                ? '开放学术/百科源'
+                : '降级本地';
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: searchRes.results.length > 0,
+            query,
+            provider: searchRes.provider,
+            fallback: searchRes.fallback,
+            warning: searchRes.warning,
+            resultCount: searchRes.results.length,
+            results: searchRes.results.slice(0, limit).map((item) => ({
+              title: item.title,
+              snippet: item.snippet.slice(0, 320),
+              url: item.url
+            }))
+          }),
+          event: {
+            id: makeEventId('web_search'),
+            toolName,
+            level: 'L1',
+            label: '联网检索公开资料',
+            status: 'done',
+            summary:
+              searchRes.results.length > 0
+                ? `经 ${providerLabel} 检索「${query.slice(0, 18)}」命中 ${searchRes.results.length} 条结果`
+                : `检索「${query.slice(0, 18)}」未命中外部结果${searchRes.warning ? `（${searchRes.warning.slice(0, 28)}）` : ''}`
           }
         };
       }

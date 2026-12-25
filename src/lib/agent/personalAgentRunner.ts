@@ -148,6 +148,37 @@ async function runDemoPersonalAgentTurn(
     return { content: reply, toolEvents: events };
   }
 
+  // 演示 0d：联网搜索公开资料（调用同源 /api/search）
+  if (/联网|上网|网上查|搜一下|搜索一下/.test(text)) {
+    const query = text.replace(/^(请|帮我)?(联网|上网|网上查|搜一下|搜索一下)[:：\s]*/u, '').trim() || text;
+    const searchRes = await executePersonalAgentTool(
+      'manage_rag_docs',
+      JSON.stringify({ action: 'web_search', query, limit: 4 }),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(searchRes.event);
+    let reply = `${greetingPrefix}已完成联网查询「${query}」。`;
+    try {
+      const parsed = JSON.parse(searchRes.toolMessageContent) as {
+        results?: Array<{ title?: string; snippet?: string; url?: string }>;
+        warning?: string;
+      };
+      if (parsed.results && parsed.results.length > 0) {
+        const lines = parsed.results.slice(0, 3).map(
+          (r, i) => `${i + 1}. **${r.title || '参考资料'}**：${(r.snippet || '').slice(0, 120)}${r.url ? `（${r.url}）` : ''}`
+        );
+        reply = `${greetingPrefix}已为你联网查证「${query}」：\n\n${lines.join('\n')}\n\n需要我把里面的关键日期加入 DDL 或整理成抽认卡吗？`;
+      } else if (parsed.warning) {
+        reply = `${greetingPrefix}${parsed.warning}`;
+      }
+    } catch {
+      // ignore
+    }
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
+
   // 演示 1：切换主题 / 跳转页面
   if (/深色|暗色|夜间|清爽|浅色|书院/.test(text) && /主题|模式|切换|外观/.test(text)) {
     const themeId = /清爽/.test(text)

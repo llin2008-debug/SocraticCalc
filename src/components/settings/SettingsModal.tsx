@@ -11,11 +11,20 @@ import {
   Globe,
   Loader2,
   PlugZap,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Upload,
   X
 } from 'lucide-react';
+import {
+  applyPwaUpdate,
+  checkForPwaUpdate,
+  getAppBuildInfo,
+  getPwaUpdateSnapshot,
+  subscribePwaUpdate,
+  type PwaUpdateSnapshot
+} from '../../lib/pwa/pwaUpdater';
 import {
   buildFullBackupPayload,
   exportFullBackupJson,
@@ -101,6 +110,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     payload: SocraticCalcBackupPayload;
     summary: BackupSummary;
   } | null>(null);
+  const [pwaState, setPwaState] = useState<PwaUpdateSnapshot>(() =>
+    getPwaUpdateSnapshot()
+  );
+  const buildInfo = React.useMemo(() => getAppBuildInfo(), []);
+
+  useEffect(() => {
+    if (!open) return;
+    return subscribePwaUpdate(setPwaState);
+  }, [open]);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -1052,6 +1070,68 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {backupNotice.text}
               </div>
             )}
+          </section>
+
+          {/* 应用版本与 PWA 离线缓存更新检查 */}
+          <section
+            data-settings-version-section="true"
+            className="rounded-2xl border border-ink/10 bg-surface/50 p-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-xs font-semibold text-ink sm:text-sm">
+                  应用版本与 PWA 更新
+                </h3>
+                <p
+                  data-settings-build-label="true"
+                  className="mt-0.5 tabular-nums text-[11px] text-muted"
+                >
+                  当前构建：{buildInfo.shortLabel}
+                </p>
+              </div>
+              {pwaState.needRefresh ? (
+                <button
+                  type="button"
+                  data-settings-apply-update-btn="true"
+                  onClick={() => void applyPwaUpdate()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>发现新版本 · 立即更新</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-settings-check-update-btn="true"
+                  disabled={pwaState.checkStatus === 'checking'}
+                  onClick={() => void checkForPwaUpdate()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-ink/15 bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${
+                      pwaState.checkStatus === 'checking'
+                        ? 'animate-spin text-accent'
+                        : 'text-muted'
+                    }`}
+                  />
+                  <span>
+                    {pwaState.checkStatus === 'checking' ? '检查中…' : '检查更新'}
+                  </span>
+                </button>
+              )}
+            </div>
+            {pwaState.checkStatus !== 'idle' &&
+              pwaState.checkStatus !== 'checking' && (
+                <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                  {pwaState.checkStatus === 'update_found'
+                    ? '新版本已下载就绪，点击上方按钮即可刷新启用。'
+                    : pwaState.checkStatus === 'up_to_date'
+                      ? '当前已是最新版本（若刚推送代码，可等 1~2 分钟构建完成后再检查）。'
+                      : pwaState.checkStatus === 'unsupported'
+                        ? '当前处于本地开发模式或浏览器未启用 Service Worker，直接刷新即可加载最新代码。'
+                        : '检查更新失败，请确认网络畅通后重试。'}
+                </p>
+              )}
           </section>
         </div>
 

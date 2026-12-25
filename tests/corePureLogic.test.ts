@@ -73,6 +73,13 @@ import {
   STUDY_PLAN_FALLBACK_STORAGE_KEY,
   STUDY_PLAN_PLUGIN_ID
 } from '../src/lib/db/studyPlanRepo.ts';
+import {
+  checkForPwaUpdate,
+  dismissPwaUpdateBanner,
+  getAppBuildInfo,
+  getPwaUpdateSnapshot,
+  resetPwaUpdaterForTest
+} from '../src/lib/pwa/pwaUpdater.ts';
 import { buildPersonalAgentSystemPrompt } from '../src/lib/prompts/personalAgent.ts';
 import {
   loadPersonalAgentFullAuto,
@@ -2833,6 +2840,162 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
       assert.ok(store.get(STUDY_GUIDE_FALLBACK_STORAGE_KEY)?.includes('restored_sg'));
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
+      resetDexieReadyForReload();
+    }
+  });
+
+  it('tracks PWA build info/update states and supports Personal Agent web_search via /api/search without key leakage', async () => {
+    // 1. Build info formatting & PWA updater state machine
+    const info = getAppBuildInfo({
+      version: '0.1.0',
+      commit: 'abc1234',
+      buildTime: '2026-12-25T09:30:00Z'
+    });
+    assert.equal(info.commit, 'abc1234');
+    assert.ok(info.shortLabel.includes('v0.1.0 (abc1234)'));
+
+    resetPwaUpdaterForTest();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const prevFetch = globalThis.fetch;
+
+    try {
+      // Unsupported when serviceWorker missing
+      (globalThis as { window?: unknown }).window = {};
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {}
+      });
+      assert.equal(await checkForPwaUpdate(), 'unsupported');
+
+      // Mock SW registration with waiting worker -> triggers needRefresh & banner dismiss
+      resetPwaUpdaterForTest();
+      let updateCalls = 0;
+      const mockReg = {
+        waiting: null as null | { postMessage: (msg: unknown) => void },
+        installing: null,
+        update: async () => {
+          updateCalls += 1;
+        }
+      };
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          serviceWorker: {
+            getRegistration: async () => mockReg
+          }
+        }
+      });
+      assert.equal(await checkForPwaUpdate(), 'up_to_date');
+      assert.equal(updateCalls, 1);
+
+      mockReg.waiting = { postMessage: () => {} };
+      assert.equal(await checkForPwaUpdate(), 'update_found');
+      assert.equal(getPwaUpdateSnapshot().needRefresh, true);
+      assert.equal(getPwaUpdateSnapshot().dismissed, false);
+
+      dismissPwaUpdateBanner();
+      assert.equal(getPwaUpdateSnapshot().dismissed, true);
+
+      // 2. Personal Agent manage_rag_docs(web_search) via /api/search
+      const store = new Map<string, string>();
+      store.set(
+        'socraticcalc_search_config_v1',
+        JSON.stringify({
+          provider: 'bocha',
+          bochaApiKey: 'SECRET_BOCHA_KEY_NEVER_ECHO',
+          agentToolsEnabled: true
+        })
+      );
+      (globalThis as { window?: unknown }).window = {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            store.set(k, v);
+          },
+          removeItem: (k: string) => {
+            store.delete(k);
+          }
+        },
+        location: { origin: 'https://socraticcalc.xyz' },
+        dispatchEvent: () => true
+      };
+
+      let capturedUrl = '';
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        capturedUrl = String(input);
+        return new Response(
+          JSON.stringify({
+            provider: 'bocha',
+            results: [
+              {
+                title: '2026年全国大学英语四六级考试时间公告',
+                snippet: '上半年笔试时间为 6 月中旬，下半年笔试时间为 12 月中旬。',
+                url: 'https://cet.neea.edu.cn'
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      assert.equal(PERSONAL_AGENT_TOOLS.length, 10);
+      const bridge: PersonalAgentHostBridge = {
+        getSessions: () => [],
+        getSubjects: () => [],
+        getEnabledGems: () => [],
+        getPageContext: () => ({
+          activeTab: 'agent',
+          currentThemeId: 'parchment-light',
+          activeGemName: '默认导师',
+          sessionCount: 0,
+          archivedSessionCount: 0,
+          dueFlashcardCount: 0,
+          pendingMistakeCount: 0,
+          demoMode: false
+        }),
+        onNavigateTab: () => {},
+        onSelectSession: () => {},
+        onCreateSession: () => ({
+          id: 's_new',
+          title: '新对话',
+          subject: 'calculus',
+          messages: [],
+          createdAt: '',
+          updatedAt: ''
+        }),
+        onMutateSessions: () => {},
+        onDeleteSessions: () => {},
+        onSelectTheme: () => {},
+        onSelectGem: () => {},
+        onTriggerStudyGuide: () => {},
+        onDataMutated: () => {}
+      };
+
+      const searchRes = await executePersonalAgentTool(
+        'manage_rag_docs',
+        JSON.stringify({ action: 'web_search', query: '2026 四六级考试时间', limit: 3 }),
+        bridge
+      );
+      assert.ok(capturedUrl.endsWith('/api/search'));
+      assert.equal(searchRes.event.level, 'L1');
+      assert.equal(searchRes.event.status, 'done');
+      assert.ok(searchRes.toolMessageContent.includes('四六级考试时间公告'));
+      assert.equal(searchRes.toolMessageContent.includes('SECRET_BOCHA_KEY_NEVER_ECHO'), false);
+
+      const prompt = buildPersonalAgentSystemPrompt({
+        profile: sanitizePersonalAgentProfile({ name: '学习管家' }),
+        pageContext: bridge.getPageContext(),
+        studyPlan: { deadlines: [], todos: [], updatedAt: '' }
+      });
+      assert.ok(prompt.includes('web_search'));
+    } finally {
+      resetPwaUpdaterForTest();
+      globalThis.fetch = prevFetch;
+      (globalThis as { window?: unknown }).window = prevWindow;
+      if (prevNavigator) {
+        Object.defineProperty(globalThis, 'navigator', prevNavigator);
+      }
       resetDexieReadyForReload();
     }
   });
