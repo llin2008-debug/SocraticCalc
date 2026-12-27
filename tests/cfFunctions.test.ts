@@ -305,15 +305,23 @@ test('search onRequestPost supports primary {provider, apiKey} and fallback boch
   }
 });
 
-test('Cloudflare Pages Functions source contains no Node-only APIs or process references', () => {
-  const files = ['functions/api/chat.ts', 'functions/api/search.ts'];
+test('Cloudflare Pages Functions source contains no Node-only APIs, process references, or server-side PBKDF2', () => {
+  const files = [
+    'functions/api/chat.ts',
+    'functions/api/search.ts',
+    'functions/api/sync/push.ts',
+    'functions/api/sync/pull.ts',
+    'functions/api/sync/blob.ts',
+    'src/lib/sync/serverShared.ts'
+  ];
   const forbiddenPatterns = [
     /node:/,
     /from\s+['"](?:http|https|fs|path|crypto|stream|buffer|url|os)['"]/,
     /\bBuffer\./,
     /\bBuffer\(/,
     /\bprocess\./,
-    /\brequire\(/
+    /\brequire\(/,
+    /['"]PBKDF2['"]|\bderiveKey\b|\bderiveBits\b/
   ];
 
   for (const relPath of files) {
@@ -323,7 +331,7 @@ test('Cloudflare Pages Functions source contains no Node-only APIs or process re
       assert.equal(
         pattern.test(source),
         false,
-        `Forbidden Node.js pattern ${pattern} found in ${relPath}`
+        `Forbidden pattern ${pattern} found in ${relPath}`
       );
     }
   }

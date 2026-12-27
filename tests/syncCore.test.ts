@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import {
+  onRequestGet as syncBlobGet,
+  onRequestOptions as syncBlobOptions,
+  onRequestPost as syncBlobPost
+} from '../functions/api/sync/blob.ts';
+import {
+  onRequestGet as syncPullGet,
+  onRequestOptions as syncPullOptions
+} from '../functions/api/sync/pull.ts';
+import {
+  onRequestOptions as syncPushOptions,
+  onRequestPost as syncPushPost
+} from '../functions/api/sync/push.ts';
 import type { ChatSession } from '../src/components/chat/chatStorage';
+import { sanitizeSettingsForBackup } from '../src/lib/db/backup.ts';
 import {
   assertNoForbiddenSecrets,
   buildSyncPairingFragment,
@@ -20,8 +34,20 @@ import {
   mergeMistakeCoachMetaRecord,
   mergeSessionRecord
 } from '../src/lib/sync/mergeEngine.ts';
+import { createInMemorySyncD1 } from '../src/lib/sync/mockSyncD1.ts';
+import { MAX_SYNC_BLOB_CIPHERTEXT_BYTES } from '../src/lib/sync/serverShared.ts';
+import {
+  clearPairingHashFromUrl,
+  detectPairingFromLocationHash
+} from '../src/lib/sync/syncEngine.ts';
+import {
+  decomposeLocalBundleToSyncRecords,
+  diffSnapshotsToDirtyEntries,
+  syncCompositeKey
+} from '../src/lib/sync/syncRepo.ts';
 import type { CoachJournalRecord, MistakeCoachMeta } from '../src/types/coach';
 import type { FlashcardItem } from '../src/types/flashcard';
+import type { AppSettings } from '../src/types/settings';
 
 describe('E2EE sync Web Crypto engine', () => {
   it('derives deterministic credentials, round-trips compressed JSON & binary blobs, and rejects wrong keys or tampering', async () => {
@@ -326,5 +352,416 @@ describe('Domain-partitioned conflict-free mergeEngine', () => {
     ]);
     assert.equal(compacted.length, 2);
     assert.equal(compacted.find((e) => e.recordId === 'm1')?.deleted, true);
+  });
+});
+
+describe('Cloudflare D1 Sync API (atomic seq, pagination, blob limit, CORS, 503) & fine-grained repo mapping', () => {
+  it('allocates atomic non-overlapping seq under concurrent pushes and paginates pull incrementally', async () => {
+    const db = createInMemorySyncD1();
+    const creds = await deriveSyncCredentials(generateSyncSecret(), {
+      iterations: 10_000
+    });
+
+    const makeItems = async (prefix: string, count: number) => {
+      const items = [];
+      for (let i = 1; i <= count; i += 1) {
+        const envelope = await encryptSyncPayload(
+          { id: `${prefix}-${i}`, text: `record ${prefix}-${i}` },
+          creds.encKey
+        );
+        items.push({
+          domain: 'mistake',
+          recordId: `${prefix}-${i}`,
+          updatedAt: `2026-12-27T12:00:0${i}.000Z`,
+          deleted: false,
+          envelope
+        });
+      }
+      return items;
+    };
+
+    const [pcItems, mobileItems] = await Promise.all([
+      makeItems('pc', 3),
+      makeItems('mob', 4)
+    ]);
+
+    const mkPushReq = (items: unknown[], deviceId: string) =>
+      new Request('https://socraticcalc.xyz/api/sync/push', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'capacitor://localhost',
+          'X-Sync-Vault': creds.vaultId,
+          'X-Sync-Auth': creds.authToken
+        },
+        body: JSON.stringify({
+          vaultId: creds.vaultId,
+          deviceId,
+          items
+        })
+      });
+
+    // 模拟 PC 与手机同时并发推送
+    const [pcRes, mobRes] = await Promise.all([
+      syncPushPost({ request: mkPushReq(pcItems, 'dev-pc'), env: { SYNC_DB: db } }),
+      syncPushPost({ request: mkPushReq(mobileItems, 'dev-mob'), env: { SYNC_DB: db } })
+    ]);
+
+    assert.equal(pcRes.status, 200);
+    assert.equal(mobRes.status, 200);
+    assert.equal(pcRes.headers.get('access-control-allow-origin'), 'capacitor://localhost');
+    assert.equal(db.getVaultSeq(creds.vaultId), 7);
+
+    // 分页拉取（每页 3 条），校验 seq 严格 1..7 连续无跳号、无撞号
+    const pulledSeqs: number[] = [];
+    const pulledIds: string[] = [];
+    let since = 0;
+    let hasMore = true;
+    while (hasMore) {
+      const pullRes = await syncPullGet({
+        request: new Request(
+          `https://socraticcalc.xyz/api/sync/pull?vaultId=${creds.vaultId}&since=${since}&limit=3`,
+          {
+            method: 'GET',
+            headers: {
+              Origin: 'https://localhost',
+              'X-Sync-Vault': creds.vaultId,
+              'X-Sync-Auth': creds.authToken
+            }
+          }
+        ),
+        env: { SYNC_DB: db }
+      });
+      assert.equal(pullRes.status, 200);
+      assert.equal(pullRes.headers.get('access-control-allow-origin'), 'https://localhost');
+      const data = (await pullRes.json()) as {
+        ok: boolean;
+        hasMore: boolean;
+        records: Array<{ seq: number; recordId: string }>;
+      };
+      for (const r of data.records) {
+        pulledSeqs.push(r.seq);
+        pulledIds.push(r.recordId);
+        since = r.seq;
+      }
+      hasMore = data.hasMore;
+    }
+
+    assert.deepEqual(pulledSeqs, [1, 2, 3, 4, 5, 6, 7]);
+    assert.equal(new Set(pulledIds).size, 7);
+
+    // 错误口令鉴权必须被拒绝 401
+    const wrongCreds = await deriveSyncCredentials(generateSyncSecret(), {
+      iterations: 10_000
+    });
+    const badAuthRes = await syncPullGet({
+      request: new Request(
+        `https://socraticcalc.xyz/api/sync/pull?vaultId=${creds.vaultId}&since=0`,
+        {
+          method: 'GET',
+          headers: {
+            'X-Sync-Vault': creds.vaultId,
+            'X-Sync-Auth': wrongCreds.authToken
+          }
+        }
+      ),
+      env: { SYNC_DB: db }
+    });
+    assert.equal(badAuthRes.status, 401);
+  });
+
+  it('rejects oversized blobs (> 2 MB) with 413, degrades cleanly to 503 when D1 is unbound, and supports Capacitor CORS preflight', async () => {
+    const db = createInMemorySyncD1();
+    const creds = await deriveSyncCredentials(generateSyncSecret(), {
+      iterations: 10_000
+    });
+
+    // 未绑定 D1 → 优雅返回 503 SYNC_DB_UNBOUND
+    const unboundRes = await syncPullGet({
+      request: new Request('https://socraticcalc.xyz/api/sync/pull?vaultId=abc&since=0'),
+      env: {}
+    });
+    assert.equal(unboundRes.status, 503);
+    const unboundBody = (await unboundRes.json()) as { code?: string };
+    assert.equal(unboundBody.code, 'SYNC_DB_UNBOUND');
+
+    // Capacitor OPTIONS 预检放行
+    for (const optFn of [syncPushOptions, syncPullOptions, syncBlobOptions]) {
+      const optRes = optFn({
+        request: new Request('https://socraticcalc.xyz/api/sync/push', {
+          method: 'OPTIONS',
+          headers: { Origin: 'capacitor://localhost' }
+        })
+      });
+      assert.equal(optRes.status, 204);
+      assert.equal(optRes.headers.get('access-control-allow-origin'), 'capacitor://localhost');
+    }
+
+    // 超 2 MB 大块密文拦截 413
+    const hugeRes = await syncBlobPost({
+      request: new Request('https://socraticcalc.xyz/api/sync/blob', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sync-Vault': creds.vaultId,
+          'X-Sync-Auth': creds.authToken
+        },
+        body: JSON.stringify({
+          vaultId: creds.vaultId,
+          assetId: 'pdf-giant',
+          sizeBytes: 3_000_000,
+          envelope: {
+            v: 1,
+            alg: 'AES-GCM',
+            enc: 'raw',
+            iv: 'AAAAAAAAAAAAAAAA',
+            ciphertext: 'A'.repeat(MAX_SYNC_BLOB_CIPHERTEXT_BYTES + 16)
+          }
+        })
+      }),
+      env: { SYNC_DB: db }
+    });
+    assert.equal(hugeRes.status, 413);
+
+    // 合法压缩题图密文上传并按需读取还原
+    const imgBytes = new Uint8Array([255, 216, 255, 224, 1, 2, 3, 4, 5]);
+    const imgEnv = await encryptSyncBytes(imgBytes, creds.encKey);
+    const putBlobRes = await syncBlobPost({
+      request: new Request('https://socraticcalc.xyz/api/sync/blob', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sync-Vault': creds.vaultId,
+          'X-Sync-Auth': creds.authToken
+        },
+        body: JSON.stringify({
+          vaultId: creds.vaultId,
+          assetId: 'asset-img-1',
+          sizeBytes: imgBytes.byteLength,
+          envelope: imgEnv
+        })
+      }),
+      env: { SYNC_DB: db }
+    });
+    assert.equal(putBlobRes.status, 200);
+
+    const getBlobRes = await syncBlobGet({
+      request: new Request(
+        `https://socraticcalc.xyz/api/sync/blob?vaultId=${creds.vaultId}&assetId=asset-img-1`,
+        {
+          method: 'GET',
+          headers: {
+            'X-Sync-Vault': creds.vaultId,
+            'X-Sync-Auth': creds.authToken
+          }
+        }
+      ),
+      env: { SYNC_DB: db }
+    });
+    assert.equal(getBlobRes.status, 200);
+    const blobJson = (await getBlobRes.json()) as {
+      ok: boolean;
+      envelope: typeof imgEnv;
+    };
+    const decoded = await decryptSyncBytes(blobJson.envelope, creds.encKey);
+    assert.deepEqual(Array.from(decoded), Array.from(imgBytes));
+  });
+
+  it('decomposes local records into fine-grained (domain, recordId) items, strips API keys & inline asset base64, and clears URL #sync= hash', async () => {
+    const rawSettings: AppSettings = {
+      modelConfig: {
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'sk-top-secret-must-never-sync',
+        model: 'gpt-4o-mini',
+        demoMode: false
+      },
+      toneConfig: { preset: 'strict', customNote: '' },
+      enableRag: true
+    };
+
+    const records = decomposeLocalBundleToSyncRecords({
+      sessions: [
+        {
+          id: 'sess-1',
+          title: '定积分',
+          subject: 'calculus',
+          createdAt: '2026-12-27T10:00:00.000Z',
+          updatedAt: '2026-12-27T10:10:00.000Z',
+          messages: [
+            {
+              id: 'm1',
+              role: 'user',
+              text: '看图',
+              assetId: 'asset-1',
+              imageDataUrl: 'data:image/jpeg;base64,HUGE_INLINE_SHOULD_STRIP',
+              createdAt: '2026-12-27T10:00:00.000Z'
+            }
+          ]
+        }
+      ],
+      mistakes: [],
+      flashcards: [
+        {
+          id: 'fc-1',
+          deck: '高数',
+          subject: 'calculus',
+          front: 'Q',
+          back: 'A',
+          tags: [],
+          intervalDays: 3,
+          repetitions: 1,
+          easeFactor: 2.5,
+          dueAt: '2026-12-30T00:00:00.000Z',
+          createdAt: '2026-12-27T00:00:00.000Z',
+          updatedAt: '2026-12-27T00:00:00.000Z'
+        }
+      ],
+      memories: [],
+      ragDocs: [],
+      declarativePlugins: [],
+      studyGuides: [],
+      deadlines: [
+        {
+          id: 'ddl-1',
+          title: '线代期末',
+          dueDate: '2027-01-11',
+          priority: 'high',
+          createdAt: '2026-12-27T00:00:00.000Z',
+          updatedAt: '2026-12-27T00:00:00.000Z'
+        }
+      ],
+      todos: [
+        {
+          id: 'todo-1',
+          date: '2026-12-28',
+          title: '回炉 E021',
+          completed: false,
+          createdAt: '2026-12-27T00:00:00.000Z',
+          updatedAt: '2026-12-27T00:00:00.000Z'
+        }
+      ],
+      coachStateRows: [
+        { key: 'state_v1', value: { tier: { current: 'B' } }, updatedAt: '2026-12-27T00:00:00.000Z' }
+      ],
+      coachJournals: [
+        {
+          date: '2026-12-28',
+          weekdayLabel: '一',
+          tier: 'B',
+          bottleneckSnapshot: '高数',
+          planBoxes: [],
+          elasticSlots: [],
+          planUpdatedAt: '2026-12-27T21:30:00.000Z',
+          actual: {
+            boxResults: [],
+            diagnostics: [],
+            stuckPoint: '',
+            submitted: false,
+            updatedAt: '2026-12-27T21:30:00.000Z'
+          },
+          updatedAt: '2026-12-27T21:30:00.000Z'
+        }
+      ],
+      mistakeCoachMetas: [
+        {
+          mistakeId: 'm-e012',
+          code: 'E012',
+          title: '导数定义',
+          kind: 'error',
+          errType: '概念',
+          dueDate: '2026-12-28',
+          confirmed: true,
+          scheduleDone: false,
+          independentPasses: 0,
+          examPriority: 15,
+          updatedAt: '2026-12-27T00:00:00.000Z'
+        }
+      ],
+      personalAgentProfile: {
+        name: 'agent',
+        badge: '✦',
+        userTitle: '',
+        style: 'strict',
+        personaPrompt: 'strict',
+        customHabits: '',
+        ddlAlertDays: 5,
+        dailyBriefingEnabled: true,
+        browserNotifyEnabled: false
+      },
+      appearance: {
+        themeId: 'parchment-light',
+        customColors: {},
+        proseFontSize: 16,
+        proseFontWeight: 400,
+        katexScale: 1,
+        fontFamily: 'serif',
+        activeGemId: 'builtin-gem-socratic',
+        flashcardPluginEnabled: true,
+        memoryInjectionEnabled: true,
+        sidebarCollapsed: false
+      },
+      subjects: [],
+      sanitizedSettings: sanitizeSettingsForBackup(rawSettings)
+    });
+
+    const keys = new Set(records.map((r) => syncCompositeKey(r.domain, r.recordId)));
+    assert.ok(keys.has('coach_journal:2026-12-28'));
+    assert.ok(keys.has('mistake_meta:m-e012'));
+    assert.ok(keys.has('flashcard:fc-1'));
+    assert.ok(keys.has('session:sess-1'));
+    assert.ok(keys.has('study_plan:deadline:ddl-1'));
+    assert.ok(keys.has('study_plan:todo:todo-1'));
+
+    // 验证会话内联大 Base64 已被剥离（因已绑定 assetId）
+    const sessRec = records.find((r) => r.domain === 'session')!;
+    const sessVal = sessRec.value as ChatSession;
+    assert.equal('imageDataUrl' in sessVal.messages[0], false);
+
+    // 验证所有拆分记录均严格通过 API Key 防泄漏校验
+    for (const r of records) {
+      assert.doesNotThrow(() => assertNoForbiddenSecrets(r.value));
+      assert.ok(!JSON.stringify(r.value).includes('sk-top-secret-must-never-sync'));
+    }
+
+    // 删除检测：把 fc-1 从 current 移除后应自动生成 deleted: true 墓碑
+    const known = Object.fromEntries(
+      records.map((r) => [
+        syncCompositeKey(r.domain, r.recordId),
+        { updatedAt: r.updatedAt, fingerprint: r.fingerprint }
+      ])
+    );
+    const dirtyAfterDelete = diffSnapshotsToDirtyEntries({
+      current: records.filter((r) => r.recordId !== 'fc-1'),
+      known,
+      existingDirty: []
+    });
+    assert.ok(
+      dirtyAfterDelete.some(
+        (d) => d.domain === 'flashcard' && d.recordId === 'fc-1' && d.deleted === true
+      )
+    );
+
+    // URL #sync=... 解析并立刻调用 history.replaceState 清除 hash
+    const secret = generateSyncSecret();
+    const hash = buildSyncPairingFragment({ secret });
+    const parsed = detectPairingFromLocationHash(hash);
+    assert.ok(parsed);
+    assert.equal(parsed.secret, secret.replace(/-/g, ''));
+
+    let replacedUrl = '';
+    const mockWin = {
+      location: {
+        pathname: '/app',
+        search: '?tab=home',
+        hash
+      } as Location,
+      history: {
+        replaceState: (_data: unknown, _unused: string, url?: string | URL | null) => {
+          replacedUrl = String(url ?? '');
+        }
+      } as History
+    };
+    assert.equal(clearPairingHashFromUrl(mockWin), true);
+    assert.equal(replacedUrl, '/app?tab=home');
   });
 });

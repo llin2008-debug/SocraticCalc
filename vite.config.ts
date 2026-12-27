@@ -6,6 +6,23 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { executeSearchRequest } from './api/search';
+import {
+  onRequestOptions as syncPushOptions,
+  onRequestPost as syncPushPost
+} from './functions/api/sync/push';
+import {
+  onRequestGet as syncPullGet,
+  onRequestOptions as syncPullOptions
+} from './functions/api/sync/pull';
+import {
+  onRequestGet as syncBlobGet,
+  onRequestOptions as syncBlobOptions,
+  onRequestPost as syncBlobPost
+} from './functions/api/sync/blob';
+import {
+  createInMemorySyncD1,
+  type MockSyncD1Snapshot
+} from './src/lib/sync/mockSyncD1';
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const ALLOWED_ROLES = new Set(['system', 'user', 'assistant', 'tool']);
@@ -520,6 +537,119 @@ function resolveBuildInfo(): {
   };
 }
 
+/**
+ * 本地开发 /api/sync/* Mock 中间件：
+ * - 直接复用 functions/api/sync/{push,pull,blob}.ts 与 createInMemorySyncD1，保证与 Cloudflare D1 100% 行为一致
+ * - 状态自动持久化到 .wrangler/dev-sync-mock.json（已在 .gitignore 中），支持重启 dev 保留双端测试数据
+ */
+function socraticSyncMockPlugin(): Plugin {
+  const snapshotPath = path.resolve(
+    process.cwd(),
+    '.wrangler/dev-sync-mock.json'
+  );
+
+  let initialSnapshot: Partial<MockSyncD1Snapshot> | undefined;
+  try {
+    if (fs.existsSync(snapshotPath)) {
+      initialSnapshot = JSON.parse(
+        fs.readFileSync(snapshotPath, 'utf8')
+      ) as Partial<MockSyncD1Snapshot>;
+    }
+  } catch {
+    initialSnapshot = undefined;
+  }
+
+  const mockDb = createInMemorySyncD1({
+    initial: initialSnapshot,
+    onPersist(snapshot) {
+      try {
+        fs.mkdirSync(path.dirname(snapshotPath), { recursive: true });
+        fs.writeFileSync(snapshotPath, JSON.stringify(snapshot), 'utf8');
+      } catch {
+        // 忽略本地开发临时文件写入异常
+      }
+    }
+  });
+
+  return {
+    name: 'socratic-sync-dev-mock',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const rawUrl = req.url || '';
+        const pathname = rawUrl.split('?')[0];
+        if (
+          pathname !== '/api/sync/push' &&
+          pathname !== '/api/sync/pull' &&
+          pathname !== '/api/sync/blob'
+        ) {
+          next();
+          return;
+        }
+
+        try {
+          const method = (req.method || 'GET').toUpperCase();
+          const host = req.headers.host || 'localhost:5173';
+          const fullUrl = `http://${host}${rawUrl}`;
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === 'string') headers.set(k, v);
+            else if (Array.isArray(v)) headers.set(k, v.join(', '));
+          }
+
+          let bodyText: string | undefined;
+          if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+            bodyText = await readRawBodyWithLimit(req);
+          }
+
+          const webRequest = new Request(fullUrl, {
+            method,
+            headers,
+            body: bodyText
+          });
+          const ctx = { request: webRequest, env: { SYNC_DB: mockDb } };
+
+          let webResponse: Response;
+          if (pathname === '/api/sync/push') {
+            webResponse =
+              method === 'OPTIONS'
+                ? syncPushOptions(ctx)
+                : method === 'POST'
+                  ? await syncPushPost(ctx)
+                  : new Response(JSON.stringify({ ok: false, error: 'Method Not Allowed' }), { status: 405 });
+          } else if (pathname === '/api/sync/pull') {
+            webResponse =
+              method === 'OPTIONS'
+                ? syncPullOptions(ctx)
+                : method === 'GET'
+                  ? await syncPullGet(ctx)
+                  : new Response(JSON.stringify({ ok: false, error: 'Method Not Allowed' }), { status: 405 });
+          } else {
+            webResponse =
+              method === 'OPTIONS'
+                ? syncBlobOptions(ctx)
+                : method === 'GET'
+                  ? await syncBlobGet(ctx)
+                  : method === 'POST'
+                    ? await syncBlobPost(ctx)
+                    : new Response(JSON.stringify({ ok: false, error: 'Method Not Allowed' }), { status: 405 });
+          }
+
+          res.statusCode = webResponse.status;
+          webResponse.headers.forEach((value, key) => {
+            res.setHeader(key, value);
+          });
+          const respText = await webResponse.text();
+          res.end(respText);
+        } catch (error) {
+          const msg =
+            error instanceof Error ? error.message : 'Local sync mock failed.';
+          sendJson(res, 500, { ok: false, error: msg });
+        }
+      });
+    }
+  };
+}
+
 export default defineConfig({
   define: {
     __APP_BUILD_INFO__: JSON.stringify(resolveBuildInfo())
@@ -528,6 +658,7 @@ export default defineConfig({
     react(),
     mathliveFontsPlugin(),
     socraticChatProxyPlugin(),
+    socraticSyncMockPlugin(),
     VitePWA({
       registerType: 'prompt',
       includeAssets: ['favicon.svg', 'pwa-192x192.png', 'pwa-512x512.png'],

@@ -58,6 +58,7 @@ import {
   MODEL_PROVIDER_PRESETS,
   type ProviderPresetId
 } from './settingsStorage';
+import { CloudSyncSection } from './CloudSyncSection';
 
 export interface SettingsModalProps {
   open: boolean;
@@ -968,6 +969,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </p>
             </div>
           </section>
+
+          {/* 区块 3.5：跨端端到端加密同步（Cloudflare D1 / 本地 Mock） */}
+          <CloudSyncSection />
 
           {/* 区块 4：本地 IndexedDB 全量备份与恢复（强制排除 apiKey） */}
           <section className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">

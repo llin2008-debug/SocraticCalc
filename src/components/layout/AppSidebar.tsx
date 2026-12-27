@@ -23,6 +23,7 @@ import type {
   SessionSortBy,
   SubjectDefinition
 } from '../../types/subject';
+import type { SyncStatusKind } from '../../types/sync';
 import {
   resolveSubjectMeta,
   UNCLASSIFIED_SUBJECT_ID,
@@ -68,6 +69,9 @@ export interface AppSidebarProps {
   personalizationOpen: boolean;
   personalAgentDrawerOpen?: boolean;
   personalAgentHasAlert?: boolean;
+  syncStatus?: SyncStatusKind;
+  syncPendingCount?: number;
+  onTriggerSyncNow?: () => void;
   onToggleCollapse: () => void;
   onCloseDrawer?: () => void;
   onSelectTab: (tab: AppSidebarTabId) => void;
@@ -119,6 +123,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   personalizationOpen,
   personalAgentDrawerOpen = false,
   personalAgentHasAlert = false,
+  syncStatus = 'disabled',
+  syncPendingCount = 0,
+  onTriggerSyncNow,
   onToggleCollapse,
   onCloseDrawer,
   onSelectTab,
@@ -717,15 +724,87 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
             <button
               type="button"
               aria-label="打开设置"
-              title="模型与备份设置"
+              title={
+                syncStatus === 'disabled'
+                  ? '模型、同步与备份设置'
+                  : syncStatus === 'syncing'
+                    ? '跨端同步中…'
+                    : syncStatus === 'error'
+                      ? '跨端同步异常（点击打开设置）'
+                      : syncStatus === 'offline_queued'
+                        ? `离线待同步 ${syncPendingCount} 项`
+                        : '跨端已同步（点击打开设置）'
+              }
               onClick={onOpenSettings}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-canvas/70 hover:text-ink"
+              className="relative inline-flex h-9 w-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-canvas/70 hover:text-ink"
             >
               <Settings className="h-4 w-4" />
+              {syncStatus !== 'disabled' && (
+                <span
+                  aria-hidden="true"
+                  data-sidebar-sync-dot={syncStatus}
+                  className={`absolute right-2 top-2 h-1.5 w-1.5 rounded-full ${
+                    syncStatus === 'syncing'
+                      ? 'animate-pulse bg-accent'
+                      : syncStatus === 'error'
+                        ? 'bg-rose-500'
+                        : syncStatus === 'offline_queued'
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                  }`}
+                />
+              )}
             </button>
           </div>
         ) : (
           <>
+            {syncStatus !== 'disabled' && (
+              <button
+                type="button"
+                data-sidebar-sync-status={syncStatus}
+                onClick={() => {
+                  if (syncStatus === 'error') {
+                    onOpenSettings();
+                  } else {
+                    onTriggerSyncNow?.();
+                  }
+                }}
+                title={
+                  syncStatus === 'error'
+                    ? '同步异常，点击打开设置排查'
+                    : '点击立即执行端到端加密同步'
+                }
+                className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-canvas/65 hover:text-ink"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      syncStatus === 'syncing'
+                        ? 'animate-pulse bg-accent'
+                        : syncStatus === 'error'
+                          ? 'bg-rose-500'
+                          : syncStatus === 'offline_queued'
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                    }`}
+                  />
+                  <span>
+                    {syncStatus === 'syncing'
+                      ? '云端同步中…'
+                      : syncStatus === 'error'
+                        ? '同步异常'
+                        : syncStatus === 'offline_queued'
+                          ? `待同步 ${syncPendingCount} 项`
+                          : '跨端已同步'}
+                  </span>
+                </span>
+                <span className="text-[10px] opacity-70">
+                  {syncStatus === 'error' ? '检查' : '同步'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               role="switch"

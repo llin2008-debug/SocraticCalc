@@ -102,6 +102,7 @@ import type { SubjectType } from './types/rag';
 import type { SearchAndAgentConfig } from './types/search';
 import type { AppSettings } from './types/settings';
 import type { SubjectDefinition } from './types/subject';
+import type { SyncStatusKind } from './types/sync';
 
 const LazyChatWorkspace = React.lazy(() =>
   import('./components/chat/ChatWorkspace').then((m) => ({
@@ -267,6 +268,111 @@ export default function App() {
     useState<PendingStudyGuideLaunch | null>(null);
   const lastNonAgentTabRef = useRef<AppSidebarTabId>('home');
   const dailyBriefingCheckedRef = useRef(false);
+
+  // 端到端加密同步轻量状态（动态按需 import，零污染首屏主包）
+  const [syncStatus, setSyncStatus] = useState<SyncStatusKind>('disabled');
+  const [syncPendingCount, setSyncPendingCount] = useState(0);
+  const [pendingPairingLink, setPendingPairingLink] = useState<{
+    secret: string;
+    endpointBase?: string;
+  } | null>(null);
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [pairingError, setPairingError] = useState<string | null>(null);
+  const syncControllerRef = useRef<{
+    syncNow: (reason?: 'manual' | 'visibility' | 'debounced' | 'online' | 'init') => Promise<unknown>;
+    scheduleDebouncedPush: () => void;
+    enableWithSecret: (
+      rawSecret: string,
+      options?: { endpointBase?: string }
+    ) => Promise<{ lastError: string | null }>;
+    clearPairingHashFromUrl: () => boolean;
+  } | null>(null);
+  const syncMountedRef = useRef(false);
+  const suppressNextSyncPushRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unsubSnap: (() => void) | undefined;
+    let unsubApplied: (() => void) | undefined;
+
+    void import('./lib/sync/syncEngine').then((mod) => {
+      if (cancelled) return;
+      syncControllerRef.current = {
+        syncNow: (reason) => mod.syncEngine.syncNow(reason),
+        scheduleDebouncedPush: () => mod.syncEngine.scheduleDebouncedPush(),
+        enableWithSecret: (secret, opts) =>
+          mod.syncEngine.enableWithSecret(secret, opts),
+        clearPairingHashFromUrl: () => mod.clearPairingHashFromUrl()
+      };
+
+      unsubSnap = mod.syncEngine.subscribe((snap) => {
+        if (cancelled) return;
+        setSyncStatus(snap.status);
+        setSyncPendingCount(snap.pendingCount);
+      });
+
+      unsubApplied = mod.syncEngine.onRemoteDataApplied(() => {
+        if (cancelled) return;
+        suppressNextSyncPushRef.current = true;
+        setSettings(loadAppSettings());
+        setSubjects(loadSubjects());
+        setPersonalAgentProfile(loadPersonalAgentProfile());
+        setAppearance(loadAppearanceConfig());
+        void listDeclarativePlugins().then((nextPlugins) => {
+          if (!cancelled) setPlugins(nextPlugins);
+        });
+        setStorageRevision((prev) => prev + 1);
+        setExternalMistakeRevision((prev) => prev + 1);
+      });
+
+      // 检测 URL #sync=... 配对片段（弹出确认，确认或取消后立刻 replaceState 清除地址栏 hash）
+      const detected = mod.detectPairingFromLocationHash();
+      if (detected) {
+        setPendingPairingLink(detected);
+      }
+
+      void mod.syncEngine.hydrate();
+    });
+
+    return () => {
+      cancelled = true;
+      unsubSnap?.();
+      unsubApplied?.();
+    };
+  }, []);
+
+  const handleConfirmUrlPairing = useCallback(async () => {
+    if (!pendingPairingLink) return;
+    setPairingBusy(true);
+    setPairingError(null);
+    try {
+      const mod = await import('./lib/sync/syncEngine');
+      mod.clearPairingHashFromUrl();
+      const res = await mod.syncEngine.enableWithSecret(
+        pendingPairingLink.secret,
+        { endpointBase: pendingPairingLink.endpointBase }
+      );
+      if (res.lastError) {
+        setPairingError(`配对已保存，但首次同步提示：${res.lastError}`);
+      } else {
+        setPendingPairingLink(null);
+      }
+    } catch (error) {
+      setPairingError(error instanceof Error ? error.message : '配对失败');
+    } finally {
+      setPairingBusy(false);
+    }
+  }, [pendingPairingLink]);
+
+  const handleDismissUrlPairing = useCallback(() => {
+    syncControllerRef.current?.clearPairingHashFromUrl();
+    setPendingPairingLink(null);
+    setPairingError(null);
+  }, []);
+
+  const handleTriggerSyncNow = useCallback(() => {
+    void syncControllerRef.current?.syncNow('manual');
+  }, []);
 
   const handleChatStorageMutated = useCallback(() => {
     setAuxDataRevision((prev) => prev + 1);
@@ -474,6 +580,32 @@ export default function App() {
       void ensureDemoMemories(true);
     }
   }, [demoMode, storageRevision]);
+
+  // 本地任意业务数据变化后自动 2.5s 防抖推送（跳过首次挂载与刚拉回远端触发的刷新，避免空回推）
+  useEffect(() => {
+    if (!isHydrated) return;
+    if (!syncMountedRef.current) {
+      syncMountedRef.current = true;
+      return;
+    }
+    if (suppressNextSyncPushRef.current) {
+      suppressNextSyncPushRef.current = false;
+      return;
+    }
+    if (syncStatus !== 'disabled') {
+      syncControllerRef.current?.scheduleDebouncedPush();
+    }
+  }, [
+    isHydrated,
+    syncStatus,
+    combinedAuxRevision,
+    externalMistakeRevision,
+    sessions,
+    settings,
+    appearance,
+    subjects,
+    plugins
+  ]);
 
   useEffect(() => {
     if (!mobileSidebarOpen) return;
@@ -1156,6 +1288,9 @@ export default function App() {
               personalizationOpen={personalizationOpen}
               personalAgentDrawerOpen={personalAgentDrawerOpen}
               personalAgentHasAlert={personalAgentHasAlert}
+              syncStatus={syncStatus}
+              syncPendingCount={syncPendingCount}
+              onTriggerSyncNow={handleTriggerSyncNow}
               onToggleCollapse={handleToggleSidebarCollapse}
               onCloseDrawer={() => setMobileSidebarOpen(false)}
               onSelectTab={(tab) => {
@@ -1207,6 +1342,9 @@ export default function App() {
           personalizationOpen={personalizationOpen}
           personalAgentDrawerOpen={personalAgentDrawerOpen}
           personalAgentHasAlert={personalAgentHasAlert}
+          syncStatus={syncStatus}
+          syncPendingCount={syncPendingCount}
+          onTriggerSyncNow={handleTriggerSyncNow}
           onToggleCollapse={handleToggleSidebarCollapse}
           onSelectTab={(tab) => setActiveTab(tab)}
           onCreateSession={() => handleCreateSession()}
@@ -1698,6 +1836,52 @@ export default function App() {
             >
               <X className="h-3.5 w-3.5" />
             </button>
+          </div>
+        </div>
+      )}
+      {pendingPairingLink && (
+        <div
+          className="fixed inset-0 z-[72] flex items-center justify-center bg-ink/45 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="确认接入跨端加密同步"
+        >
+          <div className="sc-modal-panel w-full max-w-sm rounded-2xl border border-ink/10 bg-canvas p-4 text-ink shadow-2xl">
+            <h3 className="text-sm font-semibold text-ink">
+              检测到跨端加密同步配对链接
+            </h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-muted">
+              确认将本设备接入该加密同步空间？所有学习记录均在本地使用 AES-256-GCM 加密后增量同步，严格排除任何 API Key；确认或取消后将立即清除地址栏中的配对片段。
+            </p>
+            {pendingPairingLink.endpointBase && (
+              <p className="mt-2 truncate rounded-lg bg-surface px-2.5 py-1 font-mono text-[11px] text-muted">
+                服务地址：{pendingPairingLink.endpointBase}
+              </p>
+            )}
+            {pairingError && (
+              <p className="mt-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-300">
+                {pairingError}
+              </p>
+            )}
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={pairingBusy}
+                onClick={handleDismissUrlPairing}
+                className="rounded-xl border border-ink/15 bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface/80 disabled:opacity-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={pairingBusy}
+                onClick={() => void handleConfirmUrlPairing()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-accent-hover disabled:opacity-60"
+              >
+                {pairingBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>确认配对并同步</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
