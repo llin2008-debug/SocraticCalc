@@ -30,6 +30,11 @@ import { MathMarkdown } from '../common/MathMarkdown';
 export interface CoachDiagnosticCardProps {
   rawText: string;
   targetDate: string;
+  /** 从对应日期的 CoachJournal 回显已写入的诊断成绩，切页不丢失 */
+  initialDiagnostics?: CoachDiagnosticActual[];
+  initialStuckPoint?: string;
+  /** 浏览已归档只读周报时禁用写回 */
+  readOnly?: boolean;
   onSubmitDiagnostics?: (
     diagnostics: CoachDiagnosticActual[],
     stuckPoint?: string
@@ -47,6 +52,9 @@ function formatTimer(sec: number): string {
 export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
   rawText,
   targetDate,
+  initialDiagnostics,
+  initialStuckPoint,
+  readOnly = false,
   onSubmitDiagnostics
 }) => {
   const parsed = useMemo(
@@ -62,16 +70,50 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
       ? rawText.slice(sepIdx + COACH_ANSWER_SEPARATOR.length).trim()
       : '';
 
+  const initQ1 = initialDiagnostics?.find((d) => d.index === 1);
+  const initQ2 = initialDiagnostics?.find((d) => d.index === 2);
+  const hasSavedInitial = Boolean(
+    initialDiagnostics?.some((d) => d.score !== null || d.mode !== 'not_done')
+  );
+
   const [secondsLeft, setSecondsLeft] = useState(TEN_MINUTES_SEC);
   const [running, setRunning] = useState(false);
-  const [unlocked, setUnlocked] = useState(false);
+  const [unlocked, setUnlocked] = useState(hasSavedInitial || readOnly);
 
-  const [q1Score, setQ1Score] = useState<number>(10);
-  const [q1Mode, setQ1Mode] = useState<CoachAttemptMode | ''>('');
-  const [q2Score, setQ2Score] = useState<number>(10);
-  const [q2Mode, setQ2Mode] = useState<CoachAttemptMode | ''>('');
-  const [stuckNote, setStuckNote] = useState('');
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [q1Score, setQ1Score] = useState<number>(initQ1?.score ?? 10);
+  const [q1Mode, setQ1Mode] = useState<CoachAttemptMode | ''>(
+    hasSavedInitial && initQ1 ? initQ1.mode : ''
+  );
+  const [q2Score, setQ2Score] = useState<number>(initQ2?.score ?? 10);
+  const [q2Mode, setQ2Mode] = useState<CoachAttemptMode | ''>(
+    hasSavedInitial && initQ2 ? initQ2.mode : ''
+  );
+  const [stuckNote, setStuckNote] = useState(initialStuckPoint ?? '');
+  const [savedNotice, setSavedNotice] = useState(hasSavedInitial);
+
+  // 当异步刷新或跨端同步回刷对应日期的诊断记录时，同步回显状态
+  useEffect(() => {
+    if (!initialDiagnostics) return;
+    const saved = initialDiagnostics.some(
+      (d) => d.score !== null || d.mode !== 'not_done'
+    );
+    if (!saved) return;
+    const d1 = initialDiagnostics.find((d) => d.index === 1);
+    const d2 = initialDiagnostics.find((d) => d.index === 2);
+    setUnlocked(true);
+    setSavedNotice(true);
+    if (d1) {
+      setQ1Mode(d1.mode);
+      if (d1.score !== null) setQ1Score(d1.score);
+    }
+    if (d2) {
+      setQ2Mode(d2.mode);
+      if (d2.score !== null) setQ2Score(d2.score);
+    }
+    if (initialStuckPoint !== undefined) {
+      setStuckNote(initialStuckPoint);
+    }
+  }, [initialDiagnostics, initialStuckPoint]);
 
   // 可选轻量数学抽点验算器（复用 mathVerifier.ts，无 eval）
   const [verifyOpen, setVerifyOpen] = useState(false);
@@ -262,11 +304,27 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
               )}
 
               {/* 诚实打分与完成方式必选回写 */}
-              {onSubmitDiagnostics && (
+              {readOnly ? (
+                <div className="rounded-xl border border-ink/10 bg-canvas px-3 py-2 text-[11px] text-muted">
+                  已归档周报（只读）
+                  {savedNotice && q1Mode && q2Mode
+                    ? ` · 已记录：题1 ${q1Mode === 'not_done' ? '未做' : `${q1Score}/10`}，题2 ${
+                        q2Mode === 'not_done' ? '未做' : `${q2Score}/10`
+                      }`
+                    : ''}
+                </div>
+              ) : onSubmitDiagnostics ? (
                 <div className="space-y-2 rounded-xl border border-ink/10 bg-canvas p-3">
-                  <p className="text-[11px] font-semibold text-ink">
-                    诚实记分（必选作答方式；翻笔记按未独立计，不计入严格独立率）
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold text-ink">
+                      诚实记分（必选作答方式；翻笔记按未独立计，不计入严格独立率）
+                    </p>
+                    {savedNotice && (
+                      <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                        已同步写入实际
+                      </span>
+                    )}
+                  </div>
 
                   {[
                     {
@@ -354,11 +412,11 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
                       className="inline-flex items-center gap-1 rounded-xl bg-accent px-3 py-1 text-xs font-semibold text-white shadow-xs hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>{savedNotice ? '已写入实际' : '写入今日实际'}</span>
+                      <span>{savedNotice ? '更新今日实际' : '写入今日实际'}</span>
                     </button>
                   </div>
                 </div>
-              )}
+              ) : null}
             </div>
           )}
         </div>

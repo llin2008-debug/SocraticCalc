@@ -8,9 +8,11 @@ import type { ChatSession, StoredChatMessage } from '../../components/chat/chatS
 import type {
   CoachBoxActual,
   CoachJournalRecord,
+  CoachState,
   MistakeCoachMeta
 } from '../../types/coach';
 import type { FlashcardItem } from '../../types/flashcard';
+import type { PersonalAgentMessage } from '../../types/personalAgent';
 import type {
   SyncableRecord,
   SyncDirtyEntry,
@@ -377,4 +379,106 @@ export function compactDirtyQueue(
   return Array.from(map.values()).sort(
     (a, b) => parseIsoTimestamp(a.updatedAt) - parseIsoTimestamp(b.updatedAt)
   );
+}
+
+/**
+ * 判定每日教练 Journal 是否仍为空白默认态（无人工勾选、无晚间汇报、无诊断记录）
+ * - 用于新设备首次配对防反冲：避免空白手机刚打开自动生成的今日骨架覆盖电脑端已有实际数据
+ */
+export function isFreshDefaultCoachJournal(
+  journal: CoachJournalRecord | null | undefined
+): boolean {
+  if (!journal) return true;
+  if (journal.coachOutput) return false;
+  if (journal.actual.submitted) return false;
+  if (journal.actual.stuckPoint.trim()) return false;
+  if (journal.actual.highPressureFallback) return false;
+  if (journal.actual.boxResults.some((b) => b.status !== 'pending')) return false;
+  if (
+    journal.actual.diagnostics.some(
+      (d) => d.score !== null || d.mode !== 'not_done'
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 判定教练状态是否仍为未编辑的初始默认态（无考试、无打卡、所有课程游标为 0）
+ */
+export function isFreshDefaultCoachState(
+  state: CoachState | null | undefined
+): boolean {
+  if (!state) return true;
+  if (state.exams.length > 0) return false;
+  if (state.streak.days > 0 || state.streak.lastDay !== null) return false;
+  if (state.buffer.usedThisWeek || state.buffer.unusedStreak > 0) return false;
+  if (Object.values(state.courses).some((c) => c.cursor > 0 || c.backlog)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 「本周教练 Wxx」周线程消息合并：按 message.id 去重并集（按时间保序，裁剪至最近 60 条）
+ * - 保证手机端做诊断与电脑端发晚间汇报并发写入互不覆盖
+ */
+export function mergePersonalAgentMessagesRecord(
+  local: SyncableRecord<PersonalAgentMessage[]> | null,
+  remote: SyncableRecord<PersonalAgentMessage[]>
+): SyncMergeOutcome<PersonalAgentMessage[]> {
+  if (!local || local.deleted || !local.value || remote.deleted || !remote.value) {
+    return mergeLwwRecord(local, remote);
+  }
+
+  const lMsgs = local.value;
+  const rMsgs = remote.value;
+  const msgMap = new Map<string, PersonalAgentMessage>();
+  for (const msg of rMsgs) {
+    msgMap.set(msg.id, msg);
+  }
+
+  let localContributed = false;
+  for (const msg of lMsgs) {
+    const existing = msgMap.get(msg.id);
+    if (!existing) {
+      msgMap.set(msg.id, msg);
+      localContributed = true;
+    } else if (
+      msg.text.length > existing.text.length &&
+      parseIsoTimestamp(msg.createdAt) >= parseIsoTimestamp(existing.createdAt)
+    ) {
+      msgMap.set(msg.id, msg);
+      localContributed = true;
+    }
+  }
+
+  const merged = Array.from(msgMap.values())
+    .sort((a, b) => {
+      const dt = parseIsoTimestamp(a.createdAt) - parseIsoTimestamp(b.createdAt);
+      return dt !== 0 ? dt : a.id.localeCompare(b.id);
+    })
+    .slice(-60);
+
+  const mergedUpdatedAt = maxIso(local.updatedAt, remote.updatedAt);
+
+  if (!localContributed) {
+    return {
+      winner: 'remote',
+      value: merged,
+      deleted: false,
+      updatedAt: mergedUpdatedAt,
+      needsPushBack: false
+    };
+  }
+
+  const localHadAll = merged.length === lMsgs.length && rMsgs.every((rm) => lMsgs.some((lm) => lm.id === rm.id));
+  return {
+    winner: localHadAll ? 'local' : 'merged',
+    value: merged,
+    deleted: false,
+    updatedAt: mergedUpdatedAt,
+    needsPushBack: true
+  };
 }

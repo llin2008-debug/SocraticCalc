@@ -561,6 +561,16 @@ export async function ensureCoachJournalForDate(
   return refreshed;
 }
 
+/**
+ * 在用户修改课程游标/排课模板/考试后，立刻刷新并落盘某天 planBoxes（严格保留 actual）并入同步队列
+ */
+export async function refreshAndSaveCoachJournal(
+  targetDate: string
+): Promise<CoachJournalRecord> {
+  const refreshed = await ensureCoachJournalForDate(targetDate);
+  return saveCoachJournal(refreshed);
+}
+
 // ---------------- 4. 「本周教练 Wxx」双轨独立线程与周日自动封存滚周 ----------------
 
 export async function loadActiveCoachWeekThreadMeta(
@@ -649,6 +659,21 @@ export async function saveCoachWeekThreadMessages(
       nowIso
     );
   }
+
+  await enqueueSyncDirty([
+    {
+      domain: 'coach_thread',
+      recordId: `week:${weekCode}`,
+      deleted: false,
+      updatedAt: nowIso
+    },
+    {
+      domain: 'coach_thread',
+      recordId: 'week_meta',
+      deleted: false,
+      updatedAt: nowIso
+    }
+  ]);
 }
 
 export async function listArchivedCoachWeekThreads(): Promise<
@@ -717,6 +742,21 @@ export async function archiveCurrentCoachWeekAndRollover(params: {
     nextMeta,
     nowIso
   );
+
+  await enqueueSyncDirty([
+    {
+      domain: 'coach_thread',
+      recordId: 'archived_weeks',
+      deleted: false,
+      updatedAt: nowIso
+    },
+    {
+      domain: 'coach_thread',
+      recordId: 'week_meta',
+      deleted: false,
+      updatedAt: nowIso
+    }
+  ]);
 
   // 同步更新周计划并保留本周审计留档
   const [weekPlan, journals, metas] = await Promise.all([

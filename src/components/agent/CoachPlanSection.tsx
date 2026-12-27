@@ -4,17 +4,17 @@
  * - 严格保持轻量紧凑，移动端 (< 768px) 随父计划栏默认折叠
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Archive,
   CalendarClock,
   Check,
   Flame,
-  FolderUp,
   Lock,
   Play,
   Plus,
-  ShieldAlert
+  ShieldAlert,
+  SlidersHorizontal
 } from 'lucide-react';
 import type {
   CoachJournalRecord,
@@ -63,6 +63,7 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
   onTriggerEveningReport,
   onTriggerWeeklyRollover
 }) => {
+  const [confirmRolloverOpen, setConfirmRolloverOpen] = useState(false);
   const boxes = todayJournal?.planBoxes ?? [];
   const courses = coachState ? Object.values(coachState.courses) : [];
 
@@ -98,11 +99,11 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
             type="button"
             data-coach-import-btn="true"
             onClick={onOpenImportModal}
-            title="导入 D:\seu 数据与管理考前禁读锁"
+            title="排课与考试配置、考前禁读锁与 D:\seu 导入导出"
             className="inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface hover:text-ink"
           >
-            <FolderUp className="h-3 w-3" />
-            <span>导入/锁</span>
+            <SlidersHorizontal className="h-3 w-3" />
+            <span>排课/锁</span>
             {activeLockCount > 0 && (
               <span className="inline-flex items-center gap-0.5 rounded bg-rose-500/12 px-1 text-[9px] text-rose-700 dark:text-rose-300">
                 <Lock className="h-2.5 w-2.5" />
@@ -271,7 +272,7 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
             <button
               type="button"
               data-coach-rollover-week-btn="true"
-              onClick={onTriggerWeeklyRollover}
+              onClick={() => setConfirmRolloverOpen((v) => !v)}
               title="周日审计完成后封存本周教练线程并开启下周"
               className="inline-flex items-center gap-0.5 rounded-lg border border-ink/15 bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-muted hover:text-ink"
             >
@@ -280,6 +281,37 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
             </button>
           </div>
         </div>
+
+        {confirmRolloverOpen && (
+          <div
+            data-coach-rollover-confirm="true"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-900 dark:text-amber-200"
+          >
+            <span>
+              确认封存 {weekPlan?.weekCode ?? '本周'} 为只读周报并开启下周？
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                data-coach-rollover-confirm-yes="true"
+                onClick={() => {
+                  setConfirmRolloverOpen(false);
+                  onTriggerWeeklyRollover();
+                }}
+                className="rounded-md bg-amber-600 px-2 py-0.5 font-semibold text-white hover:bg-amber-700"
+              >
+                确认封存
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmRolloverOpen(false)}
+                className="rounded-md border border-amber-500/30 bg-canvas px-1.5 py-0.5 text-amber-800 dark:text-amber-300"
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

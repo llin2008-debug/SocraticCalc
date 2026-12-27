@@ -39,11 +39,13 @@ import {
   loadSyncConfig,
   loadSyncDirtyQueue,
   loadSyncTombstones,
+  loadUploadedAssetIds,
   saveKnownRecordsMap,
   saveLocalSyncSecret,
   saveSyncConfig,
   saveSyncDirtyQueue,
   saveSyncTombstones,
+  saveUploadedAssetIds,
   syncCompositeKey,
   type LocalSyncRecordSnapshot
 } from './syncRepo';
@@ -316,6 +318,7 @@ class SyncEngineController {
       await saveKnownRecordsMap({});
       await saveSyncDirtyQueue([]);
       await saveSyncTombstones({});
+      await saveUploadedAssetIds(new Set());
       this.uploadedAssetsInSession.clear();
     }
 
@@ -428,6 +431,7 @@ class SyncEngineController {
       };
 
       // 1. 增量 Pull（循环直至 hasMore=false）
+      const isInitialVaultJoin = config.lastPulledSeq === 0;
       let latestSeq = config.lastPulledSeq;
       let hasMore = true;
       let remoteAppliedAny = false;
@@ -472,7 +476,8 @@ class SyncEngineController {
             updatedAt: rec.updatedAt,
             deleted: rec.deleted,
             value: decryptedValue,
-            tombstones
+            tombstones,
+            preferRemoteIfFreshLocal: isInitialVaultJoin
           });
 
           const key = syncCompositeKey(rec.domain, rec.recordId);
@@ -641,8 +646,14 @@ class SyncEngineController {
     const ready = await ensureDexieReady();
     if (!ready.ok || ready.fallbackToLocalStorage) return 0;
 
+    const persistedUploaded = await loadUploadedAssetIds();
+    for (const id of persistedUploaded) {
+      this.uploadedAssetsInSession.add(id);
+    }
+
     const assets = await db.assets.toArray();
     let skippedLarge = 0;
+    let uploadedChanged = false;
     const blobUrl = resolveSyncEndpointUrl('/blob', config.endpointBase);
 
     for (const asset of assets) {
@@ -677,10 +688,16 @@ class SyncEngineController {
         });
         if (resp.ok) {
           this.uploadedAssetsInSession.add(asset.id);
+          persistedUploaded.add(asset.id);
+          uploadedChanged = true;
         }
       } catch {
         // 单张图片失败不阻塞主同步流程
       }
+    }
+
+    if (uploadedChanged) {
+      await saveUploadedAssetIds(persistedUploaded);
     }
 
     return skippedLarge;
@@ -731,6 +748,13 @@ class SyncEngineController {
           blob,
           createdAt: data.createdAt || new Date().toISOString()
         });
+      }
+      // 远端拉回的图片已存在于云端，记录为已上传避免下次同步回传
+      this.uploadedAssetsInSession.add(assetId);
+      const persisted = await loadUploadedAssetIds();
+      if (!persisted.has(assetId)) {
+        persisted.add(assetId);
+        await saveUploadedAssetIds(persisted);
       }
       return blob;
     } catch {

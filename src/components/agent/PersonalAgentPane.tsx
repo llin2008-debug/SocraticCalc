@@ -48,6 +48,7 @@ import {
   COACH_ANSWER_SEPARATOR,
   selectDueReviewMistakes
 } from '../../lib/coach/boxScheduler';
+import { buildEveningReportDraft } from '../../lib/coach/coachContextBuilder';
 import {
   applyMistakeReviewOutcome,
   computeWeeklyAuditSummary
@@ -277,6 +278,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const [todayJournal, setTodayJournal] = useState<CoachJournalRecord | null>(
     null
   );
+  const [journalsByDate, setJournalsByDate] = useState<
+    Record<string, CoachJournalRecord>
+  >({});
   const [coachState, setCoachState] = useState<CoachState | null>(null);
   const [coachWeekPlan, setCoachWeekPlan] = useState<CoachWeekPlan | null>(null);
   const [weeklyAudit, setWeeklyAudit] = useState<WeeklyAuditSummary | null>(
@@ -404,7 +408,14 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     const dueMetas = selectDueReviewMistakes(metas, todayKey);
     const mistakeMap = new Map(mistakes.map((m) => [m.id, m]));
 
+    const journalMap: Record<string, CoachJournalRecord> = {};
+    for (const j of journals) {
+      journalMap[j.date] = j;
+    }
+    journalMap[journal.date] = journal;
+
     setTodayJournal(journal);
+    setJournalsByDate(journalMap);
     setCoachState(st);
     setCoachWeekPlan(wp);
     setCoachWeekMeta(weekMeta);
@@ -553,7 +564,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   useEffect(() => {
     if (!open) return;
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, streamText, streamEvents.length, open]);
+  }, [displayedMessages.length, streamText, streamEvents.length, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -597,8 +608,11 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     [todayTodos]
   );
   const pendingConfirmEntries = useMemo(
-    () => collectPendingConfirmActions(messages),
-    [messages]
+    () =>
+      viewingArchiveWeek
+        ? []
+        : collectPendingConfirmActions(displayedMessages),
+    [displayedMessages, viewingArchiveWeek]
   );
   const pendingActionsSummary = useMemo(
     () => buildPendingActionsSummary(pendingConfirmEntries),
@@ -615,6 +629,26 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     setMessages(next);
     await savePersonalAgentThread(next);
   }, []);
+
+  const persistActiveTrackMessages = useCallback(
+    async (
+      next: PersonalAgentMessage[],
+      trackOverride?: 'general' | 'coach'
+    ) => {
+      const targetTrack = trackOverride ?? activeTrack;
+      if (targetTrack === 'coach') {
+        const meta =
+          coachWeekMeta ?? (await loadActiveCoachWeekThreadMeta(todayKey));
+        setCoachWeekMeta(meta);
+        setCoachMessages(next);
+        await saveCoachWeekThreadMessages(meta.weekCode, next);
+        bridge.onDataMutated();
+      } else {
+        await persistMessages(next);
+      }
+    },
+    [activeTrack, bridge, coachWeekMeta, persistMessages, todayKey]
+  );
 
   const handleAttachFiles = useCallback(
     async (incoming: FileList | File[]) => {
@@ -707,12 +741,27 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       runtimeAttachments?: PendingAgentAttachment[];
       historyBeforeUser: PersonalAgentMessage[];
       historyWithUser: PersonalAgentMessage[];
+      trackOverride?: 'general' | 'coach';
     }) => {
-      const { userText, runtimeAttachments, historyBeforeUser, historyWithUser } =
-        params;
-      if (activeTrack === 'coach' && coachWeekMeta) {
+      const {
+        userText,
+        runtimeAttachments,
+        historyBeforeUser,
+        historyWithUser,
+        trackOverride
+      } = params;
+      const effectiveTrack = trackOverride ?? activeTrack;
+      const effectiveWeekMeta =
+        effectiveTrack === 'coach'
+          ? coachWeekMeta ?? (await loadActiveCoachWeekThreadMeta(todayKey))
+          : null;
+      if (effectiveTrack === 'coach' && effectiveWeekMeta) {
+        setCoachWeekMeta(effectiveWeekMeta);
         setCoachMessages(historyWithUser);
-        await saveCoachWeekThreadMessages(coachWeekMeta.weekCode, historyWithUser);
+        await saveCoachWeekThreadMessages(
+          effectiveWeekMeta.weekCode,
+          historyWithUser
+        );
       } else {
         await persistMessages(historyWithUser);
       }
@@ -732,9 +781,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           settings,
           bridge,
           signal: controller.signal,
-          track: activeTrack,
+          track: effectiveTrack,
           coachOptions:
-            activeTrack === 'coach'
+            effectiveTrack === 'coach'
               ? { highPressureMode, targetDate: tomorrowKey }
               : undefined,
           fullAutoMode,
@@ -746,15 +795,22 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           id: `pa_a_${Date.now()}`,
           role: 'assistant',
           text: res.content,
-          agentName: activeTrack === 'coach' ? `本周教练 ${coachWeekMeta?.weekCode ?? ''}` : profile.name,
+          agentName:
+            effectiveTrack === 'coach'
+              ? `本周教练 ${effectiveWeekMeta?.weekCode ?? ''}`
+              : profile.name,
           agentBadge: profile.badge,
           toolEvents: res.toolEvents.length > 0 ? res.toolEvents : undefined,
           createdAt: new Date().toISOString()
         };
-        if (activeTrack === 'coach' && coachWeekMeta) {
+        if (effectiveTrack === 'coach' && effectiveWeekMeta) {
           const nextCoach = [...historyWithUser, assistantMsg];
           setCoachMessages(nextCoach);
-          await saveCoachWeekThreadMessages(coachWeekMeta.weekCode, nextCoach);
+          await saveCoachWeekThreadMessages(
+            effectiveWeekMeta.weekCode,
+            nextCoach
+          );
+          bridge.onDataMutated();
           await refreshCoachData();
         } else {
           await persistMessages([...historyWithUser, assistantMsg]);
@@ -774,10 +830,14 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           agentBadge: profile.badge,
           createdAt: new Date().toISOString()
         };
-        if (activeTrack === 'coach' && coachWeekMeta) {
+        if (effectiveTrack === 'coach' && effectiveWeekMeta) {
           const nextCoach = [...historyWithUser, errMsg];
           setCoachMessages(nextCoach);
-          await saveCoachWeekThreadMessages(coachWeekMeta.weekCode, nextCoach);
+          await saveCoachWeekThreadMessages(
+            effectiveWeekMeta.weekCode,
+            nextCoach
+          );
+          bridge.onDataMutated();
         } else {
           await persistMessages([...historyWithUser, errMsg]);
         }
@@ -801,12 +861,16 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       refreshCoachData,
       refreshPlan,
       settings,
+      todayKey,
       tomorrowKey
     ]
   );
 
   const handleSend = useCallback(
-    async (overrideText?: string) => {
+    async (
+      overrideText?: string,
+      options?: { trackOverride?: 'general' | 'coach' }
+    ) => {
       const attachmentsToSend = overrideText ? [] : pendingAttachments;
       const rawText = (overrideText ?? inputText).trim();
       if ((!rawText && attachmentsToSend.length === 0) || isSending || attachmentBusy) {
@@ -841,8 +905,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         createdAt: new Date().toISOString()
       };
 
-      const baseHistory = activeTrack === 'coach' ? coachMessages : messages;
-      if (activeTrack === 'coach' && viewingArchiveWeek) {
+      const effectiveTrack = options?.trackOverride ?? activeTrack;
+      const baseHistory = effectiveTrack === 'coach' ? coachMessages : messages;
+      if (effectiveTrack === 'coach' && viewingArchiveWeek) {
         setViewingArchiveWeek(null);
       }
       await executeAgentTurnWithHistory({
@@ -850,7 +915,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         runtimeAttachments:
           attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
         historyBeforeUser: baseHistory,
-        historyWithUser: [...baseHistory, userMsg]
+        historyWithUser: [...baseHistory, userMsg],
+        trackOverride: effectiveTrack
       });
     },
     [
@@ -880,12 +946,12 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           status: existing.status === 'done' ? ('pending' as const) : ('done' as const)
         };
       });
+      // 白天勾选学习盒仅更新 boxResults，不提前将 actual.submitted 置为 true，避免 21:00 后主页跳过晚间汇报提醒
       await saveCoachJournal({
         ...todayJournal,
         actual: {
           ...todayJournal.actual,
           boxResults: nextResults,
-          submitted: true,
           updatedAt: nowIso
         }
       });
@@ -951,8 +1017,12 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   );
 
   const handleSubmitCoachDiagnostics = useCallback(
-    async (diagnostics: CoachDiagnosticActual[], stuckPoint?: string) => {
-      const journal = await ensureCoachJournalForDate(todayKey);
+    async (
+      diagnostics: CoachDiagnosticActual[],
+      stuckPoint?: string,
+      journalDate = todayKey
+    ) => {
+      const journal = await ensureCoachJournalForDate(journalDate);
       const nowIso = new Date().toISOString();
       await saveCoachJournal({
         ...journal,
@@ -1012,29 +1082,38 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
 
   const handleRetryAssistant = useCallback(
     async (assistantIndex: number) => {
-      if (isSending) return;
+      if (isSending || viewingArchiveWeek) return;
+      const sourceMessages = activeTrack === 'coach' ? coachMessages : messages;
       let userIndex = -1;
       for (let i = assistantIndex - 1; i >= 0; i -= 1) {
-        if (messages[i].role === 'user') {
+        if (sourceMessages[i]?.role === 'user') {
           userIndex = i;
           break;
         }
       }
       if (userIndex === -1) return;
 
-      const userMsg = messages[userIndex];
-      const historyBeforeUser = messages.slice(0, userIndex);
-      const historyWithUser = messages.slice(0, userIndex + 1);
+      const userMsg = sourceMessages[userIndex];
+      const historyBeforeUser = sourceMessages.slice(0, userIndex);
+      const historyWithUser = sourceMessages.slice(0, userIndex + 1);
       const cachedAttachments = sentAttachmentsCacheRef.current.get(userMsg.id);
 
       await executeAgentTurnWithHistory({
         userText: userMsg.text,
         runtimeAttachments: cachedAttachments,
         historyBeforeUser,
-        historyWithUser
+        historyWithUser,
+        trackOverride: activeTrack
       });
     },
-    [executeAgentTurnWithHistory, isSending, messages]
+    [
+      activeTrack,
+      coachMessages,
+      executeAgentTurnWithHistory,
+      isSending,
+      messages,
+      viewingArchiveWeek
+    ]
   );
 
   const handleCopyMessage = useCallback(async (msgId: string, text: string) => {
@@ -1095,7 +1174,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       eventId: string,
       updater: (ev: PersonalAgentToolEvent) => PersonalAgentToolEvent
     ) => {
-      const next = messages.map((m) =>
+      if (viewingArchiveWeek) return;
+      const source = activeTrack === 'coach' ? coachMessages : messages;
+      const next = source.map((m) =>
         m.id === msgId && m.toolEvents
           ? {
               ...m,
@@ -1105,13 +1186,19 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
             }
           : m
       );
-      await persistMessages(next);
+      await persistActiveTrackMessages(next, activeTrack);
     },
-    [messages, persistMessages]
+    [
+      activeTrack,
+      coachMessages,
+      messages,
+      persistActiveTrackMessages,
+      viewingArchiveWeek
+    ]
   );
 
   const handleUndoEvent = async (msgId: string, ev: PersonalAgentToolEvent) => {
-    if (!ev.undo || ev.status === 'undone') return;
+    if (!ev.undo || ev.status === 'undone' || viewingArchiveWeek) return;
     await executePersonalAgentUndo(ev.undo, bridge);
     await updateEventInMessages(msgId, ev.id, (prev) => ({
       ...prev,
@@ -1123,33 +1210,51 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
 
   const handleConfirmEntries = useCallback(
     async (entries: ReadonlyArray<PendingConfirmEntry>) => {
-      if (entries.length === 0 || busyPendingAction) return;
+      if (entries.length === 0 || busyPendingAction || viewingArchiveWeek) return;
+      const source = activeTrack === 'coach' ? coachMessages : messages;
       setBusyPendingAction(true);
       try {
         const res = await confirmPendingActionEntries({
           entries,
-          messages,
+          messages: source,
           bridge
         });
-        await persistMessages(res.nextMessages);
+        await persistActiveTrackMessages(res.nextMessages, activeTrack);
         await refreshPlan();
       } finally {
         setBusyPendingAction(false);
       }
     },
-    [bridge, busyPendingAction, messages, persistMessages, refreshPlan]
+    [
+      activeTrack,
+      bridge,
+      busyPendingAction,
+      coachMessages,
+      messages,
+      persistActiveTrackMessages,
+      refreshPlan,
+      viewingArchiveWeek
+    ]
   );
 
   const handleDismissEntries = useCallback(
     async (entries: ReadonlyArray<PendingConfirmEntry>) => {
-      if (entries.length === 0 || busyPendingAction) return;
+      if (entries.length === 0 || busyPendingAction || viewingArchiveWeek) return;
+      const source = activeTrack === 'coach' ? coachMessages : messages;
       const nextMessages = dismissPendingActionEntries({
         entries,
-        messages
+        messages: source
       });
-      await persistMessages(nextMessages);
+      await persistActiveTrackMessages(nextMessages, activeTrack);
     },
-    [busyPendingAction, messages, persistMessages]
+    [
+      activeTrack,
+      busyPendingAction,
+      coachMessages,
+      messages,
+      persistActiveTrackMessages,
+      viewingArchiveWeek
+    ]
   );
 
   const handleConfirmEvent = async (
@@ -1552,9 +1657,20 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         onTriggerEveningReport={() => {
           setActiveTrack('coach');
           setViewingArchiveWeek(null);
-          void handleSend(
-            `【今日汇报 ${todayKey}】请基于最新教练上下文审稿今日实际、给出归因，并输出明日计划与闭卷 10 分钟诊断题。`
+          setSettingsOpen(false);
+          const draft = buildEveningReportDraft({
+            todayKey,
+            todayJournal,
+            dueReviewCount: dueReviewItems.length,
+            highPressureMode
+          });
+          setInputText(draft);
+          setHandoffBanner(
+            '已汇总今日学习盒与回炉实况到输入框，可补一句卡点/精力备注，或直接发送晚间汇报。'
           );
+          window.requestAnimationFrame(() => {
+            focusElementIfDesktop(inputRef.current, { preventScroll: true });
+          });
         }}
         onTriggerWeeklyRollover={() => void handleTriggerWeeklyRollover()}
       />
@@ -2403,8 +2519,29 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                           {msg.text.includes(COACH_ANSWER_SEPARATOR) ? (
                             <CoachDiagnosticCard
                               rawText={msg.text}
-                              targetDate={tomorrowKey}
-                              onSubmitDiagnostics={handleSubmitCoachDiagnostics}
+                              targetDate={addDaysToDateKey(
+                                getMessageDateKey(msg.createdAt),
+                                1
+                              )}
+                              initialDiagnostics={
+                                journalsByDate[getMessageDateKey(msg.createdAt)]
+                                  ?.actual.diagnostics
+                              }
+                              initialStuckPoint={
+                                journalsByDate[getMessageDateKey(msg.createdAt)]
+                                  ?.actual.stuckPoint
+                              }
+                              readOnly={Boolean(viewingArchiveWeek)}
+                              onSubmitDiagnostics={
+                                viewingArchiveWeek
+                                  ? undefined
+                                  : (diags, stuck) =>
+                                      handleSubmitCoachDiagnostics(
+                                        diags,
+                                        stuck,
+                                        getMessageDateKey(msg.createdAt)
+                                      )
+                              }
                             />
                           ) : (
                             <MathMarkdown
@@ -2470,7 +2607,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                                 </>
                               )}
                             </button>
-                            {!msg.isBriefing && idx > 0 && (
+                            {!msg.isBriefing && !viewingArchiveWeek && idx > 0 && (
                               <button
                                 type="button"
                                 data-agent-retry-btn="true"

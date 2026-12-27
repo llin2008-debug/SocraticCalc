@@ -14,7 +14,10 @@ import {
   onRequestPost as syncPushPost
 } from '../functions/api/sync/push.ts';
 import type { ChatSession } from '../src/components/chat/chatStorage';
+import { fetchAssetWithDedupe } from '../src/lib/db/assets.ts';
 import { sanitizeSettingsForBackup } from '../src/lib/db/backup.ts';
+import { resetDexieReadyForReload } from '../src/lib/db/migration.ts';
+import { loadActiveExamLocksSync } from '../src/lib/coach/examLockGuard.ts';
 import {
   assertNoForbiddenSecrets,
   buildSyncPairingFragment,
@@ -28,10 +31,12 @@ import {
 } from '../src/lib/sync/crypto.ts';
 import {
   compactDirtyQueue,
+  isFreshDefaultCoachJournal,
   mergeCoachJournalRecord,
   mergeFlashcardRecord,
   mergeLwwRecord,
   mergeMistakeCoachMetaRecord,
+  mergePersonalAgentMessagesRecord,
   mergeSessionRecord
 } from '../src/lib/sync/mergeEngine.ts';
 import { createInMemorySyncD1 } from '../src/lib/sync/mockSyncD1.ts';
@@ -41,12 +46,16 @@ import {
   detectPairingFromLocationHash
 } from '../src/lib/sync/syncEngine.ts';
 import {
+  applyRemoteSyncRecord,
   decomposeLocalBundleToSyncRecords,
   diffSnapshotsToDirtyEntries,
+  loadUploadedAssetIds,
+  saveUploadedAssetIds,
   syncCompositeKey
 } from '../src/lib/sync/syncRepo.ts';
 import type { CoachJournalRecord, MistakeCoachMeta } from '../src/types/coach';
 import type { FlashcardItem } from '../src/types/flashcard';
+import type { PersonalAgentMessage } from '../src/types/personalAgent';
 import type { AppSettings } from '../src/types/settings';
 
 describe('E2EE sync Web Crypto engine', () => {
@@ -763,5 +772,227 @@ describe('Cloudflare D1 Sync API (atomic seq, pagination, blob limit, CORS, 503)
     };
     assert.equal(clearPairingHashFromUrl(mockWin), true);
     assert.equal(replacedUrl, '/app?tab=home');
+  });
+
+  it('deduplicates concurrent asset lazy fetches and clears key in finally on failure so offline recovery retries cleanly', async () => {
+    const map = new Map();
+    let calls = 0;
+
+    // 1. 并发请求同一 assetId 只触发一次 fetcher
+    const fakeBlob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' });
+    const [r1, r2] = await Promise.all([
+      fetchAssetWithDedupe(
+        'asset-concurrent',
+        async () => {
+          calls += 1;
+          await new Promise((r) => setTimeout(r, 15));
+          return {
+            id: 'asset-concurrent',
+            mimeType: 'image/png',
+            size: 3,
+            blob: fakeBlob,
+            createdAt: '2026-12-27T00:00:00.000Z'
+          };
+        },
+        map
+      ),
+      fetchAssetWithDedupe(
+        'asset-concurrent',
+        async () => {
+          calls += 1;
+          return undefined;
+        },
+        map
+      )
+    ]);
+    assert.equal(calls, 1);
+    assert.equal(r1?.id, 'asset-concurrent');
+    assert.equal(r2?.id, 'asset-concurrent');
+    assert.equal(map.size, 0);
+
+    // 2. 离线/网络抛错时绝不缓存失败 Promise，恢复联网后再次拉取可成功
+    let retryCalls = 0;
+    const failed = await fetchAssetWithDedupe(
+      'asset-retry',
+      async () => {
+        retryCalls += 1;
+        throw new Error('Offline network error');
+      },
+      map
+    );
+    assert.equal(failed, undefined);
+    assert.equal(map.size, 0);
+
+    const recovered = await fetchAssetWithDedupe(
+      'asset-retry',
+      async () => {
+        retryCalls += 1;
+        return {
+          id: 'asset-retry',
+          mimeType: 'image/jpeg',
+          size: 3,
+          blob: fakeBlob,
+          createdAt: '2026-12-27T00:00:00.000Z'
+        };
+      },
+      map
+    );
+    assert.equal(retryCalls, 2);
+    assert.equal(recovered?.id, 'asset-retry');
+    assert.equal(map.size, 0);
+  });
+
+  it('merges coach_thread messages by id, protects fresh-device initial pairing, refreshes exam_locks mirror & persists uploaded assets', async () => {
+    const store = new Map<string, string>();
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, String(v)),
+        removeItem: (k: string) => store.delete(k),
+        clear: () => store.clear(),
+        key: (i: number) => Array.from(store.keys())[i] ?? null,
+        get length() {
+          return store.size;
+        }
+      }
+    };
+    resetDexieReadyForReload();
+
+    try {
+      // 1. 周教练线程消息按 id 去重并集合并
+      const localMsgs: PersonalAgentMessage[] = [
+        {
+          id: 'c1',
+          role: 'user',
+          text: '周一晚间汇报',
+          createdAt: '2026-12-28T21:30:00.000Z'
+        }
+      ];
+      const remoteMsgs: PersonalAgentMessage[] = [
+        {
+          id: 'c1',
+          role: 'user',
+          text: '周一晚间汇报',
+          createdAt: '2026-12-28T21:30:00.000Z'
+        },
+        {
+          id: 'c2',
+          role: 'assistant',
+          text: '【2026-12-29计划】',
+          createdAt: '2026-12-28T21:31:00.000Z'
+        }
+      ];
+      const mergedThread = mergePersonalAgentMessagesRecord(
+        { value: localMsgs, updatedAt: '2026-12-28T21:30:00.000Z', deleted: false },
+        { value: remoteMsgs, updatedAt: '2026-12-28T21:31:00.000Z', deleted: false }
+      );
+      assert.equal(mergedThread.winner, 'remote');
+      assert.equal(mergedThread.value?.length, 2);
+
+      // 2. 新设备首次配对防反冲：本机刚自动生成的空今日 Journal 时间戳虽更新，但 preferRemoteIfFreshLocal 采纳远端电脑数据
+      const freshLocalEmptyJournal: CoachJournalRecord = {
+        date: '2026-12-28',
+        weekdayLabel: '一',
+        tier: 'B',
+        bottleneckSnapshot: '',
+        planBoxes: [],
+        elasticSlots: [],
+        planUpdatedAt: '2026-12-28T22:00:00.000Z',
+        actual: {
+          boxResults: [],
+          diagnostics: [],
+          stuckPoint: '',
+          submitted: false,
+          updatedAt: '2026-12-28T22:00:00.000Z'
+        },
+        updatedAt: '2026-12-28T22:00:00.000Z'
+      };
+      assert.equal(isFreshDefaultCoachJournal(freshLocalEmptyJournal), true);
+      store.set(
+        'socraticcalc_coach_journals_v1',
+        JSON.stringify({ '2026-12-28': freshLocalEmptyJournal })
+      );
+
+      const pcRemoteJournal: CoachJournalRecord = {
+        ...freshLocalEmptyJournal,
+        planUpdatedAt: '2026-12-28T08:00:00.000Z',
+        actual: {
+          boxResults: [{ boxId: 'b1', status: 'done' }],
+          diagnostics: [{ index: 1, score: 9, maxScore: 10, mode: 'independent' }],
+          stuckPoint: '分部积分符号',
+          submitted: true,
+          updatedAt: '2026-12-28T21:00:00.000Z'
+        },
+        updatedAt: '2026-12-28T21:00:00.000Z'
+      };
+
+      const journalRes = await applyRemoteSyncRecord({
+        domain: 'coach_journal',
+        recordId: '2026-12-28',
+        updatedAt: pcRemoteJournal.updatedAt,
+        deleted: false,
+        value: pcRemoteJournal,
+        tombstones: {},
+        preferRemoteIfFreshLocal: true
+      });
+      assert.equal(journalRes.changedLocal, true);
+      assert.equal(journalRes.needsPushBack, false);
+      const lsJournals = JSON.parse(
+        store.get('socraticcalc_coach_journals_v1') || '{}'
+      ) as Record<string, CoachJournalRecord>;
+      assert.equal(lsJournals['2026-12-28'].actual.stuckPoint, '分部积分符号');
+
+      // 3. 远端同步 exam_locks_v1 后立刻刷新 localStorage 镜像，loadActiveExamLocksSync 立即可见
+      const lockRes = await applyRemoteSyncRecord({
+        domain: 'coach_state',
+        recordId: 'exam_locks_v1',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+        deleted: false,
+        value: [
+          {
+            id: 'lk-sync',
+            targetType: 'keyword',
+            targetId: '16-17-2',
+            label: '16-17-2 跨端同步锁',
+            locked: true,
+            updatedAt: '2026-12-28T10:00:00.000Z'
+          }
+        ],
+        tombstones: {},
+        preferRemoteIfFreshLocal: true
+      });
+      assert.equal(lockRes.changedLocal, true);
+      const activeSyncLocks = loadActiveExamLocksSync('2026-12-28');
+      assert.equal(activeSyncLocks.length, 1);
+      assert.equal(activeSyncLocks[0].targetId, '16-17-2');
+
+      // 4. 已上传图片 assetId 清单持久化去重
+      await saveUploadedAssetIds(new Set(['asset_a', 'asset_b']));
+      const loadedIds = await loadUploadedAssetIds();
+      assert.equal(loadedIds.has('asset_a'), true);
+      assert.equal(loadedIds.has('asset_b'), true);
+
+      // 5. 按需动态 import('uqr') 生成带标准 4 格静区（border: 4）的配对二维码矩阵
+      const { encode } = await import('uqr');
+      const qr = encode('https://socraticcalc.xyz/#sync=v1&s=ABCD2345', {
+        ecc: 'M',
+        border: 4
+      });
+      assert.ok(qr.size >= 29);
+      for (let i = 0; i < 4; i += 1) {
+        assert.equal(
+          qr.data[i].every((cell) => cell === false),
+          true
+        );
+        assert.equal(
+          qr.data[qr.size - 1 - i].every((cell) => cell === false),
+          true
+        );
+      }
+    } finally {
+      (globalThis as Record<string, unknown>).window = prevWin;
+      resetDexieReadyForReload();
+    }
   });
 });

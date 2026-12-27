@@ -107,15 +107,86 @@ export async function saveBlobAsAsset(
   return record;
 }
 
+export const LOCAL_SYNC_SECRET_STORAGE_KEY_HINT = 'socraticcalc_sync_secret_local_v1';
+
+/** 并发去重表：仅合并进行中的远端拉图请求，无论成功或失败均在 finally 清理，绝不缓存失败 Promise */
+const inFlightRemoteAssetFetches = new Map<
+  string,
+  Promise<AssetRecord | undefined>
+>();
+
+export type RemoteAssetBlobFetcher = (assetId: string) => Promise<Blob | null>;
+
+function hasLocalSyncSecret(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(
+      window.localStorage.getItem(LOCAL_SYNC_SECRET_STORAGE_KEY_HINT)?.trim()
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 带并发去重的按需远端图片拉取（测试与生产共用）：
+ * - 多个组件同时请求同一 assetId 时复用同一个进行中 Promise
+ * - 无论成功、返回 null 或网络异常，均在 finally 删除 key，保证离线恢复后再次查看可重新拉取
+ */
+export function fetchAssetWithDedupe(
+  assetId: string,
+  fetcher: () => Promise<AssetRecord | undefined>,
+  inFlightMap: Map<string, Promise<AssetRecord | undefined>> = inFlightRemoteAssetFetches
+): Promise<AssetRecord | undefined> {
+  const existing = inFlightMap.get(assetId);
+  if (existing) return existing;
+
+  const task = Promise.resolve()
+    .then(fetcher)
+    .catch(() => undefined)
+    .finally(() => {
+      inFlightMap.delete(assetId);
+    });
+
+  inFlightMap.set(assetId, task);
+  return task;
+}
+
+async function fetchRemoteAssetIfSyncEnabled(
+  assetId: string
+): Promise<AssetRecord | undefined> {
+  if (!assetId || !hasLocalSyncSecret()) return undefined;
+  return fetchAssetWithDedupe(assetId, async () => {
+    const { syncEngine } = await import('../sync/syncEngine');
+    const blob = await syncEngine.fetchAssetBlobOnDemand(assetId);
+    if (!blob) return undefined;
+    try {
+      const stored = await db.assets.get(assetId);
+      if (stored) return stored;
+    } catch {
+      // Dexie 读取失败时直接返回内存 Blob 包装
+    }
+    return {
+      id: assetId,
+      mimeType: blob.type || 'image/jpeg',
+      size: blob.size,
+      blob,
+      createdAt: new Date().toISOString()
+    };
+  });
+}
+
 export async function getAssetRecord(
   assetId: string
 ): Promise<AssetRecord | undefined> {
   if (!assetId) return undefined;
   try {
-    return await db.assets.get(assetId);
+    const local = await db.assets.get(assetId);
+    if (local) return local;
   } catch {
-    return undefined;
+    // 忽略局部 Dexie 异常，继续尝试按需远端兜底
   }
+  return fetchRemoteAssetIfSyncEnabled(assetId);
 }
 
 export async function getAssetAsDataUrl(assetId: string): Promise<string | null> {
@@ -181,8 +252,7 @@ export function useAssetObjectUrl(
       return;
     }
 
-    void db.assets
-      .get(assetId)
+    void getAssetRecord(assetId)
       .then((record) => {
         if (cancelled) return;
         if (!record) {

@@ -6,6 +6,7 @@
 export type SyncDomain =
   | 'coach_state'
   | 'coach_journal'
+  | 'coach_thread'
   | 'mistake'
   | 'mistake_meta'
   | 'flashcard'

@@ -15,8 +15,10 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  QrCode,
   RefreshCw,
-  ShieldCheck
+  ShieldCheck,
+  X
 } from 'lucide-react';
 import {
   buildSyncPairingFragment,
@@ -62,6 +64,12 @@ export const CloudSyncSection: React.FC = () => {
   const [showStoredSecret, setShowStoredSecret] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copiedKind, setCopiedKind] = useState<'link' | 'secret' | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrBusy, setQrBusy] = useState(false);
+  const [qrMatrix, setQrMatrix] = useState<{
+    size: number;
+    pathD: string;
+  } | null>(null);
   const [notice, setNotice] = useState<{
     tone: 'emerald' | 'rose' | 'amber';
     text: string;
@@ -143,8 +151,8 @@ export const CloudSyncSection: React.FC = () => {
     }
   };
 
-  const handleCopyPairingLink = () => {
-    if (!storedSecret) return;
+  const buildPairingUrl = (): string => {
+    if (!storedSecret) return '';
     const fragment = buildSyncPairingFragment({
       secret: storedSecret,
       endpointBase: snap.endpointBase
@@ -153,7 +161,47 @@ export const CloudSyncSection: React.FC = () => {
       typeof window !== 'undefined'
         ? `${window.location.origin}${window.location.pathname}`
         : 'https://socraticcalc.xyz/';
-    void copyText(`${baseOrigin}${fragment}`, 'link');
+    return `${baseOrigin}${fragment}`;
+  };
+
+  const handleCopyPairingLink = () => {
+    const url = buildPairingUrl();
+    if (!url) return;
+    void copyText(url, 'link');
+  };
+
+  /** 按需动态 import('uqr') 生成纯矢量 SVG 路径（首屏 0 字节增量；border=4 保证标准静区） */
+  const handleTogglePairingQr = async () => {
+    if (qrOpen) {
+      setQrOpen(false);
+      return;
+    }
+    const url = buildPairingUrl();
+    if (!url) return;
+    setQrOpen(true);
+    setQrBusy(true);
+    try {
+      const { encode } = await import('uqr');
+      const result = encode(url, { ecc: 'M', border: 4 });
+      const parts: string[] = [];
+      for (let y = 0; y < result.size; y += 1) {
+        const row = result.data[y];
+        for (let x = 0; x < result.size; x += 1) {
+          if (row[x]) {
+            parts.push(`M${x},${y}h1v1h-1z`);
+          }
+        }
+      }
+      setQrMatrix({ size: result.size, pathD: parts.join('') });
+    } catch {
+      setNotice({
+        tone: 'rose',
+        text: '二维码生成失败，请改用「复制 #sync= 配对链接」。'
+      });
+      setQrOpen(false);
+    } finally {
+      setQrBusy(false);
+    }
   };
 
   const handleSyncNow = async () => {
@@ -179,6 +227,8 @@ export const CloudSyncSection: React.FC = () => {
     try {
       await syncEngine.disableSync({ clearSecret });
       setShowStoredSecret(false);
+      setQrOpen(false);
+      setQrMatrix(null);
       setNotice({
         tone: 'amber',
         text: clearSecret
@@ -352,38 +402,113 @@ export const CloudSyncSection: React.FC = () => {
             )}
           </div>
 
-          {/* 一键配对与立即同步 */}
-          <div className="grid grid-cols-2 gap-2">
+          {/* 一键配对、扫码配对与立即同步 */}
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               disabled={busy || !storedSecret}
               onClick={handleCopyPairingLink}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent px-3 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:opacity-55"
+              className="inline-flex items-center justify-center gap-1 rounded-xl bg-accent px-2.5 py-2 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:opacity-55"
             >
               {copiedKind === 'link' ? (
-                <Check className="h-3.5 w-3.5" />
+                <Check className="h-3.5 w-3.5 shrink-0" />
               ) : (
-                <Link2 className="h-3.5 w-3.5" />
+                <Link2 className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span>
-                {copiedKind === 'link' ? '配对链接已复制' : '复制 #sync= 配对链接'}
+              <span className="truncate">
+                {copiedKind === 'link' ? '已复制链接' : '复制配对链'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-sync-qr-toggle-btn="true"
+              disabled={busy || !storedSecret}
+              onClick={() => void handleTogglePairingQr()}
+              className={`inline-flex items-center justify-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] font-semibold transition-colors disabled:opacity-55 ${
+                qrOpen
+                  ? 'border-accent bg-accent-soft text-accent'
+                  : 'border-ink/15 bg-surface/75 text-ink hover:bg-surface'
+              }`}
+            >
+              <QrCode className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{qrOpen ? '收起二维码' : '扫码配对'}</span>
             </button>
 
             <button
               type="button"
               disabled={busy || snap.status === 'syncing'}
               onClick={() => void handleSyncNow()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-ink/15 bg-surface/75 px-3 py-2 text-xs font-semibold text-ink transition-colors hover:bg-surface disabled:opacity-55"
+              className="inline-flex items-center justify-center gap-1 rounded-xl border border-ink/15 bg-surface/75 px-2.5 py-2 text-[11px] font-semibold text-ink transition-colors hover:bg-surface disabled:opacity-55"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${
+                className={`h-3.5 w-3.5 shrink-0 ${
                   snap.status === 'syncing' ? 'animate-spin text-accent' : ''
                 }`}
               />
-              <span>立即同步</span>
+              <span className="truncate">立即同步</span>
             </button>
           </div>
+
+          {/* 按需懒加载扫码配对区：无论深浅主题强制纯白底 + 纯黑码 + 4 格静区与外留白，确保深色模式手机一秒扫出 */}
+          {qrOpen && (
+            <div
+              data-sync-qr-panel="true"
+              className="rounded-2xl border border-ink/12 bg-surface/55 p-3"
+            >
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-ink">
+                  手机直接扫码配对（无需经微信转发口令）
+                </span>
+                <button
+                  type="button"
+                  aria-label="关闭配对二维码"
+                  onClick={() => setQrOpen(false)}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-muted hover:bg-canvas hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-col items-center gap-2">
+                <div
+                  data-sync-qr-white-box="true"
+                  style={{
+                    backgroundColor: '#ffffff',
+                    color: '#000000',
+                    padding: '14px'
+                  }}
+                  className="inline-flex items-center justify-center rounded-xl border border-ink/15 shadow-sm"
+                >
+                  {qrBusy || !qrMatrix ? (
+                    <div className="flex h-44 w-44 items-center justify-center">
+                      <Loader2 className="h-5 w-5 animate-spin text-accent" />
+                    </div>
+                  ) : (
+                    <svg
+                      role="img"
+                      aria-label="跨端端到端同步配对二维码"
+                      viewBox={`0 0 ${qrMatrix.size} ${qrMatrix.size}`}
+                      width={196}
+                      height={196}
+                      shapeRendering="crispEdges"
+                      style={{ display: 'block', backgroundColor: '#ffffff' }}
+                    >
+                      <rect
+                        width={qrMatrix.size}
+                        height={qrMatrix.size}
+                        fill="#ffffff"
+                      />
+                      <path d={qrMatrix.pathD} fill="#000000" />
+                    </svg>
+                  )}
+                </div>
+                <p className="text-center text-[10px] leading-relaxed text-muted">
+                  二维码包含本机端到端恢复口令，请勿截图外传；手机扫码确认后会自动清除地址栏中的{' '}
+                  <code className="font-mono">#sync=</code>。
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* 恢复口令查看与复制 */}
           <div className="flex items-center justify-between gap-2 rounded-xl border border-ink/10 bg-surface/45 px-2.5 py-1.5 text-xs">

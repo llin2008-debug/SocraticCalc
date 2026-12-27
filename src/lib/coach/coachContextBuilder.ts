@@ -129,7 +129,12 @@ function formatBoxMarkdown(box: CoachBox): string {
 function formatActualSummary(journal?: CoachJournalRecord | null): string {
   if (!journal) return '（昨日无学习记录）';
   const { actual, planBoxes } = journal;
-  if (!actual.submitted) {
+  const hasAnyRecordedActual =
+    actual.submitted ||
+    actual.boxResults.some((r) => r.status !== 'pending') ||
+    actual.diagnostics.some((d) => d.score !== null || d.mode !== 'not_done') ||
+    Boolean(actual.stuckPoint.trim());
+  if (!hasAnyRecordedActual) {
     return '（昨日「实际」尚未提交；按教练纪律不审空表，请先补填昨日完成情况）';
   }
 
@@ -365,4 +370,66 @@ ${tomorrowBoxesBlock}
 
 ## 九、你的任务
 ${taskInstruction}`;
+}
+
+/**
+ * 纯函数：生成「零打字晚间汇报」预填草稿，自动汇总今日已勾/未勾学习盒与回炉进度
+ */
+export function buildEveningReportDraft(params: {
+  todayKey: string;
+  todayJournal: CoachJournalRecord | null;
+  dueReviewCount: number;
+  highPressureMode?: boolean;
+}): string {
+  const {
+    todayKey,
+    todayJournal,
+    dueReviewCount,
+    highPressureMode = false
+  } = params;
+
+  const lines: string[] = [`【今日汇报 ${todayKey}】`];
+  if (highPressureMode) {
+    lines.push('- 模式：高压日 / 考试日保底模式');
+  }
+
+  const boxes = todayJournal?.planBoxes ?? [];
+  if (boxes.length === 0) {
+    lines.push('- 今日学习盒：无排课（休整/考试日）');
+  } else {
+    boxes.forEach((box, idx) => {
+      const res = todayJournal?.actual.boxResults.find(
+        (r) => r.boxId === box.id
+      );
+      const statusText =
+        res?.status === 'done'
+          ? '✅ 已完成'
+          : res?.status === 'skipped'
+            ? '⏭ 已跳过'
+            : res?.status === 'failed'
+              ? '❌ 未完成'
+              : '⬜ 未勾完成';
+      const label = box.subjectName
+        ? `${box.kindLabel}·${box.subjectName}`
+        : box.kindLabel;
+      lines.push(`- 盒${idx + 1}（${box.start}-${box.end} ${label}）：${statusText}`);
+    });
+  }
+
+  lines.push(
+    dueReviewCount > 0
+      ? `- 错题回炉：仍有 ${dueReviewCount} 道到期未清`
+      : '- 错题回炉：今日到期已清零'
+  );
+
+  if (todayJournal?.actual.stuckPoint?.trim()) {
+    lines.push(`- 今日卡点：${todayJournal.actual.stuckPoint.trim()}`);
+  } else {
+    lines.push('- 卡点 / 精力备注：（可补充 1 句，直接回车发送）');
+  }
+
+  lines.push(
+    '请基于最新教练上下文审稿今日实际、给出归因，并输出明日计划与闭卷 10 分钟诊断题。'
+  );
+  return lines.join('\n');
 }

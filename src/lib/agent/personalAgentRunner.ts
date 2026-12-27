@@ -529,7 +529,16 @@ export async function runPersonalAgentTurn(
 
       onDelta?.(demoReport);
       const parsed = parseCoachReportOutput(demoReport, targetDate);
-      await saveCoachJournal({ ...todayJournal, coachOutput: parsed });
+      const nowIso = new Date().toISOString();
+      await saveCoachJournal({
+        ...todayJournal,
+        actual: {
+          ...todayJournal.actual,
+          submitted: true,
+          updatedAt: nowIso
+        },
+        coachOutput: parsed
+      });
       return { content: demoReport, toolEvents: [] };
     }
 
@@ -625,7 +634,16 @@ export async function runPersonalAgentTurn(
 
     if (finalContent.includes(COACH_ANSWER_SEPARATOR)) {
       const parsed = parseCoachReportOutput(finalContent, targetDate);
-      await saveCoachJournal({ ...todayJournal, coachOutput: parsed });
+      const nowIso = new Date().toISOString();
+      await saveCoachJournal({
+        ...todayJournal,
+        actual: {
+          ...todayJournal.actual,
+          submitted: true,
+          updatedAt: nowIso
+        },
+        coachOutput: parsed
+      });
     }
 
     return {

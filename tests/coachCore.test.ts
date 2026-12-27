@@ -23,6 +23,7 @@ import {
 } from '../src/lib/coach/coachAuditEngine.ts';
 import {
   buildCoachContextPrompt,
+  buildEveningReportDraft,
   filterUnlockedRagDocs
 } from '../src/lib/coach/coachContextBuilder.ts';
 import {
@@ -749,6 +750,18 @@ describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & ada
       assert.equal(rolled.archivedWeekCode, 'W52');
       assert.equal(rolled.nextMeta.weekCode, 'W53');
       assert.equal(rolled.nextWeekPlan.bottleneck, '线代整卷收口');
+
+      const dirtyAfterThread = await loadSyncDirtyQueue();
+      assert.ok(
+        dirtyAfterThread.some(
+          (d) => d.domain === 'coach_thread' && d.recordId === 'week:W52'
+        )
+      );
+      assert.ok(
+        dirtyAfterThread.some(
+          (d) => d.domain === 'coach_thread' && d.recordId === 'archived_weeks'
+        )
+      );
     } finally {
       (globalThis as Record<string, unknown>).window = prevWin;
       resetDexieReadyForReload();
@@ -1092,5 +1105,49 @@ describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & ada
     });
     assert.equal(sunAfterAudit?.kind, 'active_box');
     assert.equal(sunAfterAudit?.cta, '开始回炉');
+
+    // 白天勾选了 1 个学习盒（submitted 仍为 false）→ 21:00 后仍提醒晚间汇报，且零打字汇报草稿自动汇总完成态
+    const daytimeCheckedJournal: CoachJournalRecord = {
+      ...monJournal,
+      actual: {
+        ...monJournal.actual,
+        boxResults: monJournal.planBoxes.map((b, i) => ({
+          boxId: b.id,
+          status: i === 0 ? 'done' : 'pending'
+        })),
+        submitted: false
+      }
+    };
+    const eveAfterBoxTick = resolveHomeAdaptivePill({
+      now: new Date(2026, 11, 28, 21, 10, 0),
+      todayJournal: daytimeCheckedJournal,
+      weekPlan,
+      schedule
+    });
+    assert.equal(eveAfterBoxTick?.kind, 'evening_report');
+    assert.match(eveAfterBoxTick?.label ?? '', /1\/2/);
+
+    const draft = buildEveningReportDraft({
+      todayKey: '2026-12-28',
+      todayJournal: daytimeCheckedJournal,
+      dueReviewCount: 2
+    });
+    assert.match(draft, /【今日汇报 2026-12-28】/);
+    assert.match(draft, /✅ 已完成/);
+    assert.match(draft, /⬜ 未勾完成/);
+    assert.match(draft, /仍有 2 道到期未清/);
+
+    // 即使 submitted 尚未置 true，教练上下文也应正确汇总白天已勾盒子，不会误报“未提交空表”
+    const ctxPrompt = buildCoachContextPrompt({
+      targetDate: '2026-12-29',
+      todayJournal: daytimeCheckedJournal,
+      tomorrowJournal: monJournal,
+      state,
+      weekPlan,
+      mistakeMetas: [],
+      weaknesses: [],
+      examLocks: []
+    });
+    assert.match(ctxPrompt, /✅ 完成/);
   });
 });

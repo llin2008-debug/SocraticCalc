@@ -21,12 +21,15 @@ import {
 } from '../../services/mistakeStorage';
 import type {
   CoachJournalRecord,
+  CoachState,
+  CoachWeeklyThreadMeta,
   MistakeCoachMeta
 } from '../../types/coach';
 import type { FlashcardItem } from '../../types/flashcard';
 import type { MistakeItem } from '../../types/mistake';
 import type {
   DailyTodoItem,
+  PersonalAgentMessage,
   PersonalAgentProfile,
   StudyDeadlineItem
 } from '../../types/personalAgent';
@@ -83,10 +86,13 @@ import {
 } from '../theme/appearanceStorage';
 import {
   compactDirtyQueue,
+  isFreshDefaultCoachJournal,
+  isFreshDefaultCoachState,
   mergeCoachJournalRecord,
   mergeFlashcardRecord,
   mergeLwwRecord,
   mergeMistakeCoachMetaRecord,
+  mergePersonalAgentMessagesRecord,
   mergeSessionRecord
 } from './mergeEngine';
 
@@ -95,10 +101,14 @@ export const SYNC_CONFIG_KEY = 'config_v1';
 export const SYNC_DIRTY_QUEUE_KEY = 'dirty_queue_v1';
 export const SYNC_KNOWN_MAP_KEY = 'known_records_v1';
 export const SYNC_TOMBSTONES_KEY = 'tombstones_v1';
+export const SYNC_UPLOADED_ASSETS_KEY = 'uploaded_assets_v1';
 
 export const COACH_PLUGIN_ID = 'builtin-coach';
 export const COACH_JOURNAL_KEY_PREFIX = 'journal:';
 export const COACH_MISTAKE_META_KEY = 'mistake_meta_v1';
+export const COACH_WEEK_THREAD_META_KEY = 'week_thread_meta_v1';
+export const COACH_WEEK_THREAD_PREFIX = 'week_thread:';
+export const COACH_ARCHIVED_THREADS_KEY = 'archived_week_threads_v1';
 export const COACH_STATE_KEYS = new Set([
   'state_v1',
   'schedule_v1',
@@ -107,12 +117,27 @@ export const COACH_STATE_KEYS = new Set([
   'exam_locks_v1'
 ]);
 
+const COACH_LS_MIRROR_BY_STATE_KEY: Record<string, string> = {
+  state_v1: 'socraticcalc_coach_state_v1',
+  schedule_v1: 'socraticcalc_coach_schedule_v1',
+  week_plan_v1: 'socraticcalc_coach_week_plan_v1',
+  weakness_v1: 'socraticcalc_coach_weakness_v1',
+  exam_locks_v1: 'socraticcalc_coach_exam_locks_v1'
+};
+const COACH_LS_JOURNALS_KEY = 'socraticcalc_coach_journals_v1';
+const COACH_LS_MISTAKE_META_KEY = 'socraticcalc_coach_mistake_meta_v1';
+const COACH_LS_WEEK_THREAD_META_KEY = 'socraticcalc_coach_week_thread_meta_v1';
+const COACH_LS_WEEK_THREAD_MSGS_KEY = 'socraticcalc_coach_week_thread_msgs_v1';
+const COACH_LS_ARCHIVED_THREADS_KEY = 'socraticcalc_coach_archived_week_threads_v1';
+
 /** 仅驻留本机的同步口令键（绝不写入 Dexie pluginData，绝不进入全量备份） */
 export const LOCAL_SYNC_SECRET_STORAGE_KEY = 'socraticcalc_sync_secret_local_v1';
 export const SYNC_CONFIG_FALLBACK_STORAGE_KEY = 'socraticcalc_sync_config_v1';
 export const SYNC_DIRTY_FALLBACK_STORAGE_KEY = 'socraticcalc_sync_dirty_v1';
 export const SYNC_KNOWN_FALLBACK_STORAGE_KEY = 'socraticcalc_sync_known_v1';
 export const SYNC_TOMBSTONES_FALLBACK_STORAGE_KEY = 'socraticcalc_sync_tombstones_v1';
+export const SYNC_UPLOADED_ASSETS_FALLBACK_STORAGE_KEY =
+  'socraticcalc_sync_uploaded_assets_v1';
 
 export interface LocalSyncRecordSnapshot {
   domain: SyncDomain;
@@ -358,6 +383,29 @@ export async function saveSyncTombstones(map: TombstonesMap): Promise<void> {
   );
 }
 
+/** 持久化已上传成功的图片 assetId 清单，防止刷新页面重复加密上传全量图片 */
+export async function loadUploadedAssetIds(): Promise<Set<string>> {
+  const raw = await readPluginDataWithMirror<unknown>(
+    SYNC_UPLOADED_ASSETS_KEY,
+    SYNC_UPLOADED_ASSETS_FALLBACK_STORAGE_KEY,
+    []
+  );
+  if (!Array.isArray(raw)) return new Set();
+  return new Set(
+    raw.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+  );
+}
+
+export async function saveUploadedAssetIds(
+  ids: ReadonlySet<string>
+): Promise<void> {
+  await writePluginDataWithMirror(
+    SYNC_UPLOADED_ASSETS_KEY,
+    SYNC_UPLOADED_ASSETS_FALLBACK_STORAGE_KEY,
+    Array.from(ids)
+  );
+}
+
 /** 轻量确定性 FNV-1a 内容指纹（同步零依赖，用来判断本地记录是否发生实质改动） */
 export function computeRecordFingerprint(value: unknown): string {
   const str = JSON.stringify(value) ?? '';
@@ -407,6 +455,22 @@ export interface RawLocalDataBundle {
   coachStateRows: Array<{ key: string; value: unknown; updatedAt: string }>;
   coachJournals: CoachJournalRecord[];
   mistakeCoachMetas: MistakeCoachMeta[];
+  coachWeekThreads?: Array<{
+    weekCode: string;
+    messages: PersonalAgentMessage[];
+    updatedAt: string;
+  }>;
+  coachWeekThreadMeta?: {
+    meta: CoachWeeklyThreadMeta;
+    updatedAt: string;
+  } | null;
+  coachArchivedWeeks?: {
+    items: Array<{
+      meta: CoachWeeklyThreadMeta;
+      messages: PersonalAgentMessage[];
+    }>;
+    updatedAt: string;
+  } | null;
   personalAgentProfile: PersonalAgentProfile;
   appearance: AppearanceConfig;
   subjects: SubjectDefinition[];
@@ -488,6 +552,31 @@ export function decomposeLocalBundleToSyncRecords(
 
   for (const meta of bundle.mistakeCoachMetas) {
     push('mistake_meta', meta.mistakeId, meta.updatedAt, meta);
+  }
+
+  for (const thread of bundle.coachWeekThreads ?? []) {
+    push('coach_thread', `week:${thread.weekCode}`, thread.updatedAt, {
+      weekCode: thread.weekCode,
+      messages: thread.messages
+    });
+  }
+
+  if (bundle.coachWeekThreadMeta) {
+    push(
+      'coach_thread',
+      'week_meta',
+      bundle.coachWeekThreadMeta.updatedAt,
+      bundle.coachWeekThreadMeta.meta
+    );
+  }
+
+  if (bundle.coachArchivedWeeks && bundle.coachArchivedWeeks.items.length > 0) {
+    push(
+      'coach_thread',
+      'archived_weeks',
+      bundle.coachArchivedWeeks.updatedAt,
+      bundle.coachArchivedWeeks.items
+    );
   }
 
   // 配置与偏好域（严格脱敏，绝不含任何 API Key）
@@ -580,6 +669,22 @@ export async function collectLocalSyncRecords(): Promise<LocalSyncRecordSnapshot
   const coachStateRows: Array<{ key: string; value: unknown; updatedAt: string }> = [];
   const coachJournals: CoachJournalRecord[] = [];
   let mistakeCoachMetas: MistakeCoachMeta[] = [];
+  const coachWeekThreads: Array<{
+    weekCode: string;
+    messages: PersonalAgentMessage[];
+    updatedAt: string;
+  }> = [];
+  let coachWeekThreadMeta: {
+    meta: CoachWeeklyThreadMeta;
+    updatedAt: string;
+  } | null = null;
+  let coachArchivedWeeks: {
+    items: Array<{
+      meta: CoachWeeklyThreadMeta;
+      messages: PersonalAgentMessage[];
+    }>;
+    updatedAt: string;
+  } | null = null;
 
   if (ready.ok && !ready.fallbackToLocalStorage) {
     const [
@@ -623,6 +728,38 @@ export async function collectLocalSyncRecords(): Promise<LocalSyncRecordSnapshot
         mistakeCoachMetas = Object.values(
           row.value as Record<string, MistakeCoachMeta>
         );
+      } else if (
+        row.key.startsWith(COACH_WEEK_THREAD_PREFIX) &&
+        Array.isArray(row.value)
+      ) {
+        const weekCode = row.key.slice(COACH_WEEK_THREAD_PREFIX.length);
+        if (weekCode) {
+          coachWeekThreads.push({
+            weekCode,
+            messages: row.value as PersonalAgentMessage[],
+            updatedAt: row.updatedAt
+          });
+        }
+      } else if (
+        row.key === COACH_WEEK_THREAD_META_KEY &&
+        row.value &&
+        typeof row.value === 'object'
+      ) {
+        coachWeekThreadMeta = {
+          meta: row.value as CoachWeeklyThreadMeta,
+          updatedAt: row.updatedAt
+        };
+      } else if (
+        row.key === COACH_ARCHIVED_THREADS_KEY &&
+        Array.isArray(row.value)
+      ) {
+        coachArchivedWeeks = {
+          items: row.value as Array<{
+            meta: CoachWeeklyThreadMeta;
+            messages: PersonalAgentMessage[];
+          }>,
+          updatedAt: row.updatedAt
+        };
       }
     }
   } else {
@@ -630,6 +767,48 @@ export async function collectLocalSyncRecords(): Promise<LocalSyncRecordSnapshot
     sessions = lsSessions
       .map(normalizeSession)
       .filter((s): s is ChatSession => s !== null);
+
+    const nowFallback = new Date().toISOString();
+    for (const [stateKey, lsKey] of Object.entries(COACH_LS_MIRROR_BY_STATE_KEY)) {
+      const val = readLsJson<unknown>(lsKey);
+      if (val !== null) {
+        const updatedAt =
+          typeof (val as Record<string, unknown>)?.updatedAt === 'string'
+            ? ((val as Record<string, unknown>).updatedAt as string)
+            : nowFallback;
+        coachStateRows.push({ key: stateKey, value: val, updatedAt });
+      }
+    }
+    const lsJournals =
+      readLsJson<Record<string, CoachJournalRecord>>(COACH_LS_JOURNALS_KEY) ?? {};
+    coachJournals.push(...Object.values(lsJournals));
+    const lsMetas =
+      readLsJson<Record<string, MistakeCoachMeta>>(COACH_LS_MISTAKE_META_KEY) ?? {};
+    mistakeCoachMetas = Object.values(lsMetas);
+
+    const lsThreadMsgs =
+      readLsJson<Record<string, PersonalAgentMessage[]>>(
+        COACH_LS_WEEK_THREAD_MSGS_KEY
+      ) ?? {};
+    for (const [weekCode, msgs] of Object.entries(lsThreadMsgs)) {
+      if (Array.isArray(msgs)) {
+        const lastTs = msgs[msgs.length - 1]?.createdAt || nowFallback;
+        coachWeekThreads.push({ weekCode, messages: msgs, updatedAt: lastTs });
+      }
+    }
+    const lsMeta = readLsJson<CoachWeeklyThreadMeta>(COACH_LS_WEEK_THREAD_META_KEY);
+    if (lsMeta) {
+      coachWeekThreadMeta = { meta: lsMeta, updatedAt: lsMeta.updatedAt || nowFallback };
+    }
+    const lsArchived = readLsJson<
+      Array<{ meta: CoachWeeklyThreadMeta; messages: PersonalAgentMessage[] }>
+    >(COACH_LS_ARCHIVED_THREADS_KEY);
+    if (Array.isArray(lsArchived) && lsArchived.length > 0) {
+      coachArchivedWeeks = {
+        items: lsArchived,
+        updatedAt: lsArchived[0]?.meta?.updatedAt || nowFallback
+      };
+    }
   }
 
   return decomposeLocalBundleToSyncRecords({
@@ -645,6 +824,9 @@ export async function collectLocalSyncRecords(): Promise<LocalSyncRecordSnapshot
     coachStateRows,
     coachJournals,
     mistakeCoachMetas,
+    coachWeekThreads,
+    coachWeekThreadMeta,
+    coachArchivedWeeks,
     personalAgentProfile,
     appearance,
     subjects,
@@ -659,6 +841,8 @@ export interface ApplyRemoteSyncRecordParams {
   deleted: boolean;
   value: unknown;
   tombstones: TombstonesMap;
+  /** 新设备首次加入已有 Vault（lastPulledSeq === 0）时为 true：本机未改动的空白默认态优先采纳远端，防止反冲老设备 */
+  preferRemoteIfFreshLocal?: boolean;
 }
 
 export interface ApplyRemoteSyncRecordResult {
@@ -675,7 +859,15 @@ export interface ApplyRemoteSyncRecordResult {
 export async function applyRemoteSyncRecord(
   params: ApplyRemoteSyncRecordParams
 ): Promise<ApplyRemoteSyncRecordResult> {
-  const { domain, recordId, updatedAt, deleted, value, tombstones } = params;
+  const {
+    domain,
+    recordId,
+    updatedAt,
+    deleted,
+    value,
+    tombstones,
+    preferRemoteIfFreshLocal = false
+  } = params;
   const ready = await ensureDexieReady();
   const useDexie = ready.ok && !ready.fallbackToLocalStorage;
   const compKey = syncCompositeKey(domain, recordId);
@@ -966,17 +1158,27 @@ export async function applyRemoteSyncRecord(
 
   if (domain === 'coach_journal') {
     const dbKey = `${COACH_JOURNAL_KEY_PREFIX}${recordId}`;
+    const lsJournals =
+      readLsJson<Record<string, CoachJournalRecord>>(COACH_LS_JOURNALS_KEY) ?? {};
     const existingRow = useDexie
       ? await db.pluginData.get([COACH_PLUGIN_ID, dbKey])
       : undefined;
-    const existing = (existingRow?.value as CoachJournalRecord | undefined) ?? null;
-    const localWrap = existing
-      ? { value: existing, updatedAt: existing.updatedAt, deleted: false }
-      : makeLocalDeletedWrap<CoachJournalRecord>();
+    const existing =
+      (existingRow?.value as CoachJournalRecord | undefined) ??
+      lsJournals[recordId] ??
+      null;
     const remoteJournal =
       !deleted && value && typeof value === 'object'
         ? (value as CoachJournalRecord)
         : null;
+
+    // 首次加入已有 Vault：若本机当日 Journal 仍是主页自动生成的空白默认态，直接采纳远端防止反冲
+    const localWrap =
+      preferRemoteIfFreshLocal && remoteJournal && isFreshDefaultCoachJournal(existing)
+        ? null
+        : existing
+          ? { value: existing, updatedAt: existing.updatedAt, deleted: false }
+          : makeLocalDeletedWrap<CoachJournalRecord>();
 
     const outcome = mergeCoachJournalRecord(localWrap, {
       value: remoteJournal,
@@ -996,6 +1198,8 @@ export async function applyRemoteSyncRecord(
 
     if (outcome.deleted || !outcome.value) {
       if (useDexie) await db.pluginData.delete([COACH_PLUGIN_ID, dbKey]);
+      delete lsJournals[recordId];
+      writeLsJson(COACH_LS_JOURNALS_KEY, lsJournals);
       tombstones[compKey] = outcome.updatedAt;
       return {
         changedLocal: Boolean(existing),
@@ -1006,6 +1210,14 @@ export async function applyRemoteSyncRecord(
     }
 
     delete tombstones[compKey];
+    lsJournals[recordId] = outcome.value;
+    const sortedDates = Object.keys(lsJournals).sort();
+    if (sortedDates.length > 21) {
+      for (const oldDate of sortedDates.slice(0, sortedDates.length - 21)) {
+        delete lsJournals[oldDate];
+      }
+    }
+    writeLsJson(COACH_LS_JOURNALS_KEY, lsJournals);
     if (useDexie) {
       await db.pluginData.put({
         pluginId: COACH_PLUGIN_ID,
@@ -1027,12 +1239,14 @@ export async function applyRemoteSyncRecord(
     const existingRow = useDexie
       ? await db.pluginData.get([COACH_PLUGIN_ID, COACH_MISTAKE_META_KEY])
       : undefined;
+    const lsMap =
+      readLsJson<Record<string, MistakeCoachMeta>>(COACH_LS_MISTAKE_META_KEY) ?? {};
     const map: Record<string, MistakeCoachMeta> =
       existingRow?.value &&
       typeof existingRow.value === 'object' &&
       !Array.isArray(existingRow.value)
         ? { ...(existingRow.value as Record<string, MistakeCoachMeta>) }
-        : {};
+        : { ...lsMap };
     const existing = map[recordId] ?? null;
     const localWrap = existing
       ? { value: existing, updatedAt: existing.updatedAt, deleted: false }
@@ -1066,6 +1280,7 @@ export async function applyRemoteSyncRecord(
       map[recordId] = outcome.value;
     }
 
+    writeLsJson(COACH_LS_MISTAKE_META_KEY, map);
     if (useDexie) {
       await db.pluginData.put({
         pluginId: COACH_PLUGIN_ID,
@@ -1087,21 +1302,62 @@ export async function applyRemoteSyncRecord(
   }
 
   if (domain === 'coach_state' && COACH_STATE_KEYS.has(recordId)) {
+    const lsMirrorKey = COACH_LS_MIRROR_BY_STATE_KEY[recordId];
     const existingRow = useDexie
       ? await db.pluginData.get([COACH_PLUGIN_ID, recordId])
       : undefined;
-    const localWrap = existingRow
-      ? { value: existingRow.value, updatedAt: existingRow.updatedAt, deleted: false }
-      : makeLocalDeletedWrap<unknown>();
+    const existingVal =
+      existingRow?.value !== undefined
+        ? existingRow.value
+        : lsMirrorKey
+          ? readLsJson<unknown>(lsMirrorKey)
+          : null;
+    const existingUpdatedAt =
+      existingRow?.updatedAt ??
+      (existingVal &&
+      typeof existingVal === 'object' &&
+      typeof (existingVal as Record<string, unknown>).updatedAt === 'string'
+        ? ((existingVal as Record<string, unknown>).updatedAt as string)
+        : '');
+
+    const isFreshDefaultLocalState = (): boolean => {
+      if (existingVal === null || existingVal === undefined) return true;
+      if (recordId === 'state_v1') {
+        return isFreshDefaultCoachState(existingVal as CoachState);
+      }
+      if (recordId === 'exam_locks_v1' || recordId === 'weakness_v1') {
+        return Array.isArray(existingVal) && existingVal.length === 0;
+      }
+      if (recordId === 'week_plan_v1' && typeof existingVal === 'object') {
+        const wp = existingVal as Record<string, unknown>;
+        return (
+          !String(wp.bottleneck ?? '').trim() &&
+          (!Array.isArray(wp.cuts) || wp.cuts.length === 0) &&
+          (!Array.isArray(wp.history) || wp.history.length === 0)
+        );
+      }
+      if (recordId === 'schedule_v1') {
+        return true;
+      }
+      return false;
+    };
+
+    const localWrap =
+      preferRemoteIfFreshLocal && !deleted && isFreshDefaultLocalState()
+        ? null
+        : existingVal !== null && existingVal !== undefined
+          ? { value: existingVal, updatedAt: existingUpdatedAt, deleted: false }
+          : makeLocalDeletedWrap<unknown>();
     const outcome = mergeLwwRecord(localWrap, { value, updatedAt, deleted });
 
     if (outcome.winner === 'local') {
       return {
         changedLocal: false,
         needsPushBack: outcome.needsPushBack,
-        resultingFingerprint: existingRow
-          ? computeRecordFingerprint(existingRow.value)
-          : undefined,
+        resultingFingerprint:
+          existingVal !== null && existingVal !== undefined
+            ? computeRecordFingerprint(existingVal)
+            : undefined,
         resultingUpdatedAt: outcome.updatedAt,
         resultingDeleted: outcome.deleted
       };
@@ -1109,9 +1365,16 @@ export async function applyRemoteSyncRecord(
 
     if (outcome.deleted) {
       if (useDexie) await db.pluginData.delete([COACH_PLUGIN_ID, recordId]);
+      if (lsMirrorKey && typeof window !== 'undefined') {
+        try {
+          window.localStorage.removeItem(lsMirrorKey);
+        } catch {
+          // ignore
+        }
+      }
       tombstones[compKey] = outcome.updatedAt;
       return {
-        changedLocal: Boolean(existingRow),
+        changedLocal: existingVal !== null && existingVal !== undefined,
         needsPushBack: outcome.needsPushBack,
         resultingUpdatedAt: outcome.updatedAt,
         resultingDeleted: true
@@ -1119,6 +1382,10 @@ export async function applyRemoteSyncRecord(
     }
 
     delete tombstones[compKey];
+    // 同步刷新 localStorage 镜像，确保 exam_locks_v1 等同步读取路径（如 retriever.ts）即时生效
+    if (lsMirrorKey) {
+      writeLsJson(lsMirrorKey, outcome.value);
+    }
     if (useDexie) {
       await db.pluginData.put({
         pluginId: COACH_PLUGIN_ID,
@@ -1134,6 +1401,229 @@ export async function applyRemoteSyncRecord(
       resultingUpdatedAt: outcome.updatedAt,
       resultingDeleted: false
     };
+  }
+
+  if (domain === 'coach_thread') {
+    if (recordId.startsWith('week:')) {
+      const weekCode = recordId.slice('week:'.length);
+      const dbKey = `${COACH_WEEK_THREAD_PREFIX}${weekCode}`;
+      const lsMap =
+        readLsJson<Record<string, PersonalAgentMessage[]>>(
+          COACH_LS_WEEK_THREAD_MSGS_KEY
+        ) ?? {};
+      const existingRow = useDexie
+        ? await db.pluginData.get([COACH_PLUGIN_ID, dbKey])
+        : undefined;
+      const existingMsgs = Array.isArray(existingRow?.value)
+        ? (existingRow.value as PersonalAgentMessage[])
+        : lsMap[weekCode] ?? null;
+      const existingUpdatedAt =
+        existingRow?.updatedAt ??
+        existingMsgs?.[existingMsgs.length - 1]?.createdAt ??
+        '';
+      const remoteObj =
+        !deleted && value && typeof value === 'object'
+          ? (value as { weekCode?: string; messages?: PersonalAgentMessage[] })
+          : null;
+      const remoteMsgs = Array.isArray(remoteObj?.messages)
+        ? remoteObj.messages
+        : null;
+
+      const localWrap =
+        preferRemoteIfFreshLocal && (!existingMsgs || existingMsgs.length === 0)
+          ? null
+          : existingMsgs
+            ? { value: existingMsgs, updatedAt: existingUpdatedAt, deleted: false }
+            : makeLocalDeletedWrap<PersonalAgentMessage[]>();
+
+      const outcome = mergePersonalAgentMessagesRecord(localWrap, {
+        value: remoteMsgs,
+        updatedAt,
+        deleted: deleted || !remoteMsgs
+      });
+
+      if (outcome.winner === 'local') {
+        return {
+          changedLocal: false,
+          needsPushBack: outcome.needsPushBack,
+          resultingFingerprint: existingMsgs
+            ? computeRecordFingerprint({ weekCode, messages: existingMsgs })
+            : undefined,
+          resultingUpdatedAt: outcome.updatedAt,
+          resultingDeleted: outcome.deleted
+        };
+      }
+
+      if (outcome.deleted || !outcome.value) {
+        if (useDexie) await db.pluginData.delete([COACH_PLUGIN_ID, dbKey]);
+        delete lsMap[weekCode];
+        writeLsJson(COACH_LS_WEEK_THREAD_MSGS_KEY, lsMap);
+        tombstones[compKey] = outcome.updatedAt;
+        return {
+          changedLocal: Boolean(existingMsgs && existingMsgs.length > 0),
+          needsPushBack: outcome.needsPushBack,
+          resultingUpdatedAt: outcome.updatedAt,
+          resultingDeleted: true
+        };
+      }
+
+      delete tombstones[compKey];
+      lsMap[weekCode] = outcome.value;
+      writeLsJson(COACH_LS_WEEK_THREAD_MSGS_KEY, lsMap);
+      if (useDexie) {
+        await db.pluginData.put({
+          pluginId: COACH_PLUGIN_ID,
+          key: dbKey,
+          value: outcome.value,
+          updatedAt: outcome.updatedAt
+        });
+      }
+      return {
+        changedLocal: true,
+        needsPushBack: outcome.needsPushBack,
+        resultingFingerprint: computeRecordFingerprint({
+          weekCode,
+          messages: outcome.value
+        }),
+        resultingUpdatedAt: outcome.updatedAt,
+        resultingDeleted: false
+      };
+    }
+
+    if (recordId === 'week_meta') {
+      const existingRow = useDexie
+        ? await db.pluginData.get([COACH_PLUGIN_ID, COACH_WEEK_THREAD_META_KEY])
+        : undefined;
+      const existingVal =
+        (existingRow?.value as CoachWeeklyThreadMeta | undefined) ??
+        readLsJson<CoachWeeklyThreadMeta>(COACH_LS_WEEK_THREAD_META_KEY);
+      const localWrap =
+        preferRemoteIfFreshLocal && (!existingVal || existingVal.messageCount === 0)
+          ? null
+          : existingVal
+            ? {
+                value: existingVal,
+                updatedAt: existingRow?.updatedAt || existingVal.updatedAt,
+                deleted: false
+              }
+            : makeLocalDeletedWrap<CoachWeeklyThreadMeta>();
+      const remoteMeta =
+        !deleted && value && typeof value === 'object'
+          ? (value as CoachWeeklyThreadMeta)
+          : null;
+      const outcome = mergeLwwRecord(localWrap, {
+        value: remoteMeta,
+        updatedAt,
+        deleted: deleted || !remoteMeta
+      });
+      if (outcome.winner === 'local') {
+        return {
+          changedLocal: false,
+          needsPushBack: outcome.needsPushBack,
+          resultingFingerprint: existingVal
+            ? computeRecordFingerprint(existingVal)
+            : undefined,
+          resultingUpdatedAt: outcome.updatedAt,
+          resultingDeleted: outcome.deleted
+        };
+      }
+      if (outcome.deleted || !outcome.value) {
+        tombstones[compKey] = outcome.updatedAt;
+        return {
+          changedLocal: Boolean(existingVal),
+          needsPushBack: outcome.needsPushBack,
+          resultingUpdatedAt: outcome.updatedAt,
+          resultingDeleted: true
+        };
+      }
+      delete tombstones[compKey];
+      writeLsJson(COACH_LS_WEEK_THREAD_META_KEY, outcome.value);
+      if (useDexie) {
+        await db.pluginData.put({
+          pluginId: COACH_PLUGIN_ID,
+          key: COACH_WEEK_THREAD_META_KEY,
+          value: outcome.value,
+          updatedAt: outcome.updatedAt
+        });
+      }
+      return {
+        changedLocal: true,
+        needsPushBack: outcome.needsPushBack,
+        resultingFingerprint: computeRecordFingerprint(outcome.value),
+        resultingUpdatedAt: outcome.updatedAt,
+        resultingDeleted: false
+      };
+    }
+
+    if (recordId === 'archived_weeks') {
+      type ArchivedEntry = {
+        meta: CoachWeeklyThreadMeta;
+        messages: PersonalAgentMessage[];
+      };
+      const existingRow = useDexie
+        ? await db.pluginData.get([COACH_PLUGIN_ID, COACH_ARCHIVED_THREADS_KEY])
+        : undefined;
+      const existingList: ArchivedEntry[] = Array.isArray(existingRow?.value)
+        ? (existingRow.value as ArchivedEntry[])
+        : readLsJson<ArchivedEntry[]>(COACH_LS_ARCHIVED_THREADS_KEY) ?? [];
+      const remoteList: ArchivedEntry[] =
+        !deleted && Array.isArray(value) ? (value as ArchivedEntry[]) : [];
+
+      const byWeek = new Map<string, ArchivedEntry>();
+      for (const item of remoteList) {
+        if (item?.meta?.weekCode) byWeek.set(item.meta.weekCode, item);
+      }
+      let localContributed = false;
+      for (const item of existingList) {
+        if (!item?.meta?.weekCode) continue;
+        const remoteItem = byWeek.get(item.meta.weekCode);
+        if (!remoteItem) {
+          byWeek.set(item.meta.weekCode, item);
+          localContributed = true;
+        } else if (
+          item.messages.length > remoteItem.messages.length ||
+          item.meta.updatedAt > remoteItem.meta.updatedAt
+        ) {
+          const mergedMsgs = mergePersonalAgentMessagesRecord(
+            { value: item.messages, updatedAt: item.meta.updatedAt, deleted: false },
+            { value: remoteItem.messages, updatedAt: remoteItem.meta.updatedAt, deleted: false }
+          );
+          byWeek.set(item.meta.weekCode, {
+            meta:
+              item.meta.updatedAt >= remoteItem.meta.updatedAt
+                ? item.meta
+                : remoteItem.meta,
+            messages: mergedMsgs.value ?? item.messages
+          });
+          localContributed = true;
+        }
+      }
+
+      const mergedList = Array.from(byWeek.values())
+        .sort((a, b) =>
+          (b.meta.archivedAt || b.meta.updatedAt).localeCompare(
+            a.meta.archivedAt || a.meta.updatedAt
+          )
+        )
+        .slice(0, 12);
+
+      writeLsJson(COACH_LS_ARCHIVED_THREADS_KEY, mergedList);
+      if (useDexie) {
+        await db.pluginData.put({
+          pluginId: COACH_PLUGIN_ID,
+          key: COACH_ARCHIVED_THREADS_KEY,
+          value: mergedList,
+          updatedAt
+        });
+      }
+      return {
+        changedLocal: true,
+        needsPushBack: localContributed,
+        resultingFingerprint: computeRecordFingerprint(mergedList),
+        resultingUpdatedAt: updatedAt,
+        resultingDeleted: false
+      };
+    }
   }
 
   if (domain === 'memory' && useDexie) {
