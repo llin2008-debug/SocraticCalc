@@ -45,6 +45,7 @@ import {
   clearPairingHashFromUrl,
   detectPairingFromLocationHash
 } from '../src/lib/sync/syncEngine.ts';
+import { applyRemoteSyncRecord as applyRemoteFromSplitModule } from '../src/lib/sync/syncApplyRemote.ts';
 import {
   applyRemoteSyncRecord,
   decomposeLocalBundleToSyncRecords,
@@ -53,6 +54,10 @@ import {
   saveUploadedAssetIds,
   syncCompositeKey
 } from '../src/lib/sync/syncRepo.ts';
+import {
+  computeRecordFingerprint as fingerprintFromSplitModule,
+  syncCompositeKey as compositeKeyFromSplitModule
+} from '../src/lib/sync/syncStorage.ts';
 import type { CoachJournalRecord, MistakeCoachMeta } from '../src/types/coach';
 import type { FlashcardItem } from '../src/types/flashcard';
 import type { PersonalAgentMessage } from '../src/types/personalAgent';
@@ -990,6 +995,28 @@ describe('Cloudflare D1 Sync API (atomic seq, pagination, blob limit, CORS, 503)
           true
         );
       }
+
+      // 6. P2-B 模块化拆分向后兼容校验：syncRepo 统一 re-export 与子模块引用完全一致
+      assert.equal(applyRemoteSyncRecord, applyRemoteFromSplitModule);
+      assert.equal(syncCompositeKey, compositeKeyFromSplitModule);
+      assert.equal(
+        fingerprintFromSplitModule({ a: 1 }),
+        fingerprintFromSplitModule({ a: 1 })
+      );
+      const threadApplyRes = await applyRemoteFromSplitModule({
+        domain: 'coach_thread',
+        recordId: 'week:W52',
+        updatedAt: '2026-12-28T21:35:00.000Z',
+        deleted: false,
+        value: { weekCode: 'W52', messages: remoteMsgs },
+        tombstones: {},
+        preferRemoteIfFreshLocal: true
+      });
+      assert.equal(threadApplyRes.changedLocal, true);
+      const lsThreads = JSON.parse(
+        store.get('socraticcalc_coach_week_thread_msgs_v1') || '{}'
+      ) as Record<string, PersonalAgentMessage[]>;
+      assert.equal(lsThreads.W52?.length, 2);
     } finally {
       (globalThis as Record<string, unknown>).window = prevWin;
       resetDexieReadyForReload();
