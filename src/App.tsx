@@ -94,6 +94,7 @@ import type {
 import type { AppearanceConfig, ThemePresetId } from './types/personalization';
 import type {
   PersonalAgentProfile,
+  PersonalAgentSyncSummary,
   StudyPlanData
 } from './types/personalAgent';
 import type { PendingStudyGuideLaunch } from './components/notebook/NotebookView';
@@ -234,6 +235,10 @@ export default function App() {
   );
   const [newSubjectOpen, setNewSubjectOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<'sync' | null>(
+    null
+  );
+  const [coachToolboxNonce, setCoachToolboxNonce] = useState(0);
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [plugins, setPlugins] = useState<DeclarativePlugin[]>([]);
@@ -276,6 +281,13 @@ export default function App() {
   // 端到端加密同步轻量状态（动态按需 import，零污染首屏主包）
   const [syncStatus, setSyncStatus] = useState<SyncStatusKind>('disabled');
   const [syncPendingCount, setSyncPendingCount] = useState(0);
+  const [syncSummary, setSyncSummary] = useState<PersonalAgentSyncSummary>({
+    enabled: false,
+    status: 'disabled',
+    isOnline: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+    pendingCount: 0,
+    lastError: null
+  });
   const [pendingPairingLink, setPendingPairingLink] = useState<{
     secret: string;
     endpointBase?: string;
@@ -283,7 +295,9 @@ export default function App() {
   const [pairingBusy, setPairingBusy] = useState(false);
   const [pairingError, setPairingError] = useState<string | null>(null);
   const syncControllerRef = useRef<{
-    syncNow: (reason?: 'manual' | 'visibility' | 'debounced' | 'online' | 'init') => Promise<unknown>;
+    syncNow: (
+      reason?: 'manual' | 'visibility' | 'debounced' | 'online' | 'init'
+    ) => Promise<PersonalAgentSyncSummary | void>;
     scheduleDebouncedPush: () => void;
     enableWithSecret: (
       rawSecret: string,
@@ -301,8 +315,31 @@ export default function App() {
 
     void import('./lib/sync/syncEngine').then((mod) => {
       if (cancelled) return;
+      const toSafeSyncSummary = (snap: {
+        enabled: boolean;
+        status: SyncStatusKind;
+        isOnline: boolean;
+        pendingCount: number;
+        lastSyncedAt?: string;
+        syncAssetsMode?: 'on_demand' | 'wifi_only' | 'off';
+        vaultIdShort?: string;
+        lastError: string | null;
+      }): PersonalAgentSyncSummary => ({
+        enabled: snap.enabled,
+        status: snap.status,
+        isOnline: snap.isOnline,
+        pendingCount: snap.pendingCount,
+        lastSyncedAt: snap.lastSyncedAt,
+        syncAssetsMode: snap.syncAssetsMode,
+        vaultIdShort: snap.vaultIdShort,
+        lastError: snap.lastError
+      });
+
       syncControllerRef.current = {
-        syncNow: (reason) => mod.syncEngine.syncNow(reason),
+        syncNow: async (reason) => {
+          const snap = await mod.syncEngine.syncNow(reason);
+          return toSafeSyncSummary(snap);
+        },
         scheduleDebouncedPush: () => mod.syncEngine.scheduleDebouncedPush(),
         enableWithSecret: (secret, opts) =>
           mod.syncEngine.enableWithSecret(secret, opts),
@@ -313,6 +350,7 @@ export default function App() {
         if (cancelled) return;
         setSyncStatus(snap.status);
         setSyncPendingCount(snap.pendingCount);
+        setSyncSummary(toSafeSyncSummary(snap));
       });
 
       unsubApplied = mod.syncEngine.onRemoteDataApplied(() => {
@@ -1038,7 +1076,8 @@ export default function App() {
     activeGem,
     dueFlashcardCount,
     pendingMistakeCount,
-    demoMode
+    demoMode,
+    syncSummary
   });
   agentBridgeStateRef.current = {
     sessions,
@@ -1050,7 +1089,8 @@ export default function App() {
     activeGem,
     dueFlashcardCount,
     pendingMistakeCount,
-    demoMode
+    demoMode,
+    syncSummary
   };
 
   const personalAgentBridge = useMemo<PersonalAgentHostBridge>(
@@ -1082,7 +1122,39 @@ export default function App() {
           archivedSessionCount: s.sessions.filter((x) => x.archived).length,
           dueFlashcardCount: s.dueFlashcardCount,
           pendingMistakeCount: s.pendingMistakeCount,
-          demoMode: s.demoMode
+          demoMode: s.demoMode,
+          syncSummary: s.syncSummary
+        };
+      },
+      getSyncSummary: () => agentBridgeStateRef.current.syncSummary,
+      onOpenModal: (modal) => {
+        setMobileSidebarOpen(false);
+        if (modal === 'settings_sync') {
+          setSettingsFocusSection('sync');
+          setSettingsOpen(true);
+          return;
+        }
+        if (modal === 'coach_toolbox') {
+          setActiveTab('agent');
+          setRequestedAgentTrack({ track: 'coach', nonce: Date.now() });
+          setCoachToolboxNonce((prev) => prev + 1);
+        }
+      },
+      onTriggerSyncNow: async () => {
+        if (syncControllerRef.current) {
+          return await syncControllerRef.current.syncNow('manual');
+        }
+        const mod = await import('./lib/sync/syncEngine');
+        const snap = await mod.syncEngine.syncNow('manual');
+        return {
+          enabled: snap.enabled,
+          status: snap.status,
+          isOnline: snap.isOnline,
+          pendingCount: snap.pendingCount,
+          lastSyncedAt: snap.lastSyncedAt,
+          syncAssetsMode: snap.syncAssetsMode,
+          vaultIdShort: snap.vaultIdShort,
+          lastError: snap.lastError
         };
       },
       onNavigateTab: (tab) => {
@@ -1154,6 +1226,7 @@ export default function App() {
   const handleCloseTopOverlay = useCallback(() => {
     if (settingsOpen) {
       setSettingsOpen(false);
+      setSettingsFocusSection(null);
     } else if (newSubjectOpen) {
       setNewSubjectOpen(false);
     } else if (personalizationOpen) {
@@ -1294,7 +1367,15 @@ export default function App() {
               personalAgentHasAlert={personalAgentHasAlert}
               syncStatus={syncStatus}
               syncPendingCount={syncPendingCount}
+              syncLastSyncedAt={syncSummary.lastSyncedAt}
+              syncLastError={syncSummary.lastError}
+              syncIsOnline={syncSummary.isOnline}
               onTriggerSyncNow={handleTriggerSyncNow}
+              onOpenSyncSettings={() => {
+                setMobileSidebarOpen(false);
+                setSettingsFocusSection('sync');
+                setSettingsOpen(true);
+              }}
               onToggleCollapse={handleToggleSidebarCollapse}
               onCloseDrawer={() => setMobileSidebarOpen(false)}
               onSelectTab={(tab) => {
@@ -1348,7 +1429,14 @@ export default function App() {
           personalAgentHasAlert={personalAgentHasAlert}
           syncStatus={syncStatus}
           syncPendingCount={syncPendingCount}
+          syncLastSyncedAt={syncSummary.lastSyncedAt}
+          syncLastError={syncSummary.lastError}
+          syncIsOnline={syncSummary.isOnline}
           onTriggerSyncNow={handleTriggerSyncNow}
+          onOpenSyncSettings={() => {
+            setSettingsFocusSection('sync');
+            setSettingsOpen(true);
+          }}
           onToggleCollapse={handleToggleSidebarCollapse}
           onSelectTab={(tab) => setActiveTab(tab)}
           onCreateSession={() => handleCreateSession()}
@@ -1470,6 +1558,7 @@ export default function App() {
                 onConsumePendingDraft={handleConsumePendingAgentDraft}
                 requestedTrack={requestedAgentTrack}
                 onConsumeRequestedTrack={() => setRequestedAgentTrack(null)}
+                openToolboxNonce={coachToolboxNonce}
                 onToggleExpanded={() => {
                   const targetTab =
                     lastNonAgentTabRef.current === 'agent'
@@ -1750,6 +1839,7 @@ export default function App() {
                 onConsumePendingDraft={handleConsumePendingAgentDraft}
                 requestedTrack={requestedAgentTrack}
                 onConsumeRequestedTrack={() => setRequestedAgentTrack(null)}
+                openToolboxNonce={coachToolboxNonce}
                 onToggleExpanded={() => {
                   setPersonalAgentDrawerOpen(false);
                   setActiveTab('agent');
@@ -1800,9 +1890,13 @@ export default function App() {
             settings={settings}
             searchConfig={searchConfig}
             storageRevision={combinedAuxRevision}
+            initialFocusSection={settingsFocusSection}
             onChange={setSettings}
             onChangeSearchConfig={setSearchConfig}
-            onClose={() => setSettingsOpen(false)}
+            onClose={() => {
+              setSettingsOpen(false);
+              setSettingsFocusSection(null);
+            }}
             onDataRestored={(restoredSettings) => {
               setSettings(restoredSettings);
               setSubjects(loadSubjects());

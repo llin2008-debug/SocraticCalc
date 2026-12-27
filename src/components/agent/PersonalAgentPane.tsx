@@ -107,9 +107,22 @@ export interface PersonalAgentPaneProps {
   /** 可选指定默认打开轨道：general=日常管家；coach=本周教练 Wxx */
   requestedTrack?: { track: 'general' | 'coach'; nonce: number } | null;
   onConsumeRequestedTrack?: () => void;
+  /** 外部（如 navigate_and_theme openModal="coach_toolbox"）触发打开 3-Tab 教练工具箱 */
+  openToolboxNonce?: number;
   onToggleExpanded: () => void;
   onClose: () => void;
 }
+
+const EVENING_QUICK_TAGS: ReadonlyArray<{
+  id: string;
+  label: string;
+  appendText: string;
+}> = [
+  { id: 'on_track', label: '按计划完成', appendText: '状态：整体按计划完成，无大卡顿。' },
+  { id: 'stuck', label: '卡在某题', appendText: '卡点：有一题卡住没独立推进，具体在【可补充题号/步骤】。' },
+  { id: 'tight', label: '时间不够', appendText: '状态：今日课业偏满时间不够，尾段未完成。' },
+  { id: 'fallback', label: '明天切保底', appendText: '说明：明天满课/高压，建议切入高压保底模式。' }
+];
 
 const QUICK_STARTERS: ReadonlyArray<{ label: string; prompt: string }> = [
   {
@@ -206,6 +219,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   onConsumePendingDraft,
   requestedTrack,
   onConsumeRequestedTrack,
+  openToolboxNonce = 0,
   onToggleExpanded,
   onClose
 }) => {
@@ -297,10 +311,19 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     handleStepCourseCursor,
     handleRecordCoachReviewOutcome,
     handleSubmitCoachDiagnostics,
+    handleQuickAddDiagnosticMistake,
     handleExportCoachScheduleIcs,
     handleTriggerWeeklyRollover,
     buildTodayEveningReportDraft
   } = coach;
+
+  useEffect(() => {
+    if (!open || !openToolboxNonce) return;
+    setActiveTrack('coach');
+    setViewingArchiveWeek(null);
+    setSettingsOpen(false);
+    setImportModalOpen(true);
+  }, [open, openToolboxNonce, setViewingArchiveWeek]);
 
   const displayedMessages = useMemo(() => {
     if (activeTrack === 'general') return messages;
@@ -1502,6 +1525,11 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                                         getMessageDateKey(msg.createdAt)
                                       )
                               }
+                              onAddToMistakeReview={
+                                viewingArchiveWeek
+                                  ? undefined
+                                  : handleQuickAddDiagnosticMistake
+                              }
                             />
                           ) : (
                             <MathMarkdown
@@ -1715,6 +1743,43 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                 }
               }}
             />
+
+            {activeTrack === 'coach' &&
+              !viewingArchiveWeek &&
+              !todayJournal?.actual.submitted && (
+                <div
+                  data-coach-evening-quick-tags="true"
+                  className="mb-1.5 flex flex-wrap items-center gap-1.5"
+                >
+                  <span className="text-[10px] font-medium text-muted">
+                    晚间快捷：
+                  </span>
+                  {EVENING_QUICK_TAGS.map((tag) => (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      data-coach-quick-tag={tag.id}
+                      onClick={() => {
+                        setInputText((prev) => {
+                          const base = prev.trim()
+                            ? prev.trimEnd()
+                            : buildTodayEveningReportDraft().trimEnd();
+                          if (base.includes(tag.appendText)) return base;
+                          return `${base}\n- ${tag.appendText}`;
+                        });
+                        window.requestAnimationFrame(() => {
+                          focusElementIfDesktop(inputRef.current, {
+                            preventScroll: true
+                          });
+                        });
+                      }}
+                      className="rounded-full border border-ink/12 bg-surface/65 px-2.5 py-0.5 text-[11px] font-medium text-muted transition-colors hover:border-accent/35 hover:bg-accent-soft hover:text-accent"
+                    >
+                      {tag.label}
+                    </button>
+                  ))}
+                </div>
+              )}
 
             <div className="sc-composer-elevated flex items-end gap-2 rounded-2xl border border-border bg-canvas px-2.5 py-2 focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/10">
               <button

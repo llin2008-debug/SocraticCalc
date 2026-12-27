@@ -1842,7 +1842,7 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
     resetDexieReadyForReload();
 
     try {
-      assert.equal(PERSONAL_AGENT_TOOLS.length, 10);
+      assert.equal(PERSONAL_AGENT_TOOLS.length, 12);
 
       let mutatedCount = 0;
       let pluginsMutatedCount = 0;
@@ -2143,12 +2143,14 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
         pageContext: bridge.getPageContext(),
         studyPlan: { deadlines: [], todos: [], updatedAt: '' }
       });
-      assert.match(prompt, /10 个受控工具/);
+      assert.match(prompt, /12 个受控工具/);
       assert.match(prompt, /read_messages/);
       assert.match(prompt, /read_study_guide/);
       assert.match(prompt, /manage_rag_docs/);
       assert.match(prompt, /manage_subjects_and_gems/);
       assert.match(prompt, /export_data/);
+      assert.match(prompt, /manage_coach_workspace/);
+      assert.match(prompt, /verify_math_numerically/);
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
       (globalThis as { document?: unknown }).document = prevDocument;
@@ -2247,8 +2249,8 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
       assert.ok(parsedCtx.currentDateTime?.weekdayLabel);
       assert.ok(parsedCtx.currentDateTime?.periodLabel);
 
-      // Tool count remains strictly 10
-      assert.equal(PERSONAL_AGENT_TOOLS.length, 10);
+      // Tool count remains strictly 12
+      assert.equal(PERSONAL_AGENT_TOOLS.length, 12);
 
       // 2. Flashcard SM-2 review + undo, and flashcard edit + undo
       const [card] = await createFlashcards([
@@ -2615,7 +2617,7 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
     clearAttachmentFullTextStash();
 
     try {
-      assert.equal(PERSONAL_AGENT_TOOLS.length, 10);
+      assert.equal(PERSONAL_AGENT_TOOLS.length, 12);
 
       const bridge: PersonalAgentHostBridge = {
         getSessions: () => [],
@@ -2939,7 +2941,7 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
         );
       }) as typeof fetch;
 
-      assert.equal(PERSONAL_AGENT_TOOLS.length, 10);
+      assert.equal(PERSONAL_AGENT_TOOLS.length, 12);
       const bridge: PersonalAgentHostBridge = {
         getSessions: () => [],
         getSubjects: () => [],

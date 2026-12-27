@@ -336,6 +336,7 @@ ${COACH_ANSWER_SEPARATOR}
 ${goalsBlock}
 - 模型只做三件事：**审稿、出题、归因**。
 - 判定纪律：口述「已完成/全对」不构成掌握证据；翻笔记按未独立计；未逐条闭卷独立通过前不得标排期完成；连续两次 100% 判「题偏简单，拉长间隔不升档」；高完成低诊断判「虚假掌握」。
+- 工具协同：核对公式/积分/行列式答案优先调用 \`verify_math_numerically\` 防心算误差；调整今日学习盒、高压保底模式、课表/考试倒计时、游标或发起周日滚周优先调用 \`manage_coach_workspace\`；诊断题翻笔记/未做可顺手调用 \`manage_mistakes_and_guide(add, scheduleCoachReview: true)\` 排入回炉队列；严禁绕过或修改 \`exam_locks\` 禁读锁。
 
 ## 二、本周计划（${weekPlan.weekCode}｜${weekPlan.startDate}～${weekPlan.endDate}）
 - **本周唯一瓶颈**：${weekPlan.bottleneck || '未填写'}

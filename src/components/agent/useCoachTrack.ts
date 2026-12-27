@@ -29,12 +29,13 @@ import {
   saveCoachJournal,
   saveCoachState,
   saveCoachWeekThreadMessages,
+  scheduleMistakeForCoachReview,
   upsertMistakeCoachMetas,
   type ArchivedCoachWeekThread
 } from '../../lib/coach/coachRepo';
 import { getActiveExamLocks } from '../../lib/coach/examLockGuard';
 import { addDaysToDateKey } from '../../lib/db/studyPlanRepo';
-import { loadMistakesWithSync } from '../../services/mistakeStorage';
+import { addMistake, loadMistakesWithSync } from '../../services/mistakeStorage';
 import type {
   CoachAttemptMode,
   CoachDiagnosticActual,
@@ -148,6 +149,7 @@ export function useCoachTrack({
     setCoachMessages(weekMsgs);
     setArchivedCoachWeeks(archived);
     setActiveLockCount(getActiveExamLocks(locks, todayKey).length);
+    setHighPressureMode(Boolean(journal.actual.highPressureFallback));
     setDueReviewItems(
       dueMetas.map((meta) => ({ meta, mistake: mistakeMap.get(meta.mistakeId) }))
     );
@@ -355,6 +357,59 @@ export function useCoachTrack({
     return res;
   }, [refreshCoachData, todayKey]);
 
+  const handleQuickAddDiagnosticMistake = useCallback(
+    async (payload: {
+      topic: string;
+      question: string;
+      wrongAttempt?: string;
+      correctIdea: string;
+      subject: 'calculus' | 'linalg';
+    }): Promise<{ code: string; dueDate: string } | null> => {
+      const added = addMistake({
+        subject: payload.subject,
+        topic: payload.topic.slice(0, 48),
+        question: payload.question,
+        wrongAttempt: payload.wrongAttempt,
+        correctIdea: payload.correctIdea,
+        tags: ['闭卷诊断卡', '待回炉'],
+        source: 'manual',
+        sessionTitle: `教练诊断卡 · ${todayKey}`
+      });
+      const meta = await scheduleMistakeForCoachReview({
+        mistakeId: added.item.id,
+        title: added.item.topic,
+        subjectId: payload.subject,
+        errType: '步骤',
+        source: '闭卷诊断卡',
+        todayKey
+      });
+      bridgeRef.current.onDataMutated();
+      await refreshCoachData();
+      return { code: meta.code, dueDate: meta.dueDate };
+    },
+    [refreshCoachData, todayKey]
+  );
+
+  const handleToggleHighPressureMode = useCallback(
+    (enabled: boolean) => {
+      setHighPressureMode(enabled);
+      const journal = todayJournalRef.current;
+      if (!journal) return;
+      void saveCoachJournal({
+        ...journal,
+        actual: {
+          ...journal.actual,
+          highPressureFallback: enabled,
+          updatedAt: new Date().toISOString()
+        }
+      }).then(() => {
+        bridgeRef.current.onDataMutated();
+        void refreshCoachData();
+      });
+    },
+    [refreshCoachData]
+  );
+
   const buildTodayEveningReportDraft = useCallback(() => {
     return buildEveningReportDraft({
       todayKey,
@@ -378,7 +433,7 @@ export function useCoachTrack({
     dueReviewItems,
     activeLockCount,
     highPressureMode,
-    setHighPressureMode,
+    setHighPressureMode: handleToggleHighPressureMode,
     refreshCoachData,
     getLatestCoachMessages,
     ensureActiveWeekMeta,
@@ -387,6 +442,7 @@ export function useCoachTrack({
     handleStepCourseCursor,
     handleRecordCoachReviewOutcome,
     handleSubmitCoachDiagnostics,
+    handleQuickAddDiagnosticMistake,
     handleExportCoachScheduleIcs,
     handleTriggerWeeklyRollover,
     buildTodayEveningReportDraft

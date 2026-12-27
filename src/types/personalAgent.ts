@@ -2,6 +2,11 @@
  * 个人学习管家 Agent 独立类型定义（不改动任何共享冻结契约与 Dexie SCHEMA_VERSION）
  */
 
+import type {
+  CoachJournalRecord,
+  CoachScheduleConfig,
+  CoachState
+} from './coach';
 import type { FlashcardItem } from './flashcard';
 import type { MistakeItem, StudyGuideSize } from './mistake';
 import type { SubjectType } from './rag';
@@ -81,6 +86,28 @@ export interface StudyPlanData {
   updatedAt: string;
 }
 
+export interface PersonalAgentSyncSummary {
+  enabled: boolean;
+  status: 'disabled' | 'idle' | 'syncing' | 'offline_queued' | 'error';
+  isOnline: boolean;
+  pendingCount: number;
+  lastSyncedAt?: string;
+  syncAssetsMode?: 'on_demand' | 'wifi_only' | 'off';
+  vaultIdShort?: string;
+  lastError?: string | null;
+}
+
+export interface PersonalAgentCoachSummary {
+  weekCode: string;
+  highPressureMode: boolean;
+  boxesDone: number;
+  boxesTotal: number;
+  eveningReported: boolean;
+  dueReviewCount: number;
+  nearestExamTitle?: string;
+  nearestExamDaysLeft?: number;
+}
+
 /** L0：每轮自动注入的只读应用上下文快照（绝不含任何 API Key） */
 export interface PersonalAgentPageContext {
   activeTab: StudyTodoLinkedTab;
@@ -94,6 +121,10 @@ export interface PersonalAgentPageContext {
   dueFlashcardCount: number;
   pendingMistakeCount: number;
   demoMode: boolean;
+  /** 可选脱敏跨端同步状态摘要（绝不含口令或 Token） */
+  syncSummary?: PersonalAgentSyncSummary;
+  /** 可选每日教练轻量状态摘要 */
+  coachSummary?: PersonalAgentCoachSummary;
 }
 
 /** L2 温和操控的一键撤销快照 */
@@ -186,6 +217,18 @@ export type PersonalAgentUndoAction =
       label: string;
       pluginId: string;
       prevEnabled: boolean;
+    }
+  | {
+      kind: 'restore_coach_journal';
+      label: string;
+      previousJournal: CoachJournalRecord;
+    }
+  | {
+      kind: 'restore_coach_state_and_schedule';
+      label: string;
+      previousState?: CoachState;
+      previousSchedule?: CoachScheduleConfig;
+      refreshDate?: string;
     };
 
 /** L3 高危/重操作：强制弹出确认执行卡片，用户点头后才执行 */
@@ -237,6 +280,13 @@ export type PersonalAgentConfirmAction =
       summary: string;
       size: StudyGuideSize;
       subjectFilter?: 'all' | SubjectType;
+    }
+  | {
+      kind: 'rollover_coach_week';
+      summary: string;
+      weekCode: string;
+      nextBottleneck?: string;
+      nextCuts?: string[];
     };
 
 export interface PersonalAgentToolEvent {

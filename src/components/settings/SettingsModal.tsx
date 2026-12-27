@@ -65,6 +65,7 @@ export interface SettingsModalProps {
   settings: AppSettings;
   searchConfig?: SearchAndAgentConfig;
   storageRevision?: number;
+  initialFocusSection?: 'sync' | null;
   onChange: (next: AppSettings) => void;
   onChangeSearchConfig?: (next: SearchAndAgentConfig) => void;
   onClose: () => void;
@@ -76,6 +77,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   searchConfig = DEFAULT_SEARCH_CONFIG,
   storageRevision = 0,
+  initialFocusSection = null,
   onChange,
   onChangeSearchConfig,
   onClose,
@@ -125,6 +127,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settingsRef.current = settings;
   const probeAbortRef = useRef<AbortController | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const syncSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open || initialFocusSection !== 'sync') return;
+    const timer = window.setTimeout(() => {
+      syncSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center'
+      });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [open, initialFocusSection]);
 
   // 弹窗打开或关闭时的生命周期重置与资源回收
   useEffect(() => {
@@ -971,7 +985,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* 区块 3.5：跨端端到端加密同步（Cloudflare D1 / 本地 Mock） */}
-          <CloudSyncSection />
+          <div
+            ref={syncSectionRef}
+            data-settings-sync-anchor="true"
+            className={
+              initialFocusSection === 'sync'
+                ? 'rounded-2xl ring-2 ring-accent/45 ring-offset-2 ring-offset-canvas transition-shadow'
+                : undefined
+            }
+          >
+            <CloudSyncSection />
+          </div>
 
           {/* 区块 4：本地 IndexedDB 全量备份与恢复（强制排除 apiKey） */}
           <section className="rounded-2xl border border-ink/10 bg-canvas p-4 shadow-sm">

@@ -1,7 +1,7 @@
 /**
- * 个人学习管家 Agent 的 10 个受控工具（覆盖 L1 只读 / L2 温和操控+一键撤销 / L3 高危确认卡或完全权限自动执行）
- * - 直接复用既有错题、学案、RAG 真题库、抽认卡、长期记忆、自定义学科、插件/Gem、备份导出、主题与会话接口
- * - 绝对安全红线：绝不暴露原始 localStorage 读写，绝不接触、不返回、不修改任何 API Key
+ * 个人学习管家 Agent 的 12 个受控工具（覆盖 L1 只读 / L2 温和操控+一键撤销 / L3 高危确认卡或完全权限自动执行）
+ * - 直接复用既有错题、学案、RAG 真题库、抽认卡、长期记忆、自定义学科、插件/Gem、备份导出、每日教练、数学验算、同步与会话接口
+ * - 绝对安全红线：绝不暴露原始 localStorage 读写，绝不接触、不返回、不修改任何 API Key 或 Sync Secret，绝不代为解锁 exam_locks
  */
 
 import type { ChatSession } from '../../components/chat/chatStorage';
@@ -21,6 +21,7 @@ import type {
   DeadlinePriority,
   PersonalAgentConfirmAction,
   PersonalAgentPageContext,
+  PersonalAgentSyncSummary,
   PersonalAgentToolEvent,
   PersonalAgentUndoAction,
   StudyDeadlineItem,
@@ -87,23 +88,30 @@ import {
 } from '../subjects/subjectStorage';
 import { BUILTIN_THEME_PRESETS } from '../theme/appearanceStorage';
 import { getAttachmentFullText } from './attachmentParser';
-import { buildStudyPlanIcs } from './icsUtils';
+import { buildCoachScheduleIcs, buildStudyPlanIcs } from './icsUtils';
+import { verifyMathNumerically, type VerifyMathInput } from './mathVerifier';
 import {
   applyMistakeReviewOutcome,
   computeWeeklyAuditSummary
 } from '../coach/coachAuditEngine';
 import {
+  archiveCurrentCoachWeekAndRollover,
   ensureCoachJournalForDate,
   listCoachJournals,
   listMistakeCoachMetas,
   loadCoachExamLocks,
   loadCoachSchedule,
   loadCoachState,
+  loadCoachWeaknesses,
   loadCoachWeekPlan,
+  refreshAndSaveCoachJournal,
   saveCoachJournal,
+  saveCoachSchedule,
   saveCoachState,
+  scheduleMistakeForCoachReview,
   upsertMistakeCoachMetas
 } from '../coach/coachRepo';
+import { buildSeuCompatibleMarkdownSnapshot } from '../coach/seuImporter';
 import {
   filterMistakesWithExamLocks,
   filterStudyGuidesWithExamLocks,
@@ -114,7 +122,13 @@ import {
   isSessionLockedByExamLocks,
   sanitizeSessionMessagesWithExamLocks
 } from '../coach/examLockGuard';
-import type { CoachAttemptMode } from '../../types/coach';
+import type {
+  CoachAttemptMode,
+  CoachBoxKind,
+  CoachErrorCategory,
+  CoachSlotTemplate,
+  CoachWeekday
+} from '../../types/coach';
 
 export interface PersonalAgentHostBridge {
   getSessions: () => ChatSession[];
@@ -140,6 +154,14 @@ export interface PersonalAgentHostBridge {
   }) => void;
   onDataMutated: () => void;
   onPluginsMutated?: () => void;
+  /** 可选：读取脱敏后的跨端同步状态摘要（绝不含口令或 Token） */
+  getSyncSummary?: () => PersonalAgentSyncSummary | undefined;
+  /** 可选：直达关键功能弹窗（设置页跨端同步配对区 / 教练 3-Tab 工具箱） */
+  onOpenModal?: (modal: 'settings_sync' | 'coach_toolbox') => void;
+  /** 可选：触发一次端到端加密云同步并返回脱敏状态摘要 */
+  onTriggerSyncNow?: () => Promise<PersonalAgentSyncSummary | void> | void;
+  /** 可选：同步更新教练轨高压保底模式开关态 */
+  onSetCoachHighPressure?: (enabled: boolean) => void;
 }
 
 export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
@@ -148,7 +170,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'get_app_context',
       description:
-        'L1 只读：一次性读取全局会话列表（含 ID、标题、学科、归档状态）、DDL 倒计时、今日待办、到期抽认卡与待复习错题概览、可用主题与导师 Gem。',
+        'L1 只读：一次性读取全局会话列表（含 ID、标题、学科、归档状态）、DDL 倒计时、今日待办、每日教练今日盒子与考试倒计时、脱敏跨端同步状态（不含口令）、到期抽认卡与待复习错题概览、可用主题与导师 Gem。',
       parameters: {
         type: 'object',
         properties: {
@@ -338,6 +360,21 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
               sessionTitle: { type: 'string' }
             }
           },
+          scheduleCoachReview: {
+            type: 'boolean',
+            description:
+              '仅 add 使用：设为 true 时同步生成教练回炉元数据（E0xx）并自动排入下一个未满每日上限的 8 分钟回炉日'
+          },
+          errType: {
+            type: 'string',
+            enum: ['概念', '步骤', '粗心', '审题', '未分类'],
+            description: '仅 add 且 scheduleCoachReview=true 使用：错因分类'
+          },
+          dueDate: {
+            type: 'string',
+            description:
+              '仅 add 且 scheduleCoachReview=true 使用：可选指定回炉到期日 YYYY-MM-DD（省略则自动寻找下一个未满上限的回炉日）'
+          },
           mastered: { type: 'boolean' },
           guideId: {
             type: 'string',
@@ -459,7 +496,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'navigate_and_theme',
       description:
-        'L2 页面导航与外观切换（支持一键撤销）：跳转到指定功能模块、切换 4 套预设主题（parchment-light / parchment-dark / crisp-light / crisp-dark）或切换默认导师 Gem。',
+        'L2 页面导航、外观切换、打开关键弹窗与触发跨端同步（外观切换支持一键撤销）：跳转到指定功能模块、切换 4 套预设主题、切换默认导师 Gem、打开设置页同步配对区(openModal="settings_sync")或教练 3-Tab 工具箱(openModal="coach_toolbox")，或立刻触发端到端加密跨端同步(triggerSyncNow=true)。',
       parameters: {
         type: 'object',
         properties: {
@@ -471,7 +508,17 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
             type: 'string',
             enum: ['parchment-light', 'parchment-dark', 'crisp-light', 'crisp-dark']
           },
-          gemId: { type: 'string', description: '导师 Gem ID 或名称关键词' }
+          gemId: { type: 'string', description: '导师 Gem ID 或名称关键词' },
+          openModal: {
+            type: 'string',
+            enum: ['settings_sync', 'coach_toolbox'],
+            description:
+              '可选直达弹窗：settings_sync 打开设置页并滚动聚焦到跨端同步/扫码配对区；coach_toolbox 打开教练 3-Tab 工具箱（排课/禁读锁/SEU 迁入）'
+          },
+          triggerSyncNow: {
+            type: 'boolean',
+            description: '可选：设为 true 立即执行一次 E2EE 跨端加密同步'
+          }
         }
       }
     }
@@ -620,7 +667,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'export_data',
       description:
-        'L2 安全导出数据：一键导出脱敏全量备份 JSON（full_backup，自动剥离全部 API Key）、导出指定会话为 Markdown（session_markdown）、导出抽认卡组为 Markdown（flashcards_markdown）、导出历史学案为离线可打印 HTML（study_guide_html）、导出历史学案为 Markdown（study_guide_markdown）或将 DDL 与复习计划导出为标准 .ics 日历文件（study_plan_ics，可导入手机系统日历）。注：导入恢复涉及文件选择器与覆盖风险，请引导用户在设置页手动操作。',
+        'L2 安全导出数据：一键导出脱敏全量备份 JSON（full_backup，自动剥离全部 API Key）、导出指定会话为 Markdown（session_markdown）、导出抽认卡组为 Markdown（flashcards_markdown）、导出历史学案为离线可打印 HTML（study_guide_html）、导出历史学案为 Markdown（study_guide_markdown）、导出 DDL 与待办日历（study_plan_ics）、导出带精确时间段与提前闹钟的每日教练学习盒日历（coach_schedule_ics），或导出 D:\\seu 兼容 Markdown 快照包（seu_snapshot）。注：导入恢复涉及文件选择器与覆盖风险，请引导用户在设置页或教练工具箱手动操作。',
       parameters: {
         type: 'object',
         properties: {
@@ -632,7 +679,9 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
               'flashcards_markdown',
               'study_guide_html',
               'study_guide_markdown',
-              'study_plan_ics'
+              'study_plan_ics',
+              'coach_schedule_ics',
+              'seu_snapshot'
             ]
           },
           sessionId: { type: 'string', description: 'session_markdown 目标会话 ID' },
@@ -644,6 +693,197 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
           }
         },
         required: ['target']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'manage_coach_workspace',
+      description:
+        'L1/L2/L3 每日学习教练专职工作台工具：查询今日学习盒/游标/弱点/考试倒计时(get_coach_status，L1)、勾选或取消今日学习盒完成状态(toggle_box_done，L2 可撤销，白天勾盒不提前标记晚间已提交)、切换高压日保底模式并刷新今日盒(set_high_pressure_mode，L2 可撤销)、新增或更新考试倒计时与周课表/单日例外排期并重算今日盒(upsert_schedule_or_exam，L2 可撤销)、更新课程进度游标(update_course_cursor，L2 可撤销)、提交当日学习实际(log_coach_actual，L2 可撤销)、核算本周三率审计(compute_weekly_audit，L1)、周日审计后封存本周并滚入下周(rollover_week，L3 高危需确认)。安全红线：严禁修改或解除考前禁读锁 exam_locks（如需改锁请用 navigate_and_theme 打开 coach_toolbox 由用户手动操作）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: [
+              'get_coach_status',
+              'toggle_box_done',
+              'set_high_pressure_mode',
+              'upsert_schedule_or_exam',
+              'update_course_cursor',
+              'log_coach_actual',
+              'compute_weekly_audit',
+              'rollover_week'
+            ]
+          },
+          date: {
+            type: 'string',
+            description: '目标日期 YYYY-MM-DD（默认今天）'
+          },
+          boxId: {
+            type: 'string',
+            description: '仅 toggle_box_done 使用：目标学习盒 ID'
+          },
+          boxIndex: {
+            type: 'number',
+            description: '仅 toggle_box_done 使用：1-based 学习盒序号（如 1 表示第 1 个学习盒）'
+          },
+          titleQuery: {
+            type: 'string',
+            description: '仅 toggle_box_done 使用：按学习盒标题或学科关键词匹配'
+          },
+          done: {
+            type: 'boolean',
+            description: '仅 toggle_box_done 使用：目标状态（省略则取反）'
+          },
+          enabled: {
+            type: 'boolean',
+            description: '仅 set_high_pressure_mode 使用：true 开启高压保底模式，false 退出'
+          },
+          exam: {
+            type: 'object',
+            description: '仅 upsert_schedule_or_exam 使用：新增或按标题/ID 更新考试倒计时',
+            properties: {
+              id: { type: 'string' },
+              title: { type: 'string' },
+              date: { type: 'string', description: 'YYYY-MM-DD' },
+              subjectId: { type: 'string' },
+              timeRange: { type: 'string', description: '如 14:00-16:00' },
+              location: { type: 'string' },
+              scope: { type: 'string' }
+            }
+          },
+          weekday: {
+            type: 'number',
+            description: '仅 upsert_schedule_or_exam 使用：周几（0=周一 ... 6=周日）'
+          },
+          slot: {
+            type: 'object',
+            description: '仅 upsert_schedule_or_exam 使用：向对应周几追加/替换的一个学习盒模板',
+            properties: {
+              start: { type: 'string', description: 'HH:MM' },
+              end: { type: 'string', description: 'HH:MM' },
+              kind: {
+                type: 'string',
+                enum: ['advance', 'output', 'review', 'debrief', 'revision', 'pre_exam', 'mock_exam']
+              },
+              subjectId: { type: 'string' },
+              theme: { type: 'string' },
+              loc: { type: 'string' }
+            }
+          },
+          dateOverride: {
+            type: 'object',
+            description: '仅 upsert_schedule_or_exam 使用：设置某一天的单日例外排期（slots 为空数组表示当天休整/考试不排盒）',
+            properties: {
+              date: { type: 'string', description: 'YYYY-MM-DD' },
+              slots: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    start: { type: 'string' },
+                    end: { type: 'string' },
+                    kind: {
+                      type: 'string',
+                      enum: ['advance', 'output', 'review', 'debrief', 'revision', 'pre_exam', 'mock_exam']
+                    },
+                    subjectId: { type: 'string' },
+                    theme: { type: 'string' },
+                    loc: { type: 'string' }
+                  }
+                }
+              }
+            }
+          },
+          courseId: {
+            type: 'string',
+            description: '仅 update_course_cursor 使用：课程 ID（calculus / linalg / clang 等）'
+          },
+          ch: { type: 'string', description: '仅 update_course_cursor 使用：当前章节' },
+          cursor: { type: 'number', description: '仅 update_course_cursor 使用：当前习题游标' },
+          focus: { type: 'string', description: '仅 update_course_cursor 使用：聚焦重点' },
+          backlog: { type: 'boolean', description: '仅 update_course_cursor 使用：是否为补覆盖阶段' },
+          stuckPoint: { type: 'string', description: '仅 log_coach_actual 使用：当日卡点' },
+          highPressureFallback: {
+            type: 'boolean',
+            description: '仅 log_coach_actual 使用：是否为高压日保底模式'
+          },
+          nextBottleneck: {
+            type: 'string',
+            description: '仅 rollover_week 使用：下周主瓶颈'
+          },
+          nextCuts: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '仅 rollover_week 使用：下周要砍掉的支线任务列表'
+          }
+        },
+        required: ['action']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'verify_math_numerically',
+      description:
+        'L1 零依赖确定性数学数值验算器（纯 AST 安全解析，无 eval）：支持等价性(equivalence)、求导(derivative)、不定积分(indefinite_integral)、定积分(definite_integral)、方程根(equation_root)、2×2/3×3 行列式(matrix_det)。用于教练批改诊断题、核对回炉口头答案或日常公式抽点验算，杜绝大模型心算出错。',
+      parameters: {
+        type: 'object',
+        properties: {
+          mode: {
+            type: 'string',
+            enum: [
+              'equivalence',
+              'derivative',
+              'indefinite_integral',
+              'definite_integral',
+              'equation_root',
+              'matrix_det'
+            ],
+            description: '验算模式'
+          },
+          variable: {
+            type: 'string',
+            description: '自变量名，默认 x'
+          },
+          exprA: { type: 'string', description: 'equivalence 表达式 A' },
+          exprB: { type: 'string', description: 'equivalence 表达式 B' },
+          expr: { type: 'string', description: 'derivative 原函数 f(x)' },
+          expected: { type: 'string', description: 'derivative 期望导数 f\'(x)' },
+          integrand: { type: 'string', description: '被积函数（如 "sin(x)^3"）' },
+          antiderivative: { type: 'string', description: '不定积分候选原函数（自动兼容 + C）' },
+          lhs: { type: 'string', description: 'equation_root 方程左侧表达式' },
+          rhs: { type: 'string', description: 'equation_root 方程右侧表达式（默认 "0"）' },
+          expectedValue: {
+            type: ['number', 'string'],
+            description: '期望数值或常量表达式（definite_integral / matrix_det 使用，如 "2/3"、"pi/4"）'
+          },
+          lower: {
+            type: ['number', 'string'],
+            description: '定积分下限（支持 "0"、"-pi/2"）'
+          },
+          upper: {
+            type: ['number', 'string'],
+            description: '定积分上限（支持 "pi/2"、"1"）'
+          },
+          root: {
+            type: ['number', 'string'],
+            description: '方程候选根（equation_root 使用，如 "sqrt(2)"）'
+          },
+          matrix: {
+            description: '2×2 或 3×3 数值方阵（二维数组如 [[1,2],[3,4]] 或 LaTeX 矩阵）'
+          },
+          domain: {
+            type: 'array',
+            items: { type: 'number' },
+            description: '可选抽样区间 [min, max]'
+          }
+        },
+        required: ['mode']
       }
     }
   }
@@ -831,17 +1071,27 @@ export async function executePersonalAgentTool(
       const includeArchived = args.includeArchived !== false;
       const sessions = bridge.getSessions();
       const subjects = bridge.getSubjects();
-      const [plan, dueCards, mistakes, ragDocs, savedGuides, coachState, weekPlan, mistakeMetas] =
-        await Promise.all([
-          loadStudyPlan(),
-          listDueFlashcards(),
-          loadMistakesWithSync(),
-          loadExamDocumentsAsync(),
-          listSavedStudyGuides(),
-          loadCoachState(),
-          loadCoachWeekPlan(),
-          listMistakeCoachMetas()
-        ]);
+      const [
+        plan,
+        dueCards,
+        mistakes,
+        ragDocs,
+        savedGuides,
+        coachState,
+        weekPlan,
+        mistakeMetas,
+        todayJournal
+      ] = await Promise.all([
+        loadStudyPlan(),
+        listDueFlashcards(),
+        loadMistakesWithSync(),
+        loadExamDocumentsAsync(),
+        listSavedStudyGuides(),
+        loadCoachState(),
+        loadCoachWeekPlan(),
+        listMistakeCoachMetas(),
+        ensureCoachJournalForDate(todayKey)
+      ]);
 
       const unlockedDocs = filterUnlockedExamDocuments(ragDocs, activeExamLocks).unlocked;
       const unlockedGuides = filterStudyGuidesWithExamLocks(savedGuides, activeExamLocks).unlocked;
@@ -881,11 +1131,49 @@ export async function executePersonalAgentTool(
           linkedTab: t.linkedTab
         }));
 
+      const todayBoxesTotal = todayJournal.planBoxes.length;
+      const todayBoxesDone = todayJournal.planBoxes.filter(
+        (b) =>
+          todayJournal.actual.boxResults.find((r) => r.boxId === b.id)?.status ===
+          'done'
+      ).length;
+      const nearestExam = coachState.exams
+        .map((ex) => ({
+          id: ex.id,
+          title: ex.title,
+          date: ex.date,
+          daysLeft: computeDaysUntilDeadline(ex.date, todayKey)
+        }))
+        .filter((x) => x.daysLeft !== null && x.daysLeft >= 0)
+        .sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999))[0];
+
+      const pageCtx = bridge.getPageContext();
+      const rawSync = bridge.getSyncSummary?.() ?? pageCtx.syncSummary;
+      const safeSyncSummary = rawSync
+        ? {
+            enabled: Boolean(rawSync.enabled),
+            status: rawSync.status,
+            isOnline: Boolean(rawSync.isOnline),
+            pendingCount: rawSync.pendingCount,
+            lastSyncedAt: rawSync.lastSyncedAt,
+            syncAssetsMode: rawSync.syncAssetsMode,
+            vaultIdShort: rawSync.vaultIdShort,
+            lastError: rawSync.lastError ?? null
+          }
+        : {
+            enabled: false,
+            status: 'disabled' as const,
+            isOnline:
+              typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+            pendingCount: 0,
+            lastError: null
+          };
+
       const dateTime = formatLocalDateTimeSnapshot();
       const payload = {
         today: todayKey,
         currentDateTime: dateTime,
-        pageContext: bridge.getPageContext(),
+        pageContext: pageCtx,
         sessions: visibleSessions.slice(0, 30),
         deadlines: activeDeadlines,
         todayTodos,
@@ -898,10 +1186,16 @@ export async function executePersonalAgentTool(
           weekCode: weekPlan.weekCode,
           tier: coachState.tier.current,
           bottleneck: weekPlan.bottleneck,
+          todayBoxesDone,
+          todayBoxesTotal,
+          eveningReported: Boolean(todayJournal.actual.submitted),
+          highPressureFallback: Boolean(todayJournal.actual.highPressureFallback),
           dueReviewCount: mistakeMetas.filter(
             (m) => !m.scheduleDone && Boolean(m.dueDate) && m.dueDate <= todayKey
-          ).length
+          ).length,
+          nearestExam: nearestExam ?? null
         },
+        sync: safeSyncSummary,
         subjects: subjects.map((s) => ({
           id: s.id,
           name: s.name,
@@ -1554,6 +1848,34 @@ export async function executePersonalAgentTool(
           sessionTitle:
             typeof raw.sessionTitle === 'string' ? raw.sessionTitle.trim() : undefined
         });
+
+        let scheduledMeta: { code: string; dueDate: string } | null = null;
+        if (args.scheduleCoachReview === true) {
+          const validErrTypes: CoachErrorCategory[] = [
+            '概念',
+            '步骤',
+            '粗心',
+            '审题',
+            '未分类'
+          ];
+          const errType =
+            typeof args.errType === 'string' &&
+            validErrTypes.includes(args.errType as CoachErrorCategory)
+              ? (args.errType as CoachErrorCategory)
+              : '步骤';
+          const meta = await scheduleMistakeForCoachReview({
+            mistakeId: addedRes.item.id,
+            title: addedRes.item.topic,
+            subjectId: subject,
+            errType,
+            source: '管家收录',
+            preferredDueDate:
+              typeof args.dueDate === 'string' ? args.dueDate.trim() : undefined,
+            todayKey
+          });
+          scheduledMeta = { code: meta.code, dueDate: meta.dueDate };
+        }
+
         bridge.onDataMutated();
         return {
           toolMessageContent: JSON.stringify({
@@ -1561,17 +1883,24 @@ export async function executePersonalAgentTool(
             added: addedRes.added,
             id: addedRes.item.id,
             topic: addedRes.item.topic,
-            totalCount: addedRes.totalCount
+            totalCount: addedRes.totalCount,
+            ...(scheduledMeta ? { coachReviewMeta: scheduledMeta } : {})
           }),
           event: {
             id: makeEventId('mis_add'),
             toolName,
             level: 'L2',
-            label: addedRes.added ? '收录错题至错题本' : '错题已存在',
+            label: scheduledMeta
+              ? '收录错题并排入回炉'
+              : addedRes.added
+                ? '收录错题至错题本'
+                : '错题已存在',
             status: 'done',
-            summary: addedRes.added
-              ? `已收录「${addedRes.item.topic}」（共 ${addedRes.totalCount} 道）`
-              : `错题本中已存在相同题目「${addedRes.item.topic}」`,
+            summary: scheduledMeta
+              ? `已收录「${addedRes.item.topic}」并排入回炉（${scheduledMeta.code} → ${scheduledMeta.dueDate}）`
+              : addedRes.added
+                ? `已收录「${addedRes.item.topic}」（共 ${addedRes.totalCount} 道）`
+                : `错题本中已存在相同题目「${addedRes.item.topic}」`,
             ...(addedRes.added
               ? {
                   undo: {
@@ -2377,13 +2706,66 @@ export async function executePersonalAgentTool(
         notes.push(`已跳转至 ${navTab}`);
       }
 
+      if (
+        args.openModal === 'settings_sync' ||
+        args.openModal === 'coach_toolbox'
+      ) {
+        bridge.onOpenModal?.(args.openModal);
+        notes.push(
+          args.openModal === 'settings_sync'
+            ? '已打开设置页跨端同步配对区'
+            : '已打开教练 3-Tab 工具箱'
+        );
+      }
+
+      let syncResult: PersonalAgentSyncSummary | undefined;
+      if (args.triggerSyncNow === true) {
+        if (bridge.onTriggerSyncNow) {
+          const res = await bridge.onTriggerSyncNow();
+          if (res) {
+            syncResult = res;
+          } else {
+            syncResult = bridge.getSyncSummary?.();
+          }
+        } else {
+          const mod = await import('../sync/syncEngine');
+          const snap = await mod.syncEngine.syncNow('manual');
+          syncResult = {
+            enabled: snap.enabled,
+            status: snap.status,
+            isOnline: snap.isOnline,
+            pendingCount: snap.pendingCount,
+            lastSyncedAt: snap.lastSyncedAt,
+            syncAssetsMode: snap.syncAssetsMode,
+            vaultIdShort: snap.vaultIdShort,
+            lastError: snap.lastError
+          };
+        }
+        if (syncResult && !syncResult.enabled) {
+          notes.push('当前未开启跨端同步（可先打开同步设置完成配对）');
+        } else if (syncResult?.lastError) {
+          notes.push(`同步提示：${syncResult.lastError}`);
+        } else {
+          notes.push(
+            `已触发 E2EE 跨端同步（待推 ${syncResult?.pendingCount ?? 0} 项）`
+          );
+        }
+      }
+
       return {
-        toolMessageContent: JSON.stringify({ ok: true, applied: notes }),
+        toolMessageContent: JSON.stringify({
+          ok: true,
+          applied: notes,
+          ...(syncResult ? { sync: syncResult } : {})
+        }),
         event: {
           id: makeEventId('nav'),
           toolName,
           level: 'L2',
-          label: '页面导航与外观调整',
+          label:
+            args.triggerSyncNow === true && notes.length === 1
+              ? '触发跨端加密同步'
+              : '页面导航与快捷操控',
           status: 'done',
           summary: notes.join(' · ') || '已执行导航/外观操作',
           ...(changedAppearance
@@ -3354,7 +3736,791 @@ export async function executePersonalAgentTool(
         };
       }
 
+      if (target === 'coach_schedule_ics') {
+        const [st, sched, metas, wp] = await Promise.all([
+          loadCoachState(),
+          loadCoachSchedule(),
+          listMistakeCoachMetas(),
+          loadCoachWeekPlan()
+        ]);
+        const built = buildCoachScheduleIcs({
+          state: st,
+          schedule: sched,
+          startDate: todayKey,
+          endDate: addDaysToDateKey(todayKey, 30),
+          mistakeMetas: metas,
+          bottleneck: wp.bottleneck
+        });
+        const { exportFile, sanitizeExportFilename } = await import(
+          '../../services/fileExport'
+        );
+        const fileName = sanitizeExportFilename(
+          `SocraticCalc学习教练-${todayKey}`,
+          '.ics'
+        );
+        const exported = await exportFile({
+          content: built.content,
+          fileName,
+          mimeType: 'text/calendar;charset=utf-8',
+          shareTitle: 'SocraticCalc 学习教练精准时段日程'
+        });
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            target,
+            fileName: exported.fileName,
+            bytes: exported.bytes,
+            eventCount: built.eventCount
+          }),
+          event: {
+            id: makeEventId('exp_cics'),
+            toolName,
+            level: 'L2',
+            label: '导出教练精准时段日历 (.ics)',
+            status: 'done',
+            summary: `已导出 ${built.eventCount} 条带精确时段与闹钟的学习盒日程 → ${exported.fileName}`
+          }
+        };
+      }
+
+      if (target === 'seu_snapshot') {
+        const [st, wp, metas] = await Promise.all([
+          loadCoachState(),
+          loadCoachWeekPlan(),
+          listMistakeCoachMetas()
+        ]);
+        const snapshotMd = buildSeuCompatibleMarkdownSnapshot({
+          state: st,
+          weekPlan: wp,
+          mistakeMetas: metas
+        });
+        const { exportFile, sanitizeExportFilename } = await import(
+          '../../services/fileExport'
+        );
+        const fileName = sanitizeExportFilename(
+          `SocraticCalc-SEU快照-${todayKey}`,
+          '.md'
+        );
+        const exported = await exportFile({
+          content: snapshotMd,
+          fileName,
+          mimeType: 'text/markdown;charset=utf-8',
+          shareTitle: 'SocraticCalc SEU 兼容快照'
+        });
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            target,
+            fileName: exported.fileName,
+            bytes: exported.bytes,
+            mistakeMetaCount: metas.length
+          }),
+          event: {
+            id: makeEventId('exp_seu'),
+            toolName,
+            level: 'L2',
+            label: '导出 SEU 兼容快照包 (.md)',
+            status: 'done',
+            summary: `已导出兼容 D:\\seu 格式的纯文本快照包（含 ${metas.length} 条错题元数据）→ ${exported.fileName}`
+          }
+        };
+      }
+
       throw new Error(`不支持的导出目标：${target}`);
+    }
+
+    // 11. L1/L2/L3 每日学习教练专职工作台工具（绝不触碰 exam_locks 解锁）
+    if (toolName === 'manage_coach_workspace') {
+      const action = String(args.action || '');
+      const nowIso = new Date().toISOString();
+      const targetDate =
+        typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(args.date.trim())
+          ? args.date.trim().slice(0, 10)
+          : todayKey;
+
+      if (action === 'get_coach_status') {
+        const [journal, state, weekPlan, schedule, weaknesses, metas] =
+          await Promise.all([
+            ensureCoachJournalForDate(targetDate),
+            loadCoachState(),
+            loadCoachWeekPlan(),
+            loadCoachSchedule(),
+            loadCoachWeaknesses(),
+            listMistakeCoachMetas()
+          ]);
+        const boxes = journal.planBoxes.map((b) => {
+          const res = journal.actual.boxResults.find((r) => r.boxId === b.id);
+          return {
+            id: b.id,
+            index: b.index,
+            start: b.start,
+            end: b.end,
+            kind: b.kind,
+            title: b.title,
+            subjectId: b.subjectId,
+            status: res?.status ?? 'pending'
+          };
+        });
+        const doneCount = boxes.filter((b) => b.status === 'done').length;
+        const upcomingExams = state.exams
+          .map((ex) => ({
+            id: ex.id,
+            title: ex.title,
+            date: ex.date,
+            timeRange: ex.timeRange,
+            daysLeft: computeDaysUntilDeadline(ex.date, todayKey)
+          }))
+          .filter((x) => x.daysLeft !== null && x.daysLeft >= 0)
+          .sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999));
+
+        const dueReviews = metas
+          .filter(
+            (m) =>
+              !m.scheduleDone &&
+              Boolean(m.dueDate) &&
+              m.dueDate <= targetDate &&
+              !findMatchingExamLock(
+                { texts: [m.code, m.title, m.source] },
+                activeExamLocks
+              )
+          )
+          .slice(0, 12)
+          .map((m) => ({
+            mistakeId: m.mistakeId,
+            code: m.code,
+            title: m.title,
+            dueDate: m.dueDate,
+            errType: m.errType
+          }));
+
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            date: journal.date,
+            weekCode: weekPlan.weekCode,
+            tier: state.tier.current,
+            bottleneck: weekPlan.bottleneck,
+            highPressureFallback: Boolean(journal.actual.highPressureFallback),
+            eveningReported: Boolean(journal.actual.submitted),
+            boxesDone: doneCount,
+            boxesTotal: boxes.length,
+            boxes,
+            courses: Object.values(state.courses).map((c) => ({
+              subjectId: c.subjectId,
+              name: c.name,
+              ch: c.ch,
+              cursor: c.cursor,
+              backlog: c.backlog,
+              focus: c.focus
+            })),
+            upcomingExams,
+            activeWeaknesses: weaknesses
+              .filter((w) => w.status !== 'passed')
+              .slice(0, 10)
+              .map((w) => ({
+                id: w.id,
+                domain: w.domain,
+                status: w.status,
+                migrationPasses: w.migrationPasses
+              })),
+            dueReviews,
+            dailyReviewLimit: schedule.dailyReviewLimit,
+            activeExamLockCount: activeExamLocks.length
+          }),
+          event: {
+            id: makeEventId('coach_st'),
+            toolName,
+            level: 'L1',
+            label: '读取学习教练状态',
+            status: 'done',
+            summary: `${journal.date} 学习盒 ${doneCount}/${boxes.length} · 到期回炉 ${dueReviews.length} 道 · 近期考试 ${upcomingExams.length} 场`
+          }
+        };
+      }
+
+      if (action === 'toggle_box_done') {
+        const journal = await ensureCoachJournalForDate(targetDate);
+        const previousJournal = JSON.parse(JSON.stringify(journal));
+        const boxIdArg =
+          typeof args.boxId === 'string' ? args.boxId.trim() : '';
+        const boxIndexArg =
+          typeof args.boxIndex === 'number' && Number.isFinite(args.boxIndex)
+            ? Math.floor(args.boxIndex)
+            : null;
+        const queryArg =
+          typeof args.titleQuery === 'string'
+            ? args.titleQuery.trim().toLowerCase()
+            : '';
+
+        const targetBox =
+          journal.planBoxes.find((b) => boxIdArg && b.id === boxIdArg) ??
+          journal.planBoxes.find(
+            (b) => boxIndexArg !== null && b.index === boxIndexArg
+          ) ??
+          journal.planBoxes.find(
+            (b) =>
+              queryArg &&
+              `${b.title} ${b.subjectName ?? ''} ${b.theme ?? ''}`
+                .toLowerCase()
+                .includes(queryArg)
+          );
+
+        if (!targetBox) {
+          throw new Error(
+            '未匹配到指定学习盒，请先调用 get_coach_status 查看今日学习盒序号或 ID'
+          );
+        }
+
+        const existingRes = journal.actual.boxResults.find(
+          (r) => r.boxId === targetBox.id
+        );
+        const nextStatus: 'done' | 'pending' =
+          typeof args.done === 'boolean'
+            ? args.done
+              ? 'done'
+              : 'pending'
+            : existingRes?.status === 'done'
+              ? 'pending'
+              : 'done';
+
+        const nextResults = journal.planBoxes.map((b) => {
+          const cur = journal.actual.boxResults.find((r) => r.boxId === b.id) ?? {
+            boxId: b.id,
+            status: 'pending' as const
+          };
+          return b.id === targetBox.id ? { ...cur, status: nextStatus } : cur;
+        });
+
+        // 白天勾盒绝不提前置 submitted: true，确保 21:00 后主页仍提示晚间汇报
+        await saveCoachJournal({
+          ...journal,
+          actual: {
+            ...journal.actual,
+            boxResults: nextResults,
+            updatedAt: nowIso
+          }
+        });
+        bridge.onDataMutated();
+
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            date: journal.date,
+            boxId: targetBox.id,
+            boxIndex: targetBox.index,
+            title: targetBox.title,
+            status: nextStatus
+          }),
+          event: {
+            id: makeEventId('coach_box'),
+            toolName,
+            level: 'L2',
+            label: nextStatus === 'done' ? '标记学习盒已完成' : '取消学习盒完成',
+            status: 'done',
+            summary: `盒 #${targetBox.index}「${targetBox.title}」→ ${nextStatus === 'done' ? '已完成' : '待完成'}`,
+            undo: {
+              kind: 'restore_coach_journal',
+              label: '撤销勾盒',
+              previousJournal
+            }
+          }
+        };
+      }
+
+      if (action === 'set_high_pressure_mode') {
+        const enabled = args.enabled !== false;
+        const journal = await ensureCoachJournalForDate(targetDate);
+        const previousJournal = JSON.parse(JSON.stringify(journal));
+        await saveCoachJournal({
+          ...journal,
+          actual: {
+            ...journal.actual,
+            highPressureFallback: enabled,
+            updatedAt: nowIso
+          }
+        });
+        await refreshAndSaveCoachJournal(targetDate);
+        bridge.onSetCoachHighPressure?.(enabled);
+        bridge.onDataMutated();
+
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            date: targetDate,
+            highPressureFallback: enabled
+          }),
+          event: {
+            id: makeEventId('coach_hp'),
+            toolName,
+            level: 'L2',
+            label: enabled ? '开启高压保底模式' : '退出高压保底模式',
+            status: 'done',
+            summary: enabled
+              ? `${targetDate} 已切入高压保底模式（仅 3 行实际 + 1 道诊断题）并刷新学习盒`
+              : `${targetDate} 已恢复常规学习模式并刷新学习盒`,
+            undo: {
+              kind: 'restore_coach_journal',
+              label: '撤销模式切换',
+              previousJournal
+            }
+          }
+        };
+      }
+
+      if (action === 'upsert_schedule_or_exam') {
+        const [prevState, prevSchedule] = await Promise.all([
+          loadCoachState(),
+          loadCoachSchedule()
+        ]);
+        const stateSnap = JSON.parse(JSON.stringify(prevState));
+        const scheduleSnap = JSON.parse(JSON.stringify(prevSchedule));
+        const changes: string[] = [];
+
+        if (args.exam && typeof args.exam === 'object') {
+          const rawExam = args.exam as Record<string, unknown>;
+          const examTitle =
+            typeof rawExam.title === 'string' ? rawExam.title.trim() : '';
+          const examDate =
+            typeof rawExam.date === 'string' &&
+            /^\d{4}-\d{2}-\d{2}/.test(rawExam.date.trim())
+              ? rawExam.date.trim().slice(0, 10)
+              : '';
+          if (!examTitle || !examDate) {
+            throw new Error('更新考试倒计时必须提供 exam.title 与 exam.date (YYYY-MM-DD)');
+          }
+          const rawId =
+            typeof rawExam.id === 'string' && rawExam.id.trim()
+              ? rawExam.id.trim()
+              : '';
+          const existingIdx = prevState.exams.findIndex(
+            (e) =>
+              (rawId && e.id === rawId) ||
+              e.title.toLowerCase() === examTitle.toLowerCase()
+          );
+          const nextEntry = {
+            id:
+              existingIdx >= 0
+                ? prevState.exams[existingIdx].id
+                : rawId || `exam_${Date.now().toString(36)}`,
+            title: examTitle.slice(0, 60),
+            date: examDate,
+            subjectId:
+              typeof rawExam.subjectId === 'string' && rawExam.subjectId.trim()
+                ? rawExam.subjectId.trim()
+                : existingIdx >= 0
+                  ? prevState.exams[existingIdx].subjectId
+                  : undefined,
+            timeRange:
+              typeof rawExam.timeRange === 'string' && rawExam.timeRange.trim()
+                ? rawExam.timeRange.trim()
+                : existingIdx >= 0
+                  ? prevState.exams[existingIdx].timeRange
+                  : undefined,
+            location:
+              typeof rawExam.location === 'string' && rawExam.location.trim()
+                ? rawExam.location.trim()
+                : existingIdx >= 0
+                  ? prevState.exams[existingIdx].location
+                  : undefined,
+            scope:
+              typeof rawExam.scope === 'string' && rawExam.scope.trim()
+                ? rawExam.scope.trim()
+                : existingIdx >= 0
+                  ? prevState.exams[existingIdx].scope
+                  : undefined
+          };
+          const nextExams = [...prevState.exams];
+          if (existingIdx >= 0) {
+            nextExams[existingIdx] = nextEntry;
+            changes.push(`已更新考试「${nextEntry.title}」（${nextEntry.date}）`);
+          } else {
+            nextExams.push(nextEntry);
+            changes.push(`已新增考试「${nextEntry.title}」（${nextEntry.date}）`);
+          }
+          await saveCoachState({
+            ...prevState,
+            exams: nextExams,
+            updatedAt: nowIso
+          });
+        }
+
+        const validKinds: CoachBoxKind[] = [
+          'advance',
+          'output',
+          'review',
+          'debrief',
+          'revision',
+          'pre_exam',
+          'mock_exam'
+        ];
+        const parseSlot = (raw: Record<string, unknown>): CoachSlotTemplate | null => {
+          const start =
+            typeof raw.start === 'string' && /^\d{2}:\d{2}$/.test(raw.start.trim())
+              ? raw.start.trim()
+              : '';
+          const end =
+            typeof raw.end === 'string' && /^\d{2}:\d{2}$/.test(raw.end.trim())
+              ? raw.end.trim()
+              : '';
+          if (!start || !end) return null;
+          const kind =
+            typeof raw.kind === 'string' &&
+            validKinds.includes(raw.kind as CoachBoxKind)
+              ? (raw.kind as CoachBoxKind)
+              : 'advance';
+          return {
+            start,
+            end,
+            kind,
+            subjectId:
+              typeof raw.subjectId === 'string' && raw.subjectId.trim()
+                ? raw.subjectId.trim()
+                : undefined,
+            theme:
+              typeof raw.theme === 'string' && raw.theme.trim()
+                ? raw.theme.trim()
+                : undefined,
+            loc:
+              typeof raw.loc === 'string' && raw.loc.trim()
+                ? raw.loc.trim()
+                : undefined
+          };
+        };
+
+        let scheduleMutated = false;
+        const nextSchedule = JSON.parse(JSON.stringify(prevSchedule));
+
+        if (
+          typeof args.weekday === 'number' &&
+          args.weekday >= 0 &&
+          args.weekday <= 6 &&
+          args.slot &&
+          typeof args.slot === 'object'
+        ) {
+          const parsedSlot = parseSlot(args.slot as Record<string, unknown>);
+          if (!parsedSlot) {
+            throw new Error('slot 必须提供合法的 start / end（HH:MM 格式）');
+          }
+          const wd = Math.floor(args.weekday) as CoachWeekday;
+          const existingSlots: CoachSlotTemplate[] = nextSchedule.weeklySlots[wd] ?? [];
+          const filtered = existingSlots.filter(
+            (s) => !(s.start === parsedSlot.start && s.end === parsedSlot.end)
+          );
+          filtered.push(parsedSlot);
+          filtered.sort((a, b) => a.start.localeCompare(b.start));
+          nextSchedule.weeklySlots[wd] = filtered;
+          scheduleMutated = true;
+          const wdNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+          changes.push(
+            `已更新${wdNames[wd]} ${parsedSlot.start}-${parsedSlot.end} 排期`
+          );
+        }
+
+        if (args.dateOverride && typeof args.dateOverride === 'object') {
+          const ov = args.dateOverride as Record<string, unknown>;
+          const ovDate =
+            typeof ov.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(ov.date.trim())
+              ? ov.date.trim().slice(0, 10)
+              : '';
+          if (!ovDate) {
+            throw new Error('dateOverride 必须提供 YYYY-MM-DD 格式日期');
+          }
+          const rawSlots = Array.isArray(ov.slots) ? ov.slots : [];
+          const parsedSlots = rawSlots
+            .map((s) =>
+              s && typeof s === 'object'
+                ? parseSlot(s as Record<string, unknown>)
+                : null
+            )
+            .filter((s): s is CoachSlotTemplate => s !== null)
+            .sort((a, b) => a.start.localeCompare(b.start));
+          nextSchedule.dateOverrides[ovDate] = parsedSlots;
+          scheduleMutated = true;
+          changes.push(
+            parsedSlots.length === 0
+              ? `已设 ${ovDate} 为休整/考试日（不排盒）`
+              : `已更新 ${ovDate} 单日例外排期（${parsedSlots.length} 盒）`
+          );
+        }
+
+        if (changes.length === 0) {
+          throw new Error('请至少提供 exam、weekday+slot 或 dateOverride 之一');
+        }
+
+        if (scheduleMutated) {
+          nextSchedule.updatedAt = nowIso;
+          await saveCoachSchedule(nextSchedule);
+        }
+
+        await refreshAndSaveCoachJournal(targetDate);
+        bridge.onDataMutated();
+
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            changes,
+            refreshedDate: targetDate
+          }),
+          event: {
+            id: makeEventId('coach_sched'),
+            toolName,
+            level: 'L2',
+            label: '更新排课与考试倒计时',
+            status: 'done',
+            summary: `${changes.join('；')}（已重算 ${targetDate} 学习盒）`,
+            undo: {
+              kind: 'restore_coach_state_and_schedule',
+              label: '撤销排期修改',
+              previousState: stateSnap,
+              previousSchedule: scheduleSnap,
+              refreshDate: targetDate
+            }
+          }
+        };
+      }
+
+      if (action === 'update_course_cursor') {
+        const rawCourseId =
+          typeof args.courseId === 'string' ? args.courseId.trim() : '';
+        const courseId = rawCourseId === 'math' ? 'calculus' : rawCourseId;
+        if (!courseId) {
+          throw new Error('更新游标必须指定 courseId（calculus / linalg / clang）');
+        }
+        const state = await loadCoachState();
+        const prevStateSnap = JSON.parse(JSON.stringify(state));
+        const existing = state.courses[courseId] ?? {
+          subjectId: courseId,
+          name:
+            courseId === 'calculus'
+              ? '高数'
+              : courseId === 'linalg'
+                ? '线代'
+                : courseId,
+          ch: '§1.1',
+          cursor: 0,
+          status: 'learning' as const,
+          backlog: false,
+          updatedAt: nowIso
+        };
+        const updatedCourse = {
+          ...existing,
+          ch:
+            typeof args.ch === 'string' && args.ch.trim()
+              ? args.ch.trim()
+              : existing.ch,
+          cursor:
+            typeof args.cursor === 'number' && Number.isFinite(args.cursor)
+              ? Math.max(0, Math.floor(args.cursor))
+              : existing.cursor,
+          focus:
+            typeof args.focus === 'string'
+              ? args.focus.trim() || undefined
+              : existing.focus,
+          backlog:
+            typeof args.backlog === 'boolean' ? args.backlog : existing.backlog,
+          updatedAt: nowIso
+        };
+        await saveCoachState({
+          ...state,
+          courses: { ...state.courses, [courseId]: updatedCourse }
+        });
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({ ok: true, course: updatedCourse }),
+          event: {
+            id: makeEventId('coach_cur'),
+            toolName,
+            level: 'L2',
+            label: '更新课程进度游标',
+            status: 'done',
+            summary: `${updatedCourse.name} → ${updatedCourse.ch}（游标 ${updatedCourse.cursor}）`,
+            undo: {
+              kind: 'restore_coach_state_and_schedule',
+              label: '撤销游标修改',
+              previousState: prevStateSnap
+            }
+          }
+        };
+      }
+
+      if (action === 'log_coach_actual') {
+        const journal = await ensureCoachJournalForDate(targetDate);
+        const previousJournal = JSON.parse(JSON.stringify(journal));
+        const updated = await saveCoachJournal({
+          ...journal,
+          actual: {
+            ...journal.actual,
+            stuckPoint:
+              typeof args.stuckPoint === 'string'
+                ? args.stuckPoint.trim()
+                : journal.actual.stuckPoint,
+            highPressureFallback:
+              typeof args.highPressureFallback === 'boolean'
+                ? args.highPressureFallback
+                : journal.actual.highPressureFallback,
+            submitted: true,
+            updatedAt: nowIso
+          }
+        });
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            date: updated.date,
+            submitted: true
+          }),
+          event: {
+            id: makeEventId('coach_act'),
+            toolName,
+            level: 'L2',
+            label: '提交当日学习实际',
+            status: 'done',
+            summary: `已提交 ${updated.date} 当日实际记录`,
+            undo: {
+              kind: 'restore_coach_journal',
+              label: '撤销实际提交',
+              previousJournal
+            }
+          }
+        };
+      }
+
+      if (action === 'compute_weekly_audit') {
+        const [weekPlan, journals, metas] = await Promise.all([
+          loadCoachWeekPlan(),
+          listCoachJournals(),
+          listMistakeCoachMetas()
+        ]);
+        const summaryObj = computeWeeklyAuditSummary({
+          weekCode: weekPlan.weekCode,
+          startDate: weekPlan.startDate,
+          endDate: weekPlan.endDate,
+          journals,
+          mistakeMetas: metas
+        });
+        return {
+          toolMessageContent: JSON.stringify({ ok: true, audit: summaryObj }),
+          event: {
+            id: makeEventId('coach_aud'),
+            toolName,
+            level: 'L1',
+            label: '核算本周学习审计三率',
+            status: 'done',
+            summary: `${summaryObj.weekCode} 完成 ${summaryObj.completionRate ?? '—'} · 独立诊断 ${summaryObj.diagIndependentRate ?? '—'} · 回炉 ${summaryObj.reviewRate ?? '—'}`
+          }
+        };
+      }
+
+      if (action === 'rollover_week') {
+        const weekPlan = await loadCoachWeekPlan();
+        const nextBottleneck =
+          typeof args.nextBottleneck === 'string' && args.nextBottleneck.trim()
+            ? args.nextBottleneck.trim()
+            : undefined;
+        const nextCuts = Array.isArray(args.nextCuts)
+          ? args.nextCuts
+              .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+              .map((c) => c.trim())
+          : undefined;
+        const summary = `封存 ${weekPlan.weekCode} 为只读周报并开启下周新线程${
+          nextBottleneck ? `（下周瓶颈：${nextBottleneck}）` : ''
+        }`;
+        return finalizeL3ToolAction({
+          eventIdPrefix: 'coach_roll',
+          toolName,
+          confirmLabel: `确认封存 ${weekPlan.weekCode} 并滚周`,
+          autoLabel: `封存 ${weekPlan.weekCode} 并滚周`,
+          confirm: {
+            kind: 'rollover_coach_week',
+            summary,
+            weekCode: weekPlan.weekCode,
+            nextBottleneck,
+            nextCuts
+          },
+          bridge,
+          fullAutoMode,
+          awaitingMessage:
+            '已生成周报封存与滚周确认操作，请提示用户点击确认栏生效（封存后本周线程变为只读）。',
+          extraToolPayload: { weekCode: weekPlan.weekCode }
+        });
+      }
+
+      throw new Error(`不支持的教练工作台动作：${action}`);
+    }
+
+    // 12. L1 零依赖确定性数学数值验算器（纯 AST，无 eval）
+    if (toolName === 'verify_math_numerically') {
+      const mode = String(args.mode || '') as VerifyMathInput['mode'];
+      const validModes: ReadonlyArray<VerifyMathInput['mode']> = [
+        'equivalence',
+        'derivative',
+        'indefinite_integral',
+        'definite_integral',
+        'equation_root',
+        'matrix_det'
+      ];
+      if (!validModes.includes(mode)) {
+        throw new Error(`不支持的验算模式：${mode}`);
+      }
+      const fallbackExpr =
+        typeof args.expression === 'string' ? args.expression : undefined;
+      const fallbackCand =
+        typeof args.candidate === 'string' ? args.candidate : undefined;
+      const domainArg =
+        Array.isArray(args.domain) &&
+        args.domain.length === 2 &&
+        typeof args.domain[0] === 'number' &&
+        typeof args.domain[1] === 'number'
+          ? ([args.domain[0], args.domain[1]] as [number, number])
+          : undefined;
+      const res = verifyMathNumerically({
+        mode,
+        variable: typeof args.variable === 'string' ? args.variable : undefined,
+        exprA: typeof args.exprA === 'string' ? args.exprA : fallbackExpr,
+        exprB: typeof args.exprB === 'string' ? args.exprB : fallbackCand,
+        expr: typeof args.expr === 'string' ? args.expr : fallbackExpr,
+        expected:
+          typeof args.expected === 'string' ? args.expected : fallbackCand,
+        integrand:
+          typeof args.integrand === 'string' ? args.integrand : fallbackExpr,
+        antiderivative:
+          typeof args.antiderivative === 'string'
+            ? args.antiderivative
+            : fallbackCand,
+        lhs: typeof args.lhs === 'string' ? args.lhs : fallbackExpr,
+        rhs: typeof args.rhs === 'string' ? args.rhs : undefined,
+        expectedValue:
+          typeof args.expectedValue === 'number' ||
+          typeof args.expectedValue === 'string'
+            ? args.expectedValue
+            : undefined,
+        lower:
+          typeof args.lower === 'number' || typeof args.lower === 'string'
+            ? args.lower
+            : undefined,
+        upper:
+          typeof args.upper === 'number' || typeof args.upper === 'string'
+            ? args.upper
+            : undefined,
+        root:
+          typeof args.root === 'number' || typeof args.root === 'string'
+            ? args.root
+            : undefined,
+        matrix: args.matrix,
+        domain: domainArg
+      });
+
+      return {
+        toolMessageContent: JSON.stringify(res),
+        event: {
+          id: makeEventId('math_v'),
+          toolName,
+          level: 'L1',
+          label: '数学数值抽点验算',
+          status: res.ok ? 'done' : 'error',
+          summary: res.summary
+        }
+      };
     }
 
     throw new Error(`未知工具：${toolName}`);
@@ -3519,6 +4685,29 @@ export async function executePersonalAgentUndo(
     await toggleDeclarativePlugin(undo.pluginId, undo.prevEnabled);
     bridge.onPluginsMutated?.();
     bridge.onDataMutated();
+    return;
+  }
+
+  if (undo.kind === 'restore_coach_journal') {
+    await saveCoachJournal(undo.previousJournal);
+    bridge.onSetCoachHighPressure?.(
+      Boolean(undo.previousJournal.actual.highPressureFallback)
+    );
+    bridge.onDataMutated();
+    return;
+  }
+
+  if (undo.kind === 'restore_coach_state_and_schedule') {
+    if (undo.previousState) {
+      await saveCoachState(undo.previousState);
+    }
+    if (undo.previousSchedule) {
+      await saveCoachSchedule(undo.previousSchedule);
+    }
+    if (undo.refreshDate) {
+      await refreshAndSaveCoachJournal(undo.refreshDate);
+    }
+    bridge.onDataMutated();
   }
 }
 
@@ -3585,6 +4774,15 @@ export async function executePersonalAgentConfirm(
       subjectFilter: confirm.subjectFilter
     });
     return '已跳转学案工坊并开始生成。';
+  }
+
+  if (confirm.kind === 'rollover_coach_week') {
+    const res = await archiveCurrentCoachWeekAndRollover({
+      nextBottleneck: confirm.nextBottleneck,
+      nextCuts: confirm.nextCuts
+    });
+    bridge.onDataMutated();
+    return `已封存 ${res.archivedWeekCode}，开启 ${res.nextMeta.weekCode}（带入 ${res.carryoverWeaknessCount} 项未清零弱点与 ${res.carryoverReviewCount} 道回炉错题）。`;
   }
 
   return '已执行确认操作。';

@@ -72,6 +72,9 @@ export function formatConfirmActionShortLabel(
   if (confirm.kind === 'delete_study_guides') {
     return `删除 ${confirm.guideIds.length} 份历史学案`;
   }
+  if (confirm.kind === 'rollover_coach_week') {
+    return `封存 ${confirm.weekCode} 并开启下周`;
+  }
   return `生成「${getStudyGuideSizeLabel(confirm.size)}」学案`;
 }
 
@@ -91,6 +94,7 @@ export function buildPendingActionsSummary(
   let pluginCount = 0;
   let studyGuideDeleteCount = 0;
   const guideLabels: string[] = [];
+  const rolloverLabels: string[] = [];
 
   for (const entry of entries) {
     const c = entry.confirm;
@@ -110,6 +114,8 @@ export function buildPendingActionsSummary(
       studyGuideDeleteCount += c.guideIds.length;
     } else if (c.kind === 'trigger_study_guide') {
       guideLabels.push(`生成「${getStudyGuideSizeLabel(c.size)}」学案`);
+    } else if (c.kind === 'rollover_coach_week') {
+      rolloverLabels.push(`封存 ${c.weekCode} 并开启下周`);
     }
   }
 
@@ -127,6 +133,9 @@ export function buildPendingActionsSummary(
   }
   for (const g of guideLabels) {
     parts.push(g);
+  }
+  for (const r of rolloverLabels) {
+    parts.push(r);
   }
 
   return parts.length > 0 ? `待确认：${parts.join('、')}` : '待确认高危操作';

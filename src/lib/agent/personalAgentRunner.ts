@@ -33,6 +33,7 @@ import {
   loadCoachState,
   loadCoachWeaknesses,
   loadCoachWeekPlan,
+  loadPersonalAgentCoachSummary,
   saveCoachJournal
 } from '../coach/coachRepo';
 import { buildPersonalAgentSystemPrompt } from '../prompts/personalAgent';
@@ -123,6 +124,104 @@ async function runDemoPersonalAgentTurn(
       return { content: reply, toolEvents: events };
     }
     const reply = `${greetingPrefix}已收到你上传的 ${params.attachments.length} 个附件：\n\n${descList}\n\n当前为免 Key 演示模式；配置真实模型 API Key 后，我可以直接读取其中的全部细节并帮你批量录入 DDL、制作抽认卡、录入错题或整理入 RAG 知识库（现在也可以直接对我说「把这份文件存入知识库」体验原文入库）。`;
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
+
+  // 演示 0b-1：导出每日教练精准时段 .ics 或 SEU 兼容快照包
+  if (/导出/.test(text) && /课表|学习盒|教练.*(ics|日历)|seu|快照/i.test(text)) {
+    const isSeu = /seu|快照/i.test(text);
+    const expRes = await executePersonalAgentTool(
+      'export_data',
+      JSON.stringify({ target: isSeu ? 'seu_snapshot' : 'coach_schedule_ics' }),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(expRes.event);
+    const reply = isSeu
+      ? `${greetingPrefix}已导出与 \`D:\\seu\` 目录结构兼容的 Markdown 快照包（含课程游标、周计划与错题 frontmatter）。`
+      : `${greetingPrefix}已将未来 30 天带精确时间段与提前闹钟的学习盒日程导出为 \`.ics\` 日历文件。`;
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
+
+  // 演示 0b-2：查看跨端同步状态 / 立即同步 / 打开同步扫码配对
+  if (/同步/.test(text) && /状态|立即|现在|一下|手机|云端|配对|二维码/.test(text)) {
+    const ctxRes = await executePersonalAgentTool(
+      'get_app_context',
+      JSON.stringify({ includeArchived: false }),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(ctxRes.event);
+    const wantsModal = /配对|二维码|设置|扫码/.test(text);
+    const wantsTrigger = /立即|现在|一下|同步到|触发/.test(text);
+    if (wantsModal || wantsTrigger) {
+      const navRes = await executePersonalAgentTool(
+        'navigate_and_theme',
+        JSON.stringify({
+          ...(wantsModal ? { openModal: 'settings_sync' } : {}),
+          ...(wantsTrigger ? { triggerSyncNow: true } : {})
+        }),
+        bridge,
+        { fullAutoMode }
+      );
+      pushEvent(navRes.event);
+    }
+    let syncText = '已为你核对跨端同步状态。';
+    try {
+      const parsed = JSON.parse(ctxRes.toolMessageContent) as {
+        sync?: { enabled?: boolean; status?: string; pendingCount?: number; isOnline?: boolean };
+      };
+      const s = parsed.sync;
+      if (s) {
+        syncText = s.enabled
+          ? `跨端 E2EE 同步当前状态为 **${s.status}**（待推 ${s.pendingCount ?? 0} 项，${s.isOnline ? '在线' : '离线'}）。`
+          : '当前尚未开启跨端加密同步，你可以直接前往「设置 → 跨端同步」生成口令或扫码配对。';
+      }
+    } catch {
+      // ignore
+    }
+    const reply = `${greetingPrefix}${syncText}${wantsModal ? ' 已为你直达设置页同步配对区。' : wantsTrigger ? ' 已触发一次立即同步。' : ''}`;
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
+
+  // 演示 0b-3：切换高压保底模式（演示 manage_coach_workspace）
+  if (/保底|高压模式/.test(text)) {
+    const enabled = !/关闭|退出|取消|恢复常规/.test(text);
+    const hpRes = await executePersonalAgentTool(
+      'manage_coach_workspace',
+      JSON.stringify({ action: 'set_high_pressure_mode', enabled }),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(hpRes.event);
+    const reply = `${greetingPrefix}${hpRes.event.summary}（上方支持一键撤销）。`;
+    onDelta?.(reply);
+    return { content: reply, toolEvents: events };
+  }
+
+  // 演示 0b-4：确定性数学抽点验算（演示 verify_math_numerically）
+  if (/验算|核验/.test(text) && /行列式|积分|求导|等价|等于|=/.test(text)) {
+    const isDet = /行列式/.test(text);
+    const verifyArgs = isDet
+      ? { mode: 'matrix_det', matrix: [[1, 2], [3, 4]], expectedValue: -2 }
+      : {
+          mode: 'definite_integral',
+          integrand: 'sin(x)^3',
+          lower: '0',
+          upper: 'pi/2',
+          expectedValue: '2/3'
+        };
+    const vRes = await executePersonalAgentTool(
+      'verify_math_numerically',
+      JSON.stringify(verifyArgs),
+      bridge,
+      { fullAutoMode }
+    );
+    pushEvent(vRes.event);
+    const reply = `${greetingPrefix}已完成无 \`eval\` 确定性抽点验算：**${vRes.event.summary}**。配置真实模型 API Key 后，我会直接针对你的具体题目和手算答案自动调用此验算器核对。`;
     onDelta?.(reply);
     return { content: reply, toolEvents: events };
   }
@@ -481,6 +580,19 @@ export async function runPersonalAgentTurn(
       ]);
 
     if (settings.modelConfig.demoMode || !settings.modelConfig.apiKey.trim()) {
+      const trimmedCoachInput = userInput.trim();
+      if (
+        (/同步/.test(trimmedCoachInput) &&
+          /状态|立即|现在|一下|手机|云端|配对|二维码/.test(trimmedCoachInput)) ||
+        (/导出/.test(trimmedCoachInput) &&
+          /课表|学习盒|教练.*(ics|日历)|seu|快照/i.test(trimmedCoachInput)) ||
+        (/验算|核验/.test(trimmedCoachInput) &&
+          /行列式|积分|求导|等价|等于|=/.test(trimmedCoachInput)) ||
+        (/^(开启|切|切换|关闭|退出|取消)?(高压)?保底(模式)?$/.test(trimmedCoachInput))
+      ) {
+        return runDemoPersonalAgentTurn(params);
+      }
+
       const boxLines =
         tomorrowJournal.planBoxes.length > 0
           ? tomorrowJournal.planBoxes
@@ -670,10 +782,19 @@ export async function runPersonalAgentTurn(
     return runDemoPersonalAgentTurn(params);
   }
 
-  const studyPlan = await loadStudyPlan();
+  const [studyPlan, coachSummary] = await Promise.all([
+    loadStudyPlan(),
+    loadPersonalAgentCoachSummary().catch(() => undefined)
+  ]);
+  const basePageContext = bridge.getPageContext();
+  const enrichedPageContext = {
+    ...basePageContext,
+    syncSummary: basePageContext.syncSummary ?? bridge.getSyncSummary?.(),
+    coachSummary: basePageContext.coachSummary ?? coachSummary
+  };
   const systemPrompt = buildPersonalAgentSystemPrompt({
     profile,
-    pageContext: bridge.getPageContext(),
+    pageContext: enrichedPageContext,
     studyPlan,
     contextSummary: prepared.contextSummary,
     fullAutoMode

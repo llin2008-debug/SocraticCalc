@@ -4,7 +4,7 @@
  * - 严格遵守 COACH.md：翻笔记或卡住绝不标排期完成，自动顺延到下一个未满每日上限的回炉日
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -54,28 +54,55 @@ export const CoachReviewModal: React.FC<CoachReviewModalProps> = ({
   const [running, setRunning] = useState(true);
   const [stuckNote, setStuckNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const deadlineAtRef = useRef<number | null>(null);
+  const secondsLeftRef = useRef<number>(secondsLeft);
+  secondsLeftRef.current = secondsLeft;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      deadlineAtRef.current = null;
+      return;
+    }
     setIndex(0);
     setRevealed(false);
     setSecondsLeft(EIGHT_MINUTES_SEC);
+    deadlineAtRef.current = Date.now() + EIGHT_MINUTES_SEC * 1000;
     setRunning(true);
     setStuckNote('');
   }, [open]);
 
+  // 绝对时间戳差值防漂移计时（手机锁屏/切后台回来仍准确扣减）
   useEffect(() => {
-    if (!open || !running || revealed) return;
-    const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
+    if (!open || !running || revealed) {
+      deadlineAtRef.current = null;
+      return;
+    }
+    if (deadlineAtRef.current === null) {
+      deadlineAtRef.current = Date.now() + secondsLeftRef.current * 1000;
+    }
+    const syncRemaining = () => {
+      if (deadlineAtRef.current === null) return;
+      const remaining = Math.max(
+        0,
+        Math.ceil((deadlineAtRef.current - Date.now()) / 1000)
+      );
+      setSecondsLeft(remaining);
+      if (remaining <= 0) {
+        deadlineAtRef.current = null;
+        setRunning(false);
+      }
+    };
+    const id = window.setInterval(syncRemaining, 500);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        syncRemaining();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [open, running, revealed]);
 
   if (!open) return null;
@@ -90,6 +117,7 @@ export const CoachReviewModal: React.FC<CoachReviewModalProps> = ({
       setStuckNote('');
       setRevealed(false);
       setSecondsLeft(EIGHT_MINUTES_SEC);
+      deadlineAtRef.current = Date.now() + EIGHT_MINUTES_SEC * 1000;
       setRunning(true);
       if (index + 1 < items.length) {
         setIndex((i) => i + 1);
@@ -199,6 +227,8 @@ export const CoachReviewModal: React.FC<CoachReviewModalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        deadlineAtRef.current =
+                          Date.now() + EIGHT_MINUTES_SEC * 1000;
                         setSecondsLeft(EIGHT_MINUTES_SEC);
                         setRunning(true);
                       }}

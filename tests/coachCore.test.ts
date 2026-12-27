@@ -2,10 +2,18 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildCoachScheduleIcs } from '../src/lib/agent/icsUtils.ts';
 import {
+  buildPendingActionsSummary,
+  formatConfirmActionShortLabel
+} from '../src/lib/agent/personalAgentPendingActions.ts';
+import {
+  executePersonalAgentConfirm,
   executePersonalAgentTool,
+  executePersonalAgentUndo,
   PERSONAL_AGENT_TOOLS,
   type PersonalAgentHostBridge
 } from '../src/lib/agent/personalAgentTools.ts';
+import { sanitizePersonalAgentProfile } from '../src/lib/agent/personalAgentProfile.ts';
+import { buildPersonalAgentSystemPrompt } from '../src/lib/prompts/personalAgent.ts';
 import {
   buildOrRefreshJournal,
   COACH_ANSWER_SEPARATOR,
@@ -28,9 +36,14 @@ import {
 } from '../src/lib/coach/coachContextBuilder.ts';
 import {
   archiveCurrentCoachWeekAndRollover,
+  loadCoachJournal,
+  loadCoachState,
+  loadCoachWeekThreadMessages,
+  listMistakeCoachMetas,
   resolveHomeAdaptivePill,
   saveCoachExamLocks,
   saveCoachJournal,
+  saveCoachWeaknesses,
   saveCoachWeekThreadMessages,
   upsertMistakeCoachMetas
 } from '../src/lib/coach/coachRepo.ts';
@@ -865,8 +878,8 @@ describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & ada
     assert.match(snapshotMd, /80_meta\/state\.json/);
   });
 
-  it('enforces exam_locks across RAG retriever, session read_messages, mistakes, study guides & get_app_context while keeping tool count <= 10', async () => {
-    assert.ok(PERSONAL_AGENT_TOOLS.length <= 10);
+  it('enforces exam_locks across RAG retriever, session read_messages, mistakes, study guides & get_app_context while keeping tool count <= 12', async () => {
+    assert.equal(PERSONAL_AGENT_TOOLS.length, 12);
 
     const activeLocks: CoachExamLockEntry[] = [
       {
@@ -1149,5 +1162,355 @@ describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & ada
       examLocks: []
     });
     assert.match(ctxPrompt, /✅ 完成/);
+  });
+
+  it('supports 12-tool PersonalAgent integration: manage_coach_workspace, verify_math_numerically, sync summary/modals, mistake-review scheduling & rollover carryover', async () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const store = new Map<string, string>();
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+        clear: () => store.clear()
+      }
+    };
+    resetDexieReadyForReload();
+
+    try {
+      const openedModals: string[] = [];
+      let syncTriggered = 0;
+      const highPressureUpdates: boolean[] = [];
+
+      const mockBridge: PersonalAgentHostBridge = {
+        getSessions: () => [],
+        getSubjects: () => [],
+        getEnabledGems: () => [],
+        getPageContext: () => ({
+          activeTab: 'agent',
+          currentThemeId: 'parchment-light',
+          activeGemName: '严格苏格拉底导师',
+          sessionCount: 0,
+          archivedSessionCount: 0,
+          dueFlashcardCount: 0,
+          pendingMistakeCount: 0,
+          demoMode: true,
+          syncSummary: {
+            enabled: true,
+            status: 'idle',
+            isOnline: true,
+            pendingCount: 2,
+            lastSyncedAt: '2026-12-28T00:15:00.000Z',
+            vaultIdShort: 'vlt_1234'
+          },
+          coachSummary: {
+            weekCode: '2026-W52',
+            highPressureMode: false,
+            boxesDone: 1,
+            boxesTotal: 2,
+            eveningReported: false,
+            dueReviewCount: 1,
+            nearestExamTitle: '高数期末',
+            nearestExamDaysLeft: 10
+          }
+        }),
+        getCurrentThemeId: () => 'parchment-light',
+        getActiveGemId: () => 'builtin-gem-socratic',
+        getSyncSummary: () => ({
+          enabled: true,
+          status: 'idle',
+          isOnline: true,
+          pendingCount: 2,
+          lastSyncedAt: '2026-12-28T00:15:00.000Z',
+          vaultIdShort: 'vlt_1234',
+          lastError: null
+        }),
+        onOpenModal: (modal) => {
+          openedModals.push(modal);
+        },
+        onTriggerSyncNow: async () => {
+          syncTriggered += 1;
+          return {
+            enabled: true,
+            status: 'idle',
+            isOnline: true,
+            pendingCount: 0,
+            lastSyncedAt: '2026-12-28T00:20:00.000Z',
+            lastError: null
+          };
+        },
+        onSetCoachHighPressure: (enabled) => {
+          highPressureUpdates.push(enabled);
+        },
+        onNavigateTab: () => {},
+        onSelectSession: () => {},
+        onCreateSession: () => {
+          throw new Error('not needed');
+        },
+        onMutateSessions: () => {},
+        onDeleteSessions: () => {},
+        onSelectTheme: () => {},
+        onSelectGem: () => {},
+        onTriggerStudyGuide: () => {},
+        onDataMutated: () => {}
+      };
+
+      // 1. 确认工具总数精确为 12，且包含新工具
+      const toolNames = PERSONAL_AGENT_TOOLS.map((t) => t.function.name);
+      assert.equal(toolNames.length, 12);
+      assert.ok(toolNames.includes('manage_coach_workspace'));
+      assert.ok(toolNames.includes('verify_math_numerically'));
+
+      // 2. get_app_context 返回脱敏 sync 摘要与教练概览（绝无 secret 字段）
+      const ctxRes = await executePersonalAgentTool(
+        'get_app_context',
+        JSON.stringify({ includeArchived: false }),
+        mockBridge
+      );
+      const ctxPayload = JSON.parse(ctxRes.toolMessageContent) as {
+        sync?: { enabled: boolean; pendingCount: number; syncSecret?: string };
+        coachOverview?: { todayBoxesTotal: number; eveningReported: boolean };
+      };
+      assert.equal(ctxPayload.sync?.enabled, true);
+      assert.equal(ctxPayload.sync?.pendingCount, 2);
+      assert.equal(ctxPayload.sync?.syncSecret, undefined);
+      assert.equal(typeof ctxPayload.coachOverview?.todayBoxesTotal, 'number');
+
+      // 3. System Prompt 包含 12 工具说明与 L0 教练/同步实时行
+      const prompt = buildPersonalAgentSystemPrompt({
+        profile: sanitizePersonalAgentProfile({ name: '管家' }),
+        pageContext: mockBridge.getPageContext(),
+        studyPlan: { deadlines: [], todos: [], updatedAt: '' }
+      });
+      assert.match(prompt, /12 个受控工具/);
+      assert.match(prompt, /每日教练（2026-W52）：今日学习盒 1\/2/);
+      assert.match(prompt, /跨端同步：已同步（待推 2 项，在线/);
+
+      // 4. verify_math_numerically 确定性验算（通过与失败）
+      const detOk = await executePersonalAgentTool(
+        'verify_math_numerically',
+        JSON.stringify({
+          mode: 'matrix_det',
+          matrix: [
+            [1, 2],
+            [3, 4]
+          ],
+          expectedValue: -2
+        }),
+        mockBridge
+      );
+      assert.equal(detOk.event.status, 'done');
+      assert.equal(JSON.parse(detOk.toolMessageContent).verified, true);
+
+      const intOk = await executePersonalAgentTool(
+        'verify_math_numerically',
+        JSON.stringify({
+          mode: 'definite_integral',
+          integrand: 'sin(x)^3',
+          lower: '0',
+          upper: 'pi/2',
+          expectedValue: '2/3'
+        }),
+        mockBridge
+      );
+      assert.equal(JSON.parse(intOk.toolMessageContent).verified, true);
+
+      const intBad = await executePersonalAgentTool(
+        'verify_math_numerically',
+        JSON.stringify({
+          mode: 'definite_integral',
+          integrand: 'sin(x)^3',
+          lower: '0',
+          upper: 'pi/2',
+          expectedValue: '1'
+        }),
+        mockBridge
+      );
+      assert.equal(JSON.parse(intBad.toolMessageContent).verified, false);
+
+      // 5. navigate_and_theme 支持打开设置同步区 / 教练工具箱与立即同步
+      const navRes = await executePersonalAgentTool(
+        'navigate_and_theme',
+        JSON.stringify({ openModal: 'settings_sync', triggerSyncNow: true }),
+        mockBridge
+      );
+      assert.deepEqual(openedModals, ['settings_sync']);
+      assert.equal(syncTriggered, 1);
+      assert.equal(JSON.parse(navRes.toolMessageContent).sync?.pendingCount, 0);
+
+      await executePersonalAgentTool(
+        'navigate_and_theme',
+        JSON.stringify({ openModal: 'coach_toolbox' }),
+        mockBridge
+      );
+      assert.deepEqual(openedModals, ['settings_sync', 'coach_toolbox']);
+
+      // 6. manage_coach_workspace: 查状态、勾盒（不误标 submitted）+ 撤销、切保底 + 撤销、增改考试 + 撤销
+      const targetDate = '2026-12-28';
+      const statusRes = await executePersonalAgentTool(
+        'manage_coach_workspace',
+        JSON.stringify({ action: 'get_coach_status', date: targetDate }),
+        mockBridge
+      );
+      const statusPayload = JSON.parse(statusRes.toolMessageContent) as {
+        boxes: Array<{ id: string; index: number; status: string }>;
+      };
+      assert.ok(statusPayload.boxes.length >= 1);
+
+      const toggleRes = await executePersonalAgentTool(
+        'manage_coach_workspace',
+        JSON.stringify({
+          action: 'toggle_box_done',
+          date: targetDate,
+          boxIndex: 1,
+          done: true
+        }),
+        mockBridge
+      );
+      assert.equal(toggleRes.event.status, 'done');
+      assert.ok(toggleRes.event.undo);
+      const afterToggle = await loadCoachJournal(targetDate);
+      assert.equal(afterToggle?.actual.submitted, false);
+      assert.equal(
+        afterToggle?.actual.boxResults.find(
+          (r) => r.boxId === statusPayload.boxes[0].id
+        )?.status,
+        'done'
+      );
+
+      await executePersonalAgentUndo(toggleRes.event.undo!, mockBridge);
+      const afterUndoToggle = await loadCoachJournal(targetDate);
+      assert.equal(
+        afterUndoToggle?.actual.boxResults.find(
+          (r) => r.boxId === statusPayload.boxes[0].id
+        )?.status,
+        'pending'
+      );
+
+      highPressureUpdates.length = 0;
+      const hpRes = await executePersonalAgentTool(
+        'manage_coach_workspace',
+        JSON.stringify({
+          action: 'set_high_pressure_mode',
+          date: targetDate,
+          enabled: true
+        }),
+        mockBridge
+      );
+      assert.deepEqual(highPressureUpdates, [true]);
+      assert.ok(hpRes.event.undo);
+      await executePersonalAgentUndo(hpRes.event.undo!, mockBridge);
+      assert.deepEqual(highPressureUpdates, [true, false]);
+
+      const examRes = await executePersonalAgentTool(
+        'manage_coach_workspace',
+        JSON.stringify({
+          action: 'upsert_schedule_or_exam',
+          date: targetDate,
+          exam: { title: '线代期末模考', date: '2027-01-12', subjectId: 'linalg' }
+        }),
+        mockBridge
+      );
+      assert.equal(examRes.event.status, 'done');
+      assert.ok(examRes.event.undo);
+      const stateAfterExam = await loadCoachState();
+      assert.ok(stateAfterExam.exams.some((e) => e.title === '线代期末模考'));
+      await executePersonalAgentUndo(examRes.event.undo!, mockBridge);
+      const stateAfterExamUndo = await loadCoachState();
+      assert.ok(!stateAfterExamUndo.exams.some((e) => e.title === '线代期末模考'));
+
+      // 7. manage_mistakes_and_guide(add, scheduleCoachReview: true) 联动排入回炉队列
+      const addMistakeRes = await executePersonalAgentTool(
+        'manage_mistakes_and_guide',
+        JSON.stringify({
+          action: 'add',
+          scheduleCoachReview: true,
+          errType: '概念',
+          mistake: {
+            subject: 'calculus',
+            topic: '中值定理构造辅助函数',
+            question: '证明存在 ξ 使 f\'(ξ) + f(ξ) = 0',
+            correctIdea: '构造 g(x) = e^x f(x) 用罗尔定理'
+          }
+        }),
+        mockBridge
+      );
+      const addMistakePayload = JSON.parse(addMistakeRes.toolMessageContent) as {
+        ok: boolean;
+        coachReviewMeta?: { code: string; dueDate: string };
+      };
+      assert.equal(addMistakePayload.ok, true);
+      assert.match(addMistakePayload.coachReviewMeta?.code ?? '', /^E\d{3}$/);
+      assert.match(
+        addMistakePayload.coachReviewMeta?.dueDate ?? '',
+        /^\d{4}-\d{2}-\d{2}$/
+      );
+      const metasAfterAdd = await listMistakeCoachMetas();
+      assert.ok(
+        metasAfterAdd.some(
+          (m) => m.code === addMistakePayload.coachReviewMeta?.code
+        )
+      );
+
+      // 8. manage_coach_workspace(rollover_week) 走 L3 确认，确认后新周线程自动带入上周遗留薄弱点摘要
+      await saveCoachWeaknesses([
+        {
+          id: 'w-carry-1',
+          domain: '隐函数求导链式漏项',
+          subjectId: 'calculus',
+          status: 'blocked',
+          migrationPasses: 0,
+          evidence: '诊断卡翻笔记',
+          linkedMistakeCodes: [],
+          updatedAt: '2026-12-28T00:00:00.000Z'
+        }
+      ]);
+      const rollRes = await executePersonalAgentTool(
+        'manage_coach_workspace',
+        JSON.stringify({
+          action: 'rollover_week',
+          nextBottleneck: '定积分换元与对称性'
+        }),
+        mockBridge,
+        { fullAutoMode: false }
+      );
+      assert.equal(rollRes.event.level, 'L3');
+      assert.equal(rollRes.event.status, 'awaiting_confirm');
+      assert.equal(rollRes.event.confirm?.kind, 'rollover_coach_week');
+      assert.match(
+        formatConfirmActionShortLabel(rollRes.event.confirm!),
+        /封存 .* 并开启下周/
+      );
+      assert.match(
+        buildPendingActionsSummary([
+          {
+            msgId: 'm1',
+            eventId: rollRes.event.id,
+            event: rollRes.event,
+            confirm: rollRes.event.confirm!
+          }
+        ]),
+        /待确认：封存/
+      );
+
+      const confirmMsg = await executePersonalAgentConfirm(
+        rollRes.event.confirm!,
+        mockBridge
+      );
+      assert.match(confirmMsg, /带入 1 项未清零弱点/);
+      const nextWeekMatch = /开启 (W\d{2})/.exec(confirmMsg);
+      assert.ok(nextWeekMatch);
+      const nextWeekMsgs = await loadCoachWeekThreadMessages(nextWeekMatch[1]);
+      assert.equal(nextWeekMsgs.length, 1);
+      assert.match(nextWeekMsgs[0].text, /隐函数求导链式漏项/);
+      assert.match(nextWeekMsgs[0].text, /定积分换元与对称性/);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      resetDexieReadyForReload();
+    }
   });
 });

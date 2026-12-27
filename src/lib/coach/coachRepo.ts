@@ -6,6 +6,7 @@
  */
 
 import type {
+  CoachErrorCategory,
   CoachExamLockEntry,
   CoachJournalRecord,
   CoachScheduleConfig,
@@ -15,7 +16,10 @@ import type {
   CoachWeekPlan,
   MistakeCoachMeta
 } from '../../types/coach';
-import type { PersonalAgentMessage } from '../../types/personalAgent';
+import type {
+  PersonalAgentCoachSummary,
+  PersonalAgentMessage
+} from '../../types/personalAgent';
 import { db } from '../db/database';
 import { ensureDexieReady } from '../db/migration';
 import {
@@ -34,7 +38,10 @@ import {
   getCoachWeekday,
   selectDueReviewMistakes
 } from './boxScheduler';
-import { computeWeeklyAuditSummary } from './coachAuditEngine';
+import {
+  computeWeeklyAuditSummary,
+  findNextAvailableReviewDate
+} from './coachAuditEngine';
 import { COACH_EXAM_LOCKS_FALLBACK_KEY } from './examLockGuard';
 
 export const COACH_STATE_KEY = 'state_v1';
@@ -436,6 +443,76 @@ export async function upsertMistakeCoachMetas(
   return map;
 }
 
+function allocateNextMistakeCode(
+  existingMetas: ReadonlyArray<MistakeCoachMeta>
+): string {
+  let maxNum = 0;
+  for (const m of existingMetas) {
+    const match = /^E(\d+)$/i.exec(m.code.trim());
+    if (match) {
+      const n = Number.parseInt(match[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  const next = maxNum + 1;
+  return `E${String(next).padStart(3, '0')}`;
+}
+
+/**
+ * 为已收录错题自动生成/更新教练回炉元数据，并排入下一个未满每日回炉上限的复习槽位
+ * - 供「诊断卡一键入回炉」与 PersonalAgent `manage_mistakes_and_guide(add)` 共享
+ */
+export async function scheduleMistakeForCoachReview(params: {
+  mistakeId: string;
+  title: string;
+  subjectId?: string;
+  errType?: CoachErrorCategory;
+  source?: string;
+  triggerSignal?: string;
+  fastRoute?: string;
+  preferredDueDate?: string;
+  todayKey?: string;
+}): Promise<MistakeCoachMeta> {
+  const todayKey = params.todayKey ?? getLocalDateKey();
+  const [schedule, allMetas] = await Promise.all([
+    loadCoachSchedule(),
+    listMistakeCoachMetas()
+  ]);
+  const existing = allMetas.find((m) => m.mistakeId === params.mistakeId);
+  const dueDate =
+    params.preferredDueDate && /^\d{4}-\d{2}-\d{2}$/.test(params.preferredDueDate)
+      ? params.preferredDueDate
+      : findNextAvailableReviewDate({
+          fromDate: addDaysToDateKey(todayKey, 1),
+          schedule,
+          existingMetas: allMetas,
+          excludeMistakeId: params.mistakeId
+        });
+  const nowIso = new Date().toISOString();
+  const entry: MistakeCoachMeta = {
+    mistakeId: params.mistakeId,
+    code: existing?.code ?? allocateNextMistakeCode(allMetas),
+    title: params.title.trim().slice(0, 60) || existing?.title || '诊断错题',
+    subjectId: params.subjectId ?? existing?.subjectId,
+    servesGoal: existing?.servesGoal,
+    kind: existing?.kind ?? 'error',
+    errType: params.errType ?? existing?.errType ?? '步骤',
+    source: params.source ?? existing?.source ?? '诊断卡',
+    dueDate,
+    confirmed: true,
+    scheduleDone: false,
+    independentPasses: existing?.independentPasses ?? 0,
+    examPriority: existing?.examPriority ?? 50,
+    triggerSignal: params.triggerSignal ?? existing?.triggerSignal,
+    fastRoute: params.fastRoute ?? existing?.fastRoute,
+    lastAttemptDate: existing?.lastAttemptDate,
+    lastAttemptMode: existing?.lastAttemptMode,
+    updatedAt: nowIso
+  };
+  await upsertMistakeCoachMetas([entry]);
+  return entry;
+}
+
 // ---------------- 3. 每日 Journal（按日期 YYYY-MM-DD 独立分片存储与同步） ----------------
 
 export async function loadCoachJournal(
@@ -697,6 +774,8 @@ export async function archiveCurrentCoachWeekAndRollover(params: {
   archivedWeekCode: string;
   nextMeta: CoachWeeklyThreadMeta;
   nextWeekPlan: CoachWeekPlan;
+  carryoverWeaknessCount: number;
+  carryoverReviewCount: number;
 }> {
   const todayKey = params.todayKey ?? getLocalDateKey();
   const nowIso = new Date().toISOString();
@@ -759,10 +838,11 @@ export async function archiveCurrentCoachWeekAndRollover(params: {
   ]);
 
   // 同步更新周计划并保留本周审计留档
-  const [weekPlan, journals, metas] = await Promise.all([
+  const [weekPlan, journals, metas, weaknesses] = await Promise.all([
     loadCoachWeekPlan(),
     listCoachJournals(),
-    listMistakeCoachMetas()
+    listMistakeCoachMetas(),
+    loadCoachWeaknesses()
   ]);
   const auditSummary = computeWeeklyAuditSummary({
     weekCode: curMeta.weekCode,
@@ -773,11 +853,68 @@ export async function archiveCurrentCoachWeekAndRollover(params: {
     nowIso
   });
 
+  // 汇总上周未清零的薄弱点与待回炉错题，作为新周线程的开场接续摘要，避免滚周断档
+  const unresolvedWeaknesses = weaknesses
+    .filter((w) => w.status === 'blocked' || w.status === 'partial')
+    .slice(0, 6);
+  const pendingReviews = metas
+    .filter((m) => !m.scheduleDone && Boolean(m.dueDate) && m.dueDate <= nextMonday)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+    .slice(0, 8);
+
+  const fmtPct = (v: number | null) =>
+    v === null ? '—' : `${Math.round(v * 100)}%`;
+  const carryoverLines: string[] = [
+    `已封存 **${curMeta.weekCode}**（${curMeta.startDate} ~ ${curMeta.endDate}）为只读周报，正式开启 **${nextBounds.weekCode}**（${nextBounds.startDate} ~ ${nextBounds.endDate}）。`,
+    '',
+    `### 上周三率归档`,
+    `- 盒子完成率：**${fmtPct(auditSummary.completionRate)}**（${auditSummary.boxesDone}/${auditSummary.boxesPlanned}）｜闭卷独立诊断：**${fmtPct(auditSummary.diagIndependentRate)}**｜回炉率：**${fmtPct(auditSummary.reviewRate)}**`
+  ];
+  const resolvedBottleneck = params.nextBottleneck?.trim() || weekPlan.bottleneck;
+  if (resolvedBottleneck) {
+    carryoverLines.push(`- 本周主瓶颈：**${resolvedBottleneck}**`);
+  }
+  if (unresolvedWeaknesses.length > 0) {
+    carryoverLines.push('', `### 上周遗留未清零薄弱点（${unresolvedWeaknesses.length} 项）`);
+    for (const w of unresolvedWeaknesses) {
+      carryoverLines.push(
+        `- [${w.status === 'blocked' ? '受阻' : '部分通过'}] **${w.domain}**（独立迁移 ${w.migrationPasses} 次）`
+      );
+    }
+  }
+  if (pendingReviews.length > 0) {
+    carryoverLines.push('', `### 带入本周到期/积压回炉（${pendingReviews.length} 道）`);
+    for (const m of pendingReviews) {
+      carryoverLines.push(`- **${m.code}** ${m.title}（原排期 ${m.dueDate}）`);
+    }
+  }
+  if (unresolvedWeaknesses.length === 0 && pendingReviews.length === 0) {
+    carryoverLines.push('', '上周无积压薄弱点或逾期回炉，本周可轻装上阵推进新章节。');
+  }
+
+  const carryoverOpeningMsg: PersonalAgentMessage = {
+    id: `coach_rollover_${nextBounds.weekCode}_${Date.now()}`,
+    role: 'assistant',
+    text: carryoverLines.join('\n'),
+    createdAt: nowIso,
+    agentName: '学习教练',
+    agentBadge: '🧭',
+    isBriefing: true
+  };
+  await saveCoachWeekThreadMessages(nextMeta.weekCode, [carryoverOpeningMsg]);
+  nextMeta.messageCount = 1;
+  await writeCoachRecord(
+    COACH_WEEK_THREAD_META_KEY,
+    LS_WEEK_THREAD_META_KEY,
+    nextMeta,
+    nowIso
+  );
+
   const nextWeekPlan = await saveCoachWeekPlan({
     weekCode: nextBounds.weekCode,
     startDate: nextBounds.startDate,
     endDate: nextBounds.endDate,
-    bottleneck: params.nextBottleneck?.trim() || weekPlan.bottleneck,
+    bottleneck: resolvedBottleneck,
     cuts:
       params.nextCuts && params.nextCuts.length > 0
         ? params.nextCuts
@@ -793,7 +930,9 @@ export async function archiveCurrentCoachWeekAndRollover(params: {
   return {
     archivedWeekCode: curMeta.weekCode,
     nextMeta,
-    nextWeekPlan
+    nextWeekPlan,
+    carryoverWeaknessCount: unresolvedWeaknesses.length,
+    carryoverReviewCount: pendingReviews.length
   };
 }
 
@@ -960,5 +1099,48 @@ export async function loadHomeCoachMinimalSnapshot(
     dueReviewCount,
     nearestExam: upcomingExams[0],
     pill
+  };
+}
+
+/**
+ * 供 PersonalAgent L0 实时快照使用的轻量教练摘要（不含大体积正文）
+ */
+export async function loadPersonalAgentCoachSummary(
+  todayKey = getLocalDateKey()
+): Promise<PersonalAgentCoachSummary> {
+  const [state, weekPlan, metas, todayJournal] = await Promise.all([
+    loadCoachState(),
+    loadCoachWeekPlan(),
+    listMistakeCoachMetas(),
+    ensureCoachJournalForDate(todayKey)
+  ]);
+
+  const dueReviewCount = selectDueReviewMistakes(metas, todayKey).length;
+  const boxesTotal = todayJournal.planBoxes.length;
+  const boxesDone = todayJournal.planBoxes.filter(
+    (b) =>
+      todayJournal.actual.boxResults.find((r) => r.boxId === b.id)?.status ===
+      'done'
+  ).length;
+  const upcomingExams = state.exams
+    .map((ex) => ({
+      title: ex.title,
+      daysLeft: computeDaysUntilDeadline(ex.date, todayKey)
+    }))
+    .filter(
+      (x): x is { title: string; daysLeft: number } =>
+        x.daysLeft !== null && x.daysLeft >= 0
+    )
+    .sort((a, b) => a.daysLeft - b.daysLeft);
+
+  return {
+    weekCode: weekPlan.weekCode,
+    highPressureMode: Boolean(todayJournal.actual.highPressureFallback),
+    boxesDone,
+    boxesTotal,
+    eveningReported: Boolean(todayJournal.actual.submitted),
+    dueReviewCount,
+    nearestExamTitle: upcomingExams[0]?.title,
+    nearestExamDaysLeft: upcomingExams[0]?.daysLeft
   };
 }

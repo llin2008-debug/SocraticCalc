@@ -5,8 +5,9 @@
  * - 交卷展开后强制勾选「闭卷独立 / 翻笔记 / 未做」并写回今日 CoachJournalActual（口述绝不计入独立）
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookPlus,
   Calculator,
   CheckCircle2,
   Clock,
@@ -39,6 +40,14 @@ export interface CoachDiagnosticCardProps {
     diagnostics: CoachDiagnosticActual[],
     stuckPoint?: string
   ) => Promise<void> | void;
+  /** 诊断题出现「翻笔记 / 未做」并保存后，可一键记入错题本并自动排入 8 分钟回炉队列 */
+  onAddToMistakeReview?: (payload: {
+    topic: string;
+    question: string;
+    wrongAttempt?: string;
+    correctIdea: string;
+    subject: 'calculus' | 'linalg';
+  }) => Promise<{ code: string; dueDate: string } | null>;
 }
 
 const TEN_MINUTES_SEC = 10 * 60;
@@ -55,7 +64,8 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
   initialDiagnostics,
   initialStuckPoint,
   readOnly = false,
-  onSubmitDiagnostics
+  onSubmitDiagnostics,
+  onAddToMistakeReview
 }) => {
   const parsed = useMemo(
     () => parseCoachReportOutput(rawText, targetDate),
@@ -90,6 +100,14 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
   );
   const [stuckNote, setStuckNote] = useState(initialStuckPoint ?? '');
   const [savedNotice, setSavedNotice] = useState(hasSavedInitial);
+  const [addingMistake, setAddingMistake] = useState(false);
+  const [addedMistakeInfo, setAddedMistakeInfo] = useState<{
+    code: string;
+    dueDate: string;
+  } | null>(null);
+  const deadlineAtRef = useRef<number | null>(null);
+  const secondsLeftRef = useRef<number>(secondsLeft);
+  secondsLeftRef.current = secondsLeft;
 
   // 当异步刷新或跨端同步回刷对应日期的诊断记录时，同步回显状态
   useEffect(() => {
@@ -121,21 +139,86 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
   const [verifyRhs, setVerifyRhs] = useState('');
   const [verifyResult, setVerifyResult] = useState<string | null>(null);
 
+  // 基于绝对时间戳差值校准倒计时，彻底防止手机锁屏或切后台后计时器漂移停表
   useEffect(() => {
-    if (!running || unlocked) return;
-    const id = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(id);
+    if (!running || unlocked) {
+      deadlineAtRef.current = null;
+      return;
+    }
+    if (deadlineAtRef.current === null) {
+      deadlineAtRef.current = Date.now() + secondsLeftRef.current * 1000;
+    }
+    const syncRemaining = () => {
+      if (deadlineAtRef.current === null) return;
+      const remaining = Math.max(
+        0,
+        Math.ceil((deadlineAtRef.current - Date.now()) / 1000)
+      );
+      setSecondsLeft(remaining);
+      if (remaining <= 0) {
+        deadlineAtRef.current = null;
+        setRunning(false);
+      }
+    };
+    const id = window.setInterval(syncRemaining, 500);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        syncRemaining();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [running, unlocked]);
 
   const canSubmit = Boolean(q1Mode && q2Mode);
+  const needsReviewFollowUp =
+    savedNotice &&
+    !readOnly &&
+    Boolean(onAddToMistakeReview) &&
+    (q1Mode === 'with_notes' ||
+      q1Mode === 'not_done' ||
+      q2Mode === 'with_notes' ||
+      q2Mode === 'not_done');
+
+  const handleQuickAddMistakeReview = async () => {
+    if (!onAddToMistakeReview || addingMistake) return;
+    setAddingMistake(true);
+    try {
+      const diagText = (parsed.diagnosticSection || frontMarkdown).trim();
+      const lowerText = `${diagText} ${stuckNote}`.toLowerCase();
+      const subject: 'calculus' | 'linalg' =
+        /矩阵|特征值|行列式|秩|线性|向量空间|谱分解|二次型|linalg/.test(lowerText)
+          ? 'linalg'
+          : 'calculus';
+      const failedLabels: string[] = [];
+      if (q1Mode === 'with_notes' || q1Mode === 'not_done') {
+        failedLabels.push(`题1(${q1Mode === 'with_notes' ? '翻笔记' : '未做'})`);
+      }
+      if (q2Mode === 'with_notes' || q2Mode === 'not_done') {
+        failedLabels.push(`题2(${q2Mode === 'with_notes' ? '翻笔记' : '未做'})`);
+      }
+      const topic = stuckNote.trim()
+        ? `${stuckNote.trim().slice(0, 32)}（诊断卡）`
+        : `${targetDate} 闭卷诊断卡 ${failedLabels.join('/')}`;
+      const res = await onAddToMistakeReview({
+        topic,
+        question: diagText.slice(0, 1400),
+        wrongAttempt: [failedLabels.join('、'), stuckNote.trim()]
+          .filter(Boolean)
+          .join('：'),
+        correctIdea: answerMarkdown.slice(0, 1400) || '请对照诊断卡答案区复盘关键步骤',
+        subject
+      });
+      if (res) {
+        setAddedMistakeInfo(res);
+      }
+    } finally {
+      setAddingMistake(false);
+    }
+  };
 
   const handleSaveScores = async () => {
     if (!q1Mode || !q2Mode || !onSubmitDiagnostics) return;
@@ -224,6 +307,7 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
                     type="button"
                     aria-label="重置倒计时"
                     onClick={() => {
+                      deadlineAtRef.current = null;
                       setRunning(false);
                       setSecondsLeft(TEN_MINUTES_SEC);
                     }}
@@ -415,6 +499,38 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
                       <span>{savedNotice ? '更新今日实际' : '写入今日实际'}</span>
                     </button>
                   </div>
+
+                  {needsReviewFollowUp && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink/10 pt-2">
+                      {addedMistakeInfo ? (
+                        <span
+                          data-coach-diag-mistake-added="true"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          已记入错题并排入回炉（{addedMistakeInfo.code} · {addedMistakeInfo.dueDate}）
+                        </span>
+                      ) : (
+                        <>
+                          <span className="text-[11px] text-amber-800 dark:text-amber-300">
+                            检测到未闭卷独立通过题，建议直接入错题回炉队列
+                          </span>
+                          <button
+                            type="button"
+                            data-coach-diag-add-mistake-btn="true"
+                            disabled={addingMistake}
+                            onClick={() => void handleQuickAddMistakeReview()}
+                            className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/12 px-2.5 py-1 text-[11px] font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 disabled:opacity-50 dark:text-amber-200"
+                          >
+                            <BookPlus className="h-3.5 w-3.5" />
+                            <span>
+                              {addingMistake ? '入队中…' : '一键记入错题回炉'}
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : null}
             </div>

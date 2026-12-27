@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
@@ -11,6 +11,7 @@ import {
   PanelLeftOpen,
   PanelRightOpen,
   Plus,
+  RefreshCw,
   Settings,
   Sparkles,
   Trash2,
@@ -71,7 +72,11 @@ export interface AppSidebarProps {
   personalAgentHasAlert?: boolean;
   syncStatus?: SyncStatusKind;
   syncPendingCount?: number;
+  syncLastSyncedAt?: string;
+  syncLastError?: string | null;
+  syncIsOnline?: boolean;
   onTriggerSyncNow?: () => void;
+  onOpenSyncSettings?: () => void;
   onToggleCollapse: () => void;
   onCloseDrawer?: () => void;
   onSelectTab: (tab: AppSidebarTabId) => void;
@@ -125,7 +130,11 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   personalAgentHasAlert = false,
   syncStatus = 'disabled',
   syncPendingCount = 0,
+  syncLastSyncedAt,
+  syncLastError = null,
+  syncIsOnline = true,
   onTriggerSyncNow,
+  onOpenSyncSettings,
   onToggleCollapse,
   onCloseDrawer,
   onSelectTab,
@@ -148,6 +157,38 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
     {}
   );
+  const [syncPopoverOpen, setSyncPopoverOpen] = useState(false);
+  const syncPopoverContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!syncPopoverOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (
+        syncPopoverContainerRef.current &&
+        !syncPopoverContainerRef.current.contains(event.target as Node)
+      ) {
+        setSyncPopoverOpen(false);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSyncPopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [syncPopoverOpen]);
+
+  const formatSyncTimeLabel = (iso?: string): string => {
+    if (!iso) return '尚未完成同步';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso.slice(0, 16).replace('T', ' ');
+    return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
 
   const archivedCount = useMemo(
     () => sessions.filter((s) => s.archived).length,
@@ -759,50 +800,127 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         ) : (
           <>
             {syncStatus !== 'disabled' && (
-              <button
-                type="button"
-                data-sidebar-sync-status={syncStatus}
-                onClick={() => {
-                  if (syncStatus === 'error') {
-                    onOpenSettings();
-                  } else {
-                    onTriggerSyncNow?.();
-                  }
-                }}
-                title={
-                  syncStatus === 'error'
-                    ? '同步异常，点击打开设置排查'
-                    : '点击立即执行端到端加密同步'
-                }
-                className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-canvas/65 hover:text-ink"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      syncStatus === 'syncing'
-                        ? 'animate-pulse bg-accent'
+              <div ref={syncPopoverContainerRef} className="relative">
+                <button
+                  type="button"
+                  data-sidebar-sync-status={syncStatus}
+                  aria-expanded={syncPopoverOpen}
+                  onClick={() => setSyncPopoverOpen((v) => !v)}
+                  title="点击查看端到端加密同步状态与快捷操作"
+                  className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-canvas/65 hover:text-ink"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        syncStatus === 'syncing'
+                          ? 'animate-pulse bg-accent'
+                          : syncStatus === 'error'
+                            ? 'bg-rose-500'
+                            : syncStatus === 'offline_queued'
+                              ? 'bg-amber-500'
+                              : 'bg-emerald-500'
+                      }`}
+                    />
+                    <span>
+                      {syncStatus === 'syncing'
+                        ? '云端同步中…'
                         : syncStatus === 'error'
-                          ? 'bg-rose-500'
+                          ? '同步异常'
                           : syncStatus === 'offline_queued'
-                            ? 'bg-amber-500'
-                            : 'bg-emerald-500'
-                    }`}
-                  />
-                  <span>
-                    {syncStatus === 'syncing'
-                      ? '云端同步中…'
-                      : syncStatus === 'error'
-                        ? '同步异常'
-                        : syncStatus === 'offline_queued'
-                          ? `待同步 ${syncPendingCount} 项`
-                          : '跨端已同步'}
+                            ? `待同步 ${syncPendingCount} 项`
+                            : '跨端已同步'}
+                    </span>
                   </span>
-                </span>
-                <span className="text-[10px] opacity-70">
-                  {syncStatus === 'error' ? '检查' : '同步'}
-                </span>
-              </button>
+                  <span className="text-[10px] opacity-70">
+                    {syncStatus === 'error' ? '详情' : '状态'}
+                  </span>
+                </button>
+
+                {syncPopoverOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="跨端加密同步状态"
+                    data-sidebar-sync-popover="true"
+                    className="sc-popover-enter absolute bottom-full left-0 right-0 z-40 mb-1.5 rounded-2xl border border-ink/12 bg-canvas p-3 text-xs text-ink shadow-xl"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-ink">
+                        E2EE 跨端同步
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                          syncStatus === 'error'
+                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : syncStatus === 'offline_queued'
+                              ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                              : syncStatus === 'syncing'
+                                ? 'bg-accent-soft text-accent'
+                                : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {syncStatus === 'syncing'
+                          ? '同步中'
+                          : syncStatus === 'error'
+                            ? '异常'
+                            : syncStatus === 'offline_queued'
+                              ? '离线待推'
+                              : '已同步'}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 space-y-1 text-[11px] text-muted">
+                      <div className="flex items-center justify-between">
+                        <span>最近同步</span>
+                        <span className="font-mono text-ink/80">
+                          {formatSyncTimeLabel(syncLastSyncedAt)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>待推队列</span>
+                        <span className="font-mono text-ink/80">
+                          {syncPendingCount} 项 · {syncIsOnline ? '在线' : '离线'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {syncLastError && (
+                      <p className="mt-2 break-words rounded-lg border border-rose-500/25 bg-rose-500/10 px-2 py-1 text-[10px] leading-relaxed text-rose-700 dark:text-rose-300">
+                        {syncLastError}
+                      </p>
+                    )}
+
+                    <div className="mt-2.5 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-sidebar-sync-now-btn="true"
+                        disabled={syncStatus === 'syncing'}
+                        onClick={() => {
+                          onTriggerSyncNow?.();
+                          setSyncPopoverOpen(false);
+                        }}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-accent px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                        />
+                        <span>立即同步</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-sidebar-sync-settings-btn="true"
+                        onClick={() => {
+                          setSyncPopoverOpen(false);
+                          (onOpenSyncSettings ?? onOpenSettings)();
+                        }}
+                        className="inline-flex items-center justify-center rounded-xl border border-ink/12 bg-surface/70 px-2.5 py-1.5 text-[11px] font-medium text-ink hover:bg-surface"
+                      >
+                        配对设置
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
 
             <button
