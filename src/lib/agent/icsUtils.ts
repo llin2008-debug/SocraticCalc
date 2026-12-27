@@ -4,8 +4,14 @@
  * - 反向导出：将 StudyPlanData 中的未完成 DDL（带提前 1 天提醒）与今日及未来待办导出为标准 .ics 文件，一键导入系统日历
  */
 
+import type {
+  CoachScheduleConfig,
+  CoachState,
+  MistakeCoachMeta
+} from '../../types/coach';
 import type { StudyPlanData } from '../../types/personalAgent';
 import { addDaysToDateKey, getLocalDateKey } from '../db/studyPlanRepo';
+import { generateDailyBoxes, getCoachWeekday } from '../coach/boxScheduler';
 
 export interface ParsedIcsEvent {
   summary: string;
@@ -364,5 +370,230 @@ export function buildStudyPlanIcs(
     eventCount: deadlines.length + todos.length,
     ddlCount: deadlines.length,
     todoCount: todos.length
+  };
+}
+
+function toCompactDateTime(dateKey: string, hhmm: string): string {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  const h = m ? pad2(Number(m[1])) : '09';
+  const min = m ? m[2] : '00';
+  return `${toCompactDate(dateKey)}T${h}${min}00`;
+}
+
+function addMinutesToHhmm(hhmm: string, deltaMinutes: number): string {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!m) return hhmm;
+  const total = Math.min(23 * 60 + 59, Number(m[1]) * 60 + Number(m[2]) + deltaMinutes);
+  return `${pad2(Math.floor(total / 60))}:${pad2(total % 60)}`;
+}
+
+export interface BuildCoachScheduleIcsParams {
+  state: CoachState;
+  schedule: CoachScheduleConfig;
+  /** 导出窗口起止日期 YYYY-MM-DD（闭区间，单次上限 180 天） */
+  startDate: string;
+  endDate: string;
+  mistakeMetas?: ReadonlyArray<MistakeCoachMeta>;
+  bottleneck?: string;
+  calendarName?: string;
+  timezone?: string;
+  now?: Date;
+}
+
+export interface BuildCoachScheduleIcsResult {
+  content: string;
+  eventCount: number;
+  boxEventCount: number;
+  examEventCount: number;
+  systemEventCount: number;
+}
+
+/**
+ * 消费同一份 CoachScheduleConfig + CoachState，导出带精确时段、VTIMEZONE、RRULE 与 VALARM 的教练日历 .ics
+ * （移植并升级自 D:\seu\90_scripts\make_ics.py）
+ */
+export function buildCoachScheduleIcs(
+  params: BuildCoachScheduleIcsParams
+): BuildCoachScheduleIcsResult {
+  const {
+    state,
+    schedule,
+    startDate,
+    endDate,
+    mistakeMetas = [],
+    bottleneck = '',
+    calendarName = 'SocraticCalc 学习教练日程',
+    timezone = 'Asia/Shanghai',
+    now = new Date()
+  } = params;
+
+  const dtStamp = formatUtcStamp(now);
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//SocraticCalc//CoachCalendar 3.0//ZH',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${escapeIcsText(calendarName)}`,
+    `X-WR-TIMEZONE:${timezone}`,
+    'BEGIN:VTIMEZONE',
+    `TZID:${timezone}`,
+    'BEGIN:STANDARD',
+    'DTSTART:19700101T000000',
+    'TZOFFSETFROM:+0800',
+    'TZOFFSETTO:+0800',
+    'TZNAME:CST',
+    'END:STANDARD',
+    'END:VTIMEZONE'
+  ];
+
+  let boxEventCount = 0;
+  let examEventCount = 0;
+  let systemEventCount = 0;
+
+  // 1. 逐日展开确定性学习盒（天然融合单日例外、考试窗口、考试日速览与精准验收描述）
+  let cursor = startDate;
+  let daysGuard = 0;
+  while (cursor <= endDate && daysGuard < 180) {
+    const plan = generateDailyBoxes({
+      targetDate: cursor,
+      state,
+      schedule,
+      mistakeMetas,
+      bottleneck
+    });
+
+    for (const box of plan.boxes) {
+      const descLines = [
+        `定位：${box.location}`,
+        `起手：${box.starter}`,
+        `主体：${box.body}`,
+        `验收：${box.criteria}`,
+        `卡住：${box.stuckRule}`
+      ];
+      const cat = plan.inExamWindow ? '考前冲刺' : '学习盒';
+      lines.push(
+        'BEGIN:VEVENT',
+        `UID:sc-coach-box-${cursor}-${box.index}@socraticcalc.local`,
+        `DTSTAMP:${dtStamp}`,
+        `DTSTART;TZID=${timezone}:${toCompactDateTime(cursor, box.start)}`,
+        `DTEND;TZID=${timezone}:${toCompactDateTime(cursor, box.end)}`,
+        `SUMMARY:${escapeIcsText(box.title)}`,
+        `DESCRIPTION:${escapeIcsText(descLines.join('\n'))}`,
+        `CATEGORIES:${cat}`,
+        ...(box.kind === 'mock_exam' || box.kind === 'pre_exam'
+          ? [
+              'BEGIN:VALARM',
+              'TRIGGER:-PT5M',
+              'ACTION:DISPLAY',
+              `DESCRIPTION:${escapeIcsText(box.title)}`,
+              'END:VALARM'
+            ]
+          : []),
+        'END:VEVENT'
+      );
+      boxEventCount += 1;
+    }
+
+    cursor = addDaysToDateKey(cursor, 1);
+    daysGuard += 1;
+  }
+
+  // 2. 考试全日事件
+  for (const exam of state.exams) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(exam.date)) continue;
+    if (exam.date < startDate || exam.date > endDate) continue;
+    const nextDay = addDaysToDateKey(exam.date, 1);
+    const descParts = [
+      exam.timeRange ? `时间：${exam.timeRange}` : '',
+      exam.location ? `考场：${exam.location}` : '',
+      exam.mode ? `形式：${exam.mode}` : '',
+      exam.scope ? `范围：${exam.scope}` : '',
+      exam.weightNote ? `权重：${exam.weightNote}` : ''
+    ].filter(Boolean);
+
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:sc-coach-exam-${exam.id}@socraticcalc.local`,
+      `DTSTAMP:${dtStamp}`,
+      `DTSTART;VALUE=DATE:${toCompactDate(exam.date)}`,
+      `DTEND;VALUE=DATE:${toCompactDate(nextDay)}`,
+      `SUMMARY:${escapeIcsText(`[考试] ${exam.title}`)}`,
+      ...(descParts.length > 0
+        ? [`DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`]
+        : []),
+      'CATEGORIES:考试',
+      'BEGIN:VALARM',
+      'TRIGGER:-P1D',
+      'ACTION:DISPLAY',
+      `DESCRIPTION:${escapeIcsText(`明天考试：${exam.title}`)}`,
+      'END:VALARM',
+      'END:VEVENT'
+    );
+    examEventCount += 1;
+  }
+
+  // 3. 系统级固定提醒（每日晚间汇报 + 每周审计）
+  if (startDate <= endDate) {
+    // 东八区 endDate 23:59:59 对应 UTC endDate 15:59:59Z
+    const untilUtc = `${toCompactDate(endDate)}T155959Z`;
+    const reportStart = schedule.dailyReportTime || '21:30';
+    const reportEnd = addMinutesToHhmm(reportStart, 25);
+
+    lines.push(
+      'BEGIN:VEVENT',
+      'UID:sc-coach-daily-report@socraticcalc.local',
+      `DTSTAMP:${dtStamp}`,
+      `DTSTART;TZID=${timezone}:${toCompactDateTime(startDate, reportStart)}`,
+      `DTEND;TZID=${timezone}:${toCompactDateTime(startDate, reportEnd)}`,
+      `RRULE:FREQ=DAILY;UNTIL=${untilUtc}`,
+      `SUMMARY:${escapeIcsText(`出次日方案（${reportStart} 晚间汇报）`)}`,
+      `DESCRIPTION:${escapeIcsText('勾完今日实际 → 本周教练审稿与 2 道闭卷 10 分钟诊断题 → 确认次日盒子')}`,
+      'CATEGORIES:系统',
+      'BEGIN:VALARM',
+      'TRIGGER:PT0M',
+      'ACTION:DISPLAY',
+      `DESCRIPTION:${escapeIcsText('晚间学习结算与次日方案')}`,
+      'END:VALARM',
+      'END:VEVENT'
+    );
+    systemEventCount += 1;
+
+    // 定位窗口内第一个周审计日
+    const startWd = getCoachWeekday(startDate);
+    const deltaAudit = (schedule.weeklyAuditWeekday - startWd + 7) % 7;
+    const firstAuditDate = addDaysToDateKey(startDate, deltaAudit);
+    if (firstAuditDate <= endDate) {
+      const auditStart = schedule.weeklyAuditTime || '21:00';
+      const auditEnd = addMinutesToHhmm(auditStart, 15);
+      lines.push(
+        'BEGIN:VEVENT',
+        'UID:sc-coach-weekly-audit@socraticcalc.local',
+        `DTSTAMP:${dtStamp}`,
+        `DTSTART;TZID=${timezone}:${toCompactDateTime(firstAuditDate, auditStart)}`,
+        `DTEND;TZID=${timezone}:${toCompactDateTime(firstAuditDate, auditEnd)}`,
+        `RRULE:FREQ=WEEKLY;UNTIL=${untilUtc}`,
+        `SUMMARY:${escapeIcsText('周审计（三率核算 · 2 分钟）')}`,
+        `DESCRIPTION:${escapeIcsText('核算完成率/独立诊断率/回炉率 → 确认下周唯一瓶颈与取舍 → 自动滚周开启新线程')}`,
+        'CATEGORIES:系统',
+        'BEGIN:VALARM',
+        'TRIGGER:-PT5M',
+        'ACTION:DISPLAY',
+        `DESCRIPTION:${escapeIcsText('周审计即将开始')}`,
+        'END:VALARM',
+        'END:VEVENT'
+      );
+      systemEventCount += 1;
+    }
+  }
+
+  lines.push('END:VCALENDAR');
+
+  return {
+    content: `${lines.join('\r\n')}\r\n`,
+    eventCount: boxEventCount + examEventCount + systemEventCount,
+    boxEventCount,
+    examEventCount,
+    systemEventCount
   };
 }

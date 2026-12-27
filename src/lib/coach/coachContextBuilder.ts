@@ -1,0 +1,368 @@
+/**
+ * 确定性教练上下文拼装器与禁读卷过滤器（移植自 D:\seu\90_scripts\context.py）
+ * - 零探索成本、零 DOM 依赖：一次性把目标、教练口径、周计划、状态、昨日实际、近期错题与明日骨架拼成干净上下文
+ * - 物理拦截考前锁定（禁读）的 RAG 文档与试卷，杜绝模考前答案泄漏
+ */
+
+import type {
+  CoachBox,
+  CoachExamEntry,
+  CoachExamLockEntry,
+  CoachJournalRecord,
+  CoachState,
+  CoachWeaknessEntry,
+  CoachWeaknessStatus,
+  CoachWeekPlan,
+  MistakeCoachMeta
+} from '../../types/coach';
+import type { ExamDocument } from '../../types/rag';
+import { computeDaysUntilDeadline } from '../db/studyPlanRepo';
+import { COACH_ANSWER_SEPARATOR } from './boxScheduler';
+
+const WEAKNESS_STATUS_LABELS: Record<CoachWeaknessStatus, string> = {
+  passed: '✅ 已通',
+  partial: '⚠️ 部分',
+  blocked: '❌ 未通',
+  untested: '⬜ 待验证'
+};
+
+/**
+ * 判断某条禁读锁在 referenceDate 下是否仍然生效
+ */
+export function isExamLockActive(
+  lock: CoachExamLockEntry,
+  referenceDate: string
+): boolean {
+  if (!lock.locked) return false;
+  if (lock.unlockAfterDate && referenceDate > lock.unlockAfterDate) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 物理过滤被考前锁定的 RAG 真题文档（支持按 docId 精确锁或标题/文件名关键词锁）
+ */
+export function filterUnlockedRagDocs<
+  T extends Pick<ExamDocument, 'id' | 'title' | 'fileName'>
+>(
+  docs: ReadonlyArray<T>,
+  locks: ReadonlyArray<CoachExamLockEntry>,
+  referenceDate: string
+): { unlocked: T[]; blockedIds: string[] } {
+  const activeLocks = locks.filter((l) => isExamLockActive(l, referenceDate));
+  if (activeLocks.length === 0) {
+    return { unlocked: [...docs], blockedIds: [] };
+  }
+
+  const lockedDocIds = new Set(
+    activeLocks
+      .filter((l) => l.targetType === 'rag_doc')
+      .map((l) => l.targetId.trim())
+  );
+  const lockedKeywords = activeLocks
+    .filter((l) => l.targetType === 'keyword')
+    .map((l) => l.targetId.trim().toLowerCase())
+    .filter(Boolean);
+
+  const unlocked: T[] = [];
+  const blockedIds: string[] = [];
+
+  for (const doc of docs) {
+    const hay = `${doc.title} ${doc.fileName}`.toLowerCase();
+    const blockedById = lockedDocIds.has(doc.id);
+    const blockedByKw = lockedKeywords.some((kw) => hay.includes(kw));
+    if (blockedById || blockedByKw) {
+      blockedIds.push(doc.id);
+    } else {
+      unlocked.push(doc);
+    }
+  }
+
+  return { unlocked, blockedIds };
+}
+
+function formatExamCountdownLine(
+  exams: ReadonlyArray<CoachExamEntry>,
+  targetDate: string
+): string {
+  const upcoming = exams
+    .map((ex) => ({
+      exam: ex,
+      daysLeft: computeDaysUntilDeadline(ex.date, targetDate)
+    }))
+    .filter((x) => x.daysLeft !== null && x.daysLeft >= 0)
+    .sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999));
+
+  if (upcoming.length === 0) return '暂无未考考试记录';
+
+  return upcoming
+    .slice(0, 4)
+    .map(({ exam, daysLeft }) => {
+      const when =
+        daysLeft === 0 ? '就在今天' : `剩 ${daysLeft} 天`;
+      const parts = [
+        `${exam.title} · ${exam.date}（${when}）`,
+        exam.mode ? exam.mode : '',
+        exam.scope ? `范围 ${exam.scope}` : ''
+      ].filter(Boolean);
+      return parts.join('｜');
+    })
+    .join('；');
+}
+
+function formatBoxMarkdown(box: CoachBox): string {
+  const rows: Array<[string, string]> = [
+    ['定位', box.location],
+    ['起手', box.starter],
+    ['主体', box.body],
+    ['验收', box.criteria],
+    ['时长', `${box.durationMinutes} min`],
+    ['卡住', box.stuckRule]
+  ];
+  if (box.theme) rows.unshift(['主题', box.theme]);
+  if (box.bottleneckAligned) rows.splice(1, 0, ['对齐瓶颈', box.bottleneckAligned]);
+  const tableRows = rows.map(([k, v]) => `| ${k} | ${v} |`).join('\n');
+  return `### ${box.title}\n\n| 字段 | 内容 |\n|---|---|\n${tableRows}`;
+}
+
+function formatActualSummary(journal?: CoachJournalRecord | null): string {
+  if (!journal) return '（昨日无学习记录）';
+  const { actual, planBoxes } = journal;
+  if (!actual.submitted) {
+    return '（昨日「实际」尚未提交；按教练纪律不审空表，请先补填昨日完成情况）';
+  }
+
+  const lines: string[] = [];
+  if (actual.highPressureFallback) {
+    lines.push('- 模式：高压日 / 考试日保底模式');
+  }
+  planBoxes.forEach((box, i) => {
+    const res = actual.boxResults.find((r) => r.boxId === box.id);
+    const badge =
+      res?.status === 'done'
+        ? '✅ 完成'
+        : res?.status === 'failed'
+          ? '❌ 未完成'
+          : res?.status === 'skipped'
+            ? '⏭ 跳过'
+            : '⬜ 未报';
+    const note = res?.note ? `（${res.note}）` : '';
+    lines.push(`- 盒${i + 1}（${box.kindLabel}${box.subjectName ? `·${box.subjectName}` : ''}）：${badge}${note}`);
+  });
+
+  const diagParts = actual.diagnostics.map((d) => {
+    const modeLabel =
+      d.mode === 'independent'
+        ? '闭卷独立'
+        : d.mode === 'with_notes'
+          ? '翻笔记'
+          : d.mode === 'self_reported'
+            ? '口述未验'
+            : '未做';
+    const scoreText = d.score === null ? '未填' : `${d.score}/${d.maxScore}`;
+    return `题${d.index} ${scoreText}（${modeLabel}）`;
+  });
+  lines.push(`- 诊断题：${diagParts.join('，')}`);
+  lines.push(`- 卡点：${actual.stuckPoint.trim() || '无'}`);
+  if (actual.actualMinutes !== undefined || actual.plannedMinutes !== undefined) {
+    lines.push(
+      `- 时长偏差：实际 ${actual.actualMinutes ?? '未填'} min / 预计 ${actual.plannedMinutes ?? '未填'} min`
+    );
+  }
+  return lines.join('\n');
+}
+
+export interface BuildCoachContextParams {
+  /** 次日计划目标日期 YYYY-MM-DD */
+  targetDate: string;
+  /** 当日（昨日）已填实际的 Journal */
+  todayJournal?: CoachJournalRecord | null;
+  /** 次日排期骨架 Journal */
+  tomorrowJournal: CoachJournalRecord;
+  state: CoachState;
+  weekPlan: CoachWeekPlan;
+  mistakeMetas: ReadonlyArray<MistakeCoachMeta>;
+  weaknesses: ReadonlyArray<CoachWeaknessEntry>;
+  examLocks: ReadonlyArray<CoachExamLockEntry>;
+  /** 高压日/考试日保底模式：仅输出次日简述 + 1 道核心无钩子诊断题 */
+  highPressureMode?: boolean;
+  /** 最近错题截取条数（默认 20） */
+  recentMistakeLimit?: number;
+}
+
+/**
+ * 拼装确定性教练上下文（供 PersonalAgent「本周教练」线程注入）
+ */
+export function buildCoachContextPrompt(params: BuildCoachContextParams): string {
+  const {
+    targetDate,
+    todayJournal,
+    tomorrowJournal,
+    state,
+    weekPlan,
+    mistakeMetas,
+    weaknesses,
+    examLocks,
+    highPressureMode = false,
+    recentMistakeLimit = 20
+  } = params;
+
+  const goalsBlock =
+    state.goals.length > 0
+      ? state.goals
+          .map((g) => `- **${g.id}**：${g.label}（判定：${g.criterion}）`)
+          .join('\n')
+      : '- 未设置长期目标';
+
+  const coursesBlock = Object.values(state.courses)
+    .map(
+      (c) =>
+        `- ${c.name}：${c.ch}（游标 ${c.cursor}${c.backlog ? '，补覆盖' : ''}）${
+          c.focus ? `｜聚焦：${c.focus}` : ''
+        }${c.note ? `｜备注：${c.note}` : ''}`
+    )
+    .join('\n');
+
+  const weaknessBlock =
+    weaknesses.length > 0
+      ? weaknesses
+          .map(
+            (w) =>
+              `| ${w.domain} | ${WEAKNESS_STATUS_LABELS[w.status]} | ${w.evidence || '—'} |`
+          )
+          .join('\n')
+      : '| 暂无弱点记录 | — | — |';
+
+  const sortedErrors = [...mistakeMetas]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, recentMistakeLimit);
+
+  const errorBlock =
+    sortedErrors.length > 0
+      ? sortedErrors
+          .map(
+            (e) =>
+              `- ${e.code} | ${e.title} | ${e.errType}${
+                e.kind === 'efficiency' ? '·低效题' : ''
+              } | 来源 ${e.source || '未标'} | due ${e.dueDate || '未排'} | ${
+                e.scheduleDone ? '排期已清' : '待回炉'
+              }（独立通过 ${e.independentPasses} 次）`
+          )
+          .join('\n')
+      : '（错题本为空）';
+
+  const activeLocks = examLocks.filter((l) => isExamLockActive(l, targetDate));
+  const lockWarningBlock =
+    activeLocks.length > 0
+      ? activeLocks
+          .map(
+            (l) =>
+              `- 禁读：${l.label}（${l.reason || '考前防剧透锁定'}${
+                l.unlockAfterDate ? `，${l.unlockAfterDate} 后可解锁` : ''
+              }）`
+          )
+          .join('\n')
+      : '- 当前无考前禁读锁定卷';
+
+  const tomorrowBoxesBlock =
+    tomorrowJournal.planBoxes.length > 0
+      ? tomorrowJournal.planBoxes.map(formatBoxMarkdown).join('\n\n')
+      : '明日不排学习盒（考试 / 外事日），仅保留晚间复盘。';
+
+  const cutsBlock =
+    weekPlan.cuts.length > 0
+      ? weekPlan.cuts.map((c) => `- ${c}`).join('\n')
+      : '- 暂无明确取舍条目';
+
+  const notDoingBlock =
+    weekPlan.notDoing.length > 0
+      ? weekPlan.notDoing.map((n) => `- ${n}`).join('\n')
+      : '- 无';
+
+  const taskInstruction = highPressureMode
+    ? `【高压日 / 考试日保底模式】
+不做完整审稿。第一行必须是 \`【${targetDate}计划】\`，仅输出次日简述、1 道核心无钩子诊断题，以及 \`${COACH_ANSWER_SEPARATOR}\` 后的答案与评分标准。严禁 JSON、严禁情绪鼓励、严禁复述题干。`
+    : `**第一行必须是 \`【${targetDate}计划】\`。严格照抄以下骨架，只替换「…」，不要改结构：**
+
+\`\`\`
+【${targetDate}计划】
+
+- 盒1（时段｜科目）：一句话简述定位、起手与核心动作
+- 盒2（时段｜科目）：一句话简述定位、起手与核心动作（若无盒2则不写）
+
+【砍】
+
+盒N —— ≤20 字理由（或：不砍）
+
+【判据】
+
+盒N：原文「…」
+→ 改成：「…」（或：无）
+
+【诊断题】闭卷 10 分钟
+
+1. 题面
+2. 题面
+
+【归因】
+
+E00X → 概念 / 步骤 / 粗心 / 审题
+动作：…
+
+${COACH_ANSWER_SEPARATOR}
+
+1. - 答案：…
+   - 评分：…
+
+2. - 答案：…
+   - 评分：…
+\`\`\`
+
+硬性约束：
+- 各方括号段落之间必须空一行；题目、答案、评分标准分行用列表输出。
+- 所有数学公式一律使用标准 LaTeX（行内 \`$...$\`，分式/积分/根号/矩阵/长等式独占 \`$$...$$\`），严禁 \`√\`、\`²\` 等纯文本拼接。
+- **严禁输出 JSON**（含 review / quiz / diagnosis 等字段），出现即判定失败。
+- 诊断题只许改写教材例题或未锁定往年真题，必须「无钩子」（不复用昨晚解法路径）；严禁改盒数、降验收标准、凭空造题、情绪鼓励、复述题干或写「我认为」。`;
+
+  return `# 每日教练上下文（目标日：${targetDate} 周${tomorrowJournal.weekdayLabel}）
+
+## 一、方向与硬约束（不可违背）
+${goalsBlock}
+- 模型只做三件事：**审稿、出题、归因**。
+- 判定纪律：口述「已完成/全对」不构成掌握证据；翻笔记按未独立计；未逐条闭卷独立通过前不得标排期完成；连续两次 100% 判「题偏简单，拉长间隔不升档」；高完成低诊断判「虚假掌握」。
+
+## 二、本周计划（${weekPlan.weekCode}｜${weekPlan.startDate}～${weekPlan.endDate}）
+- **本周唯一瓶颈**：${weekPlan.bottleneck || '未填写'}
+- **本周取舍（砍掉什么）**：
+${cutsBlock}
+- **本周不做**：
+${notDoingBlock}
+
+## 三、当前状态与课程游标
+- 近期考试：${formatExamCountdownLine(state.exams, targetDate)}
+- 档位：${state.tier.current}（试用：${state.tier.probe ?? '无'}，冷冻至：${state.tier.frozenUntil ?? '无'}，停留 ${state.tier.weeksAtTier} 周）
+- 时间系数：${state.timeFactor}｜连续打卡：${state.streak.days} 天｜缓冲块：本周${state.buffer.usedThisWeek ? '已用' : '未用'}
+- 课程游标：
+${coursesBlock || '- 暂无课程游标'}
+
+## 四、弱点档案
+| 领域 | 状态 | 证据 |
+|---|---|---|
+${weaknessBlock}
+
+## 五、考前禁读锁（严禁引用或读取）
+${lockWarningBlock}
+
+## 六、昨日实际（${todayJournal?.date ?? '未提供'}）
+${formatActualSummary(todayJournal)}
+
+## 七、最近 ${sortedErrors.length} 条错题
+${errorBlock}
+
+## 八、明日骨架（${targetDate} 周${tomorrowJournal.weekdayLabel}）
+${tomorrowBoxesBlock}
+
+## 九、你的任务
+${taskInstruction}`;
+}
