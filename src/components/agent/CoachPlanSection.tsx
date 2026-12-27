@@ -1,0 +1,286 @@
+/**
+ * PersonalAgent 左侧栏「确定性今日学习盒 + 游标推进一步 + 本周三率摘要」组件
+ * - 复用阶段 1 的 buildCoachScheduleIcs 导出带精确时段与闹钟的 .ics
+ * - 严格保持轻量紧凑，移动端 (< 768px) 随父计划栏默认折叠
+ */
+
+import React from 'react';
+import {
+  Archive,
+  CalendarClock,
+  Check,
+  Flame,
+  FolderUp,
+  Lock,
+  Play,
+  Plus,
+  ShieldAlert
+} from 'lucide-react';
+import type {
+  CoachJournalRecord,
+  CoachState,
+  CoachWeekPlan,
+  WeeklyAuditSummary
+} from '../../types/coach';
+
+export interface CoachPlanSectionProps {
+  todayJournal: CoachJournalRecord | null;
+  coachState: CoachState | null;
+  weekPlan: CoachWeekPlan | null;
+  weeklyAudit: WeeklyAuditSummary | null;
+  dueReviewCount: number;
+  activeLockCount: number;
+  highPressureMode: boolean;
+  onToggleBoxDone: (boxId: string) => void;
+  onStepCourseCursor: (subjectId: string) => void;
+  onToggleHighPressure: (next: boolean) => void;
+  onOpenReviewModal: () => void;
+  onOpenImportModal: () => void;
+  onExportCoachIcs: () => void;
+  onTriggerEveningReport: () => void;
+  onTriggerWeeklyRollover: () => void;
+}
+
+function fmtPct(rate: number | null | undefined): string {
+  if (rate === null || rate === undefined) return '—';
+  return `${Math.round(rate * 100)}%`;
+}
+
+export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
+  todayJournal,
+  coachState,
+  weekPlan,
+  weeklyAudit,
+  dueReviewCount,
+  activeLockCount,
+  highPressureMode,
+  onToggleBoxDone,
+  onStepCourseCursor,
+  onToggleHighPressure,
+  onOpenReviewModal,
+  onOpenImportModal,
+  onExportCoachIcs,
+  onTriggerEveningReport,
+  onTriggerWeeklyRollover
+}) => {
+  const boxes = todayJournal?.planBoxes ?? [];
+  const courses = coachState ? Object.values(coachState.courses) : [];
+
+  return (
+    <section
+      data-coach-plan-section="true"
+      className="space-y-3 border-b border-ink/[0.06] pb-4"
+    >
+      {/* 顶行：周次/档位 + 快捷操作 */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <Flame className="h-3.5 w-3.5 text-accent" />
+          <span>今日学习盒</span>
+          {weekPlan && (
+            <span className="rounded bg-accent-soft px-1.5 py-0.5 font-mono text-[10px] text-accent">
+              {weekPlan.weekCode} · {coachState?.tier.current ?? 'B'}档
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            data-coach-export-ics-btn="true"
+            onClick={onExportCoachIcs}
+            title="导出带精准时段与 21:30 提醒的教练日历 (.ics)"
+            className="inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface hover:text-ink"
+          >
+            <CalendarClock className="h-3 w-3" />
+            <span>日历</span>
+          </button>
+          <button
+            type="button"
+            data-coach-import-btn="true"
+            onClick={onOpenImportModal}
+            title="导入 D:\seu 数据与管理考前禁读锁"
+            className="inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface hover:text-ink"
+          >
+            <FolderUp className="h-3 w-3" />
+            <span>导入/锁</span>
+            {activeLockCount > 0 && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-rose-500/12 px-1 text-[9px] text-rose-700 dark:text-rose-300">
+                <Lock className="h-2.5 w-2.5" />
+                {activeLockCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* 本周唯一瓶颈（1 行） */}
+      {weekPlan?.bottleneck && (
+        <p className="line-clamp-2 rounded-xl bg-surface/65 px-2.5 py-1.5 text-[11px] leading-relaxed text-ink/85">
+          <span className="font-semibold text-accent">瓶颈：</span>
+          {weekPlan.bottleneck}
+        </p>
+      )}
+
+      {/* 确定性今日盒子列表 */}
+      {boxes.length === 0 ? (
+        <p className="text-[11px] text-muted">
+          今日未排学习盒（考试 / 休整日），仅保留晚间复盘。
+        </p>
+      ) : (
+        <div className="space-y-1.5">
+          {boxes.map((box) => {
+            const actual = todayJournal?.actual.boxResults.find(
+              (r) => r.boxId === box.id
+            );
+            const isDone = actual?.status === 'done';
+            return (
+              <div
+                key={box.id}
+                data-coach-box-item={box.id}
+                className="rounded-xl border border-ink/10 bg-canvas px-2.5 py-2 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onToggleBoxDone(box.id)}
+                    className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                  >
+                    <span
+                      className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                        isDone
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : 'border-ink/25 bg-surface'
+                      }`}
+                    >
+                      {isDone && <Check className="h-3 w-3" />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`font-medium ${
+                          isDone ? 'text-muted line-through' : 'text-ink'
+                        }`}
+                      >
+                        {box.title}
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-[11px] text-muted">
+                        {box.body}
+                      </p>
+                    </div>
+                  </button>
+
+                  {box.kind === 'review' && dueReviewCount > 0 && (
+                    <button
+                      type="button"
+                      data-coach-open-review-btn="true"
+                      onClick={onOpenReviewModal}
+                      className="inline-flex shrink-0 items-center gap-0.5 rounded-lg bg-accent-soft px-2 py-1 text-[10px] font-semibold text-accent hover:bg-accent/15"
+                    >
+                      <Play className="h-2.5 w-2.5" />
+                      <span>回炉({dueReviewCount})</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 快捷推游标（+1） */}
+      {courses.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {courses.slice(0, 4).map((c) => (
+            <button
+              key={c.subjectId}
+              type="button"
+              onClick={() => onStepCourseCursor(c.subjectId)}
+              title={`点击将「${c.name}」习题游标 +1`}
+              className="inline-flex items-center gap-1 rounded-lg border border-ink/10 bg-canvas px-2 py-0.5 text-[10px] text-muted hover:border-accent/40 hover:text-ink"
+            >
+              <span className="font-medium text-ink">{c.name}</span>
+              <span className="max-w-[90px] truncate">{c.ch}</span>
+              <span className="font-mono text-accent">#{c.cursor}</span>
+              <Plus className="h-2.5 w-2.5 text-accent" />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 本周三率摘要 + 高压保底 + 晚间汇报 / 封存滚周 */}
+      <div className="rounded-xl border border-ink/10 bg-surface/50 px-2.5 py-2 space-y-2">
+        <div className="grid grid-cols-3 gap-1 text-center text-[10px]">
+          <div>
+            <div className="text-muted">完成率</div>
+            <div
+              className={`font-mono text-xs font-semibold ${
+                weeklyAudit?.completionMet === false
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-ink'
+              }`}
+            >
+              {fmtPct(weeklyAudit?.completionRate)}
+            </div>
+          </div>
+          <div>
+            <div className="text-muted">独立诊断</div>
+            <div
+              className={`font-mono text-xs font-semibold ${
+                weeklyAudit?.diagMet === false
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-ink'
+              }`}
+            >
+              {fmtPct(weeklyAudit?.diagIndependentRate)}
+            </div>
+          </div>
+          <div>
+            <div className="text-muted">回炉率</div>
+            <div
+              className={`font-mono text-xs font-semibold ${
+                weeklyAudit?.reviewMet === false
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : 'text-ink'
+              }`}
+            >
+              {fmtPct(weeklyAudit?.reviewRate)}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-ink/10 pt-1.5">
+          <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] text-muted hover:text-ink">
+            <input
+              type="checkbox"
+              checked={highPressureMode}
+              onChange={(e) => onToggleHighPressure(e.target.checked)}
+              className="h-3 w-3 accent-amber-600"
+            />
+            <ShieldAlert className="h-3 w-3 text-amber-600" />
+            <span>高压保底</span>
+          </label>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              data-coach-quick-report-btn="true"
+              onClick={onTriggerEveningReport}
+              className="rounded-lg bg-accent px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-accent-hover"
+            >
+              晚间汇报
+            </button>
+            <button
+              type="button"
+              data-coach-rollover-week-btn="true"
+              onClick={onTriggerWeeklyRollover}
+              title="周日审计完成后封存本周教练线程并开启下周"
+              className="inline-flex items-center gap-0.5 rounded-lg border border-ink/15 bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-muted hover:text-ink"
+            >
+              <Archive className="h-2.5 w-2.5" />
+              <span>滚周</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

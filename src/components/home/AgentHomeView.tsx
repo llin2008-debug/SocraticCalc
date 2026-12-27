@@ -65,7 +65,7 @@ export interface AgentHomeViewProps {
     pendingTodoCount: number;
     totalTodoCount: number;
   } | null;
-  onOpenPersonalAgent?: () => void;
+  onOpenPersonalAgent?: (track?: 'general' | 'coach') => void;
   onStartChatWithGem: (gemId: string) => void;
   onSubmitPrompt: (text: string, gemId: string) => void;
   onOpenFormulaInChat: (gemId: string) => void;
@@ -99,6 +99,17 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
   const [dueCards, setDueCards] = useState<FlashcardItem[]>([]);
   const [pendingMistakeCount, setPendingMistakeCount] = useState(0);
   const [weakMemories, setWeakMemories] = useState<LearnerMemoryItem[]>([]);
+  const [coachMinimal, setCoachMinimal] = useState<{
+    dueReviewCount: number;
+    nearestExam?: { title: string; daysLeft: number };
+    pill: {
+      kind: 'weekly_audit' | 'evening_report' | 'active_box' | 'all_done';
+      label: string;
+      cta: string;
+      urgent: boolean;
+      targetTrack: 'coach' | 'general';
+    } | null;
+  } | null>(null);
 
   const [promptDraft, setPromptDraft] = useState('');
   const [selectedGemId, setSelectedGemId] = useState(activeGemId);
@@ -193,14 +204,18 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
 
   const loadLocalSummary = useCallback(async () => {
     try {
-      const [cards, mistakes, memories] = await Promise.all([
+      const [cards, mistakes, memories, coachSnap] = await Promise.all([
         flashcardEnabled ? listDueFlashcards() : Promise.resolve([]),
         loadMistakesWithSync(),
-        listMemories({ onlyEnabled: true })
+        listMemories({ onlyEnabled: true }),
+        import('../../lib/coach/coachRepo')
+          .then((m) => m.loadHomeCoachMinimalSnapshot())
+          .catch(() => null)
       ]);
       setDueCards(cards);
       setPendingMistakeCount(mistakes.filter((m) => !m.mastered).length);
       setWeakMemories(memories.filter((m) => m.kind === 'weakness'));
+      setCoachMinimal(coachSnap);
     } finally {
       setHydrated(true);
     }
@@ -290,24 +305,48 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
               )}
               <button
                 type="button"
-                onClick={() => onNavigateTab('notebook')}
+                onClick={() =>
+                  coachMinimal && coachMinimal.dueReviewCount > 0 && onOpenPersonalAgent
+                    ? onOpenPersonalAgent('coach')
+                    : onNavigateTab('notebook')
+                }
                 className="transition-colors hover:text-ink"
               >
-                {pendingMistakeCount} 道待复习错题
+                {coachMinimal && coachMinimal.dueReviewCount > 0
+                  ? `${coachMinimal.dueReviewCount} 道到期回炉`
+                  : `${pendingMistakeCount} 道待复习错题`}
               </button>
-              {topWeakTags.length > 0 && (
+              {coachMinimal?.nearestExam ? (
                 <>
                   <span aria-hidden="true" className="opacity-45">
                     ·
                   </span>
                   <button
                     type="button"
-                    onClick={() => onNavigateTab('memory')}
+                    onClick={() => onOpenPersonalAgent?.('coach')}
                     className="transition-colors hover:text-ink"
                   >
-                    聚焦 {topWeakTags.join('、')}
+                    距{coachMinimal.nearestExam.title}
+                    {coachMinimal.nearestExam.daysLeft === 0
+                      ? '就在今天'
+                      : `剩 ${coachMinimal.nearestExam.daysLeft} 天`}
                   </button>
                 </>
+              ) : (
+                topWeakTags.length > 0 && (
+                  <>
+                    <span aria-hidden="true" className="opacity-45">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateTab('memory')}
+                      className="transition-colors hover:text-ink"
+                    >
+                      聚焦 {topWeakTags.join('、')}
+                    </button>
+                  </>
+                )
               )}
             </p>
           ) : (
@@ -485,35 +524,34 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
         </div>
       </section>
 
-      {/* 3. 安静的「今日热身」& 按需「DDL/待办」单行超链接入口 */}
-      {hydrated && (flashcardEnabled || urgentDdlSummary) && (
-        <div className="flex flex-col items-center gap-1">
-          {flashcardEnabled && (
+      {/* 3. 提问框下方收敛为 1 条随时间自适应的安静行动胶囊（保持大留白极简构图） */}
+      {hydrated && (coachMinimal?.pill || urgentDdlSummary || flashcardEnabled) && (
+        <div className="flex flex-col items-center">
+          {coachMinimal?.pill && onOpenPersonalAgent ? (
             <button
               type="button"
-              data-home-warmup-link="true"
-              onClick={() => onNavigateTab('flashcards')}
-              className="group inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+              data-home-adaptive-pill={coachMinimal.pill.kind}
+              onClick={() => onOpenPersonalAgent(coachMinimal.pill?.targetTrack)}
+              className="group inline-flex flex-wrap items-center justify-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
             >
-              <Layers className="h-3.5 w-3.5 shrink-0 text-accent/85" />
-              <span className="tabular-nums">
-                {dueCards.length > 0
-                  ? `今日热身 · ${dueCards.length} 张抽认卡待巩固`
-                  : '今日热身 · 到期抽认卡已全部清零'}
-              </span>
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  coachMinimal.pill.urgent ? 'bg-amber-500' : 'bg-accent'
+                }`}
+              />
+              <span className="tabular-nums">{coachMinimal.pill.label}</span>
               <span className="inline-flex items-center gap-0.5 font-medium text-accent underline-offset-4 group-hover:underline">
-                <span>{dueCards.length > 0 ? '前往复习' : '查看卡片'}</span>
+                <span>{coachMinimal.pill.cta}</span>
                 <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
               </span>
             </button>
-          )}
-
-          {urgentDdlSummary && onOpenPersonalAgent && (
+          ) : urgentDdlSummary && onOpenPersonalAgent ? (
             <button
               type="button"
               data-home-ddl-link="true"
-              onClick={onOpenPersonalAgent}
-              className="group inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full px-3 py-1 text-[12.5px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+              onClick={() => onOpenPersonalAgent('general')}
+              className="group inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
             >
               <span
                 aria-hidden="true"
@@ -543,6 +581,26 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
                 <ArrowRight className="h-3 w-3 transition-transform duration-150 group-hover:translate-x-0.5" />
               </span>
             </button>
+          ) : (
+            flashcardEnabled && (
+              <button
+                type="button"
+                data-home-warmup-link="true"
+                onClick={() => onNavigateTab('flashcards')}
+                className="group inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0 text-accent/85" />
+                <span className="tabular-nums">
+                  {dueCards.length > 0
+                    ? `今日热身 · ${dueCards.length} 张抽认卡待巩固`
+                    : '今日热身 · 到期抽认卡已全部清零'}
+                </span>
+                <span className="inline-flex items-center gap-0.5 font-medium text-accent underline-offset-4 group-hover:underline">
+                  <span>{dueCards.length > 0 ? '前往复习' : '查看卡片'}</span>
+                  <ArrowRight className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5" />
+                </span>
+              </button>
+            )
           )}
         </div>
       )}

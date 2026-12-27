@@ -40,7 +40,52 @@ import {
   stripAttachmentRuntimeFields,
   type PendingAgentAttachment
 } from '../../lib/agent/attachmentParser';
-import { buildStudyPlanIcs } from '../../lib/agent/icsUtils';
+import {
+  buildCoachScheduleIcs,
+  buildStudyPlanIcs
+} from '../../lib/agent/icsUtils';
+import {
+  COACH_ANSWER_SEPARATOR,
+  selectDueReviewMistakes
+} from '../../lib/coach/boxScheduler';
+import {
+  applyMistakeReviewOutcome,
+  computeWeeklyAuditSummary
+} from '../../lib/coach/coachAuditEngine';
+import {
+  archiveCurrentCoachWeekAndRollover,
+  ensureCoachJournalForDate,
+  listArchivedCoachWeekThreads,
+  listCoachJournals,
+  listMistakeCoachMetas,
+  loadActiveCoachWeekThreadMeta,
+  loadCoachExamLocks,
+  loadCoachSchedule,
+  loadCoachState,
+  loadCoachWeekPlan,
+  loadCoachWeekThreadMessages,
+  saveCoachJournal,
+  saveCoachState,
+  saveCoachWeekThreadMessages,
+  upsertMistakeCoachMetas,
+  type ArchivedCoachWeekThread
+} from '../../lib/coach/coachRepo';
+import { getActiveExamLocks } from '../../lib/coach/examLockGuard';
+import { loadMistakesWithSync } from '../../services/mistakeStorage';
+import type {
+  CoachAttemptMode,
+  CoachDiagnosticActual,
+  CoachJournalRecord,
+  CoachState,
+  CoachWeeklyThreadMeta,
+  CoachWeekPlan,
+  MistakeCoachMeta,
+  WeeklyAuditSummary
+} from '../../types/coach';
+import { CoachDiagnosticCard } from './CoachDiagnosticCard';
+import { CoachPlanSection } from './CoachPlanSection';
+import { CoachReviewModal, type CoachReviewItem } from './CoachReviewModal';
+import { CoachSeuImportModal } from './CoachSeuImportModal';
 import {
   PERSONAL_AGENT_WINDOW_SIZE,
   preparePersonalAgentContext
@@ -112,6 +157,9 @@ export interface PersonalAgentPaneProps {
   onOpenPdfInCropWorkbench?: (pdfFile: File) => void;
   pendingDraft?: { text: string; nonce: number } | null;
   onConsumePendingDraft?: () => void;
+  /** 可选指定默认打开轨道：general=日常管家；coach=本周教练 Wxx */
+  requestedTrack?: { track: 'general' | 'coach'; nonce: number } | null;
+  onConsumeRequestedTrack?: () => void;
   onToggleExpanded: () => void;
   onClose: () => void;
 }
@@ -209,11 +257,36 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   onOpenPdfInCropWorkbench,
   pendingDraft,
   onConsumePendingDraft,
+  requestedTrack,
+  onConsumeRequestedTrack,
   onToggleExpanded,
   onClose
 }) => {
   const effectiveExpanded = isPageView || expanded;
+  const [activeTrack, setActiveTrack] = useState<'general' | 'coach'>('general');
   const [messages, setMessages] = useState<PersonalAgentMessage[]>([]);
+  const [coachMessages, setCoachMessages] = useState<PersonalAgentMessage[]>([]);
+  const [coachWeekMeta, setCoachWeekMeta] =
+    useState<CoachWeeklyThreadMeta | null>(null);
+  const [archivedCoachWeeks, setArchivedCoachWeeks] = useState<
+    ArchivedCoachWeekThread[]
+  >([]);
+  const [viewingArchiveWeek, setViewingArchiveWeek] = useState<string | null>(
+    null
+  );
+  const [todayJournal, setTodayJournal] = useState<CoachJournalRecord | null>(
+    null
+  );
+  const [coachState, setCoachState] = useState<CoachState | null>(null);
+  const [coachWeekPlan, setCoachWeekPlan] = useState<CoachWeekPlan | null>(null);
+  const [weeklyAudit, setWeeklyAudit] = useState<WeeklyAuditSummary | null>(
+    null
+  );
+  const [dueReviewItems, setDueReviewItems] = useState<CoachReviewItem[]>([]);
+  const [activeLockCount, setActiveLockCount] = useState(0);
+  const [highPressureMode, setHighPressureMode] = useState(false);
+  const [reviewModalOpen, setReviewModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [threadMeta, setThreadMeta] = useState<PersonalAgentThreadMeta>({
     unreadBriefing: false,
     contextSummary: '',
@@ -277,6 +350,85 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   messagesRef.current = messages;
 
   const todayKey = useMemo(() => getLocalDateKey(), []);
+  const tomorrowKey = useMemo(() => addDaysToDateKey(todayKey, 1), [todayKey]);
+
+  const displayedMessages = useMemo(() => {
+    if (activeTrack === 'general') return messages;
+    if (viewingArchiveWeek) {
+      return (
+        archivedCoachWeeks.find((w) => w.meta.weekCode === viewingArchiveWeek)
+          ?.messages ?? []
+      );
+    }
+    return coachMessages;
+  }, [
+    activeTrack,
+    archivedCoachWeeks,
+    coachMessages,
+    messages,
+    viewingArchiveWeek
+  ]);
+
+  useEffect(() => {
+    if (!open || !requestedTrack) return;
+    setActiveTrack(requestedTrack.track);
+    setViewingArchiveWeek(null);
+    setSettingsOpen(false);
+    onConsumeRequestedTrack?.();
+  }, [open, requestedTrack, onConsumeRequestedTrack]);
+
+  const refreshCoachData = useCallback(async () => {
+    const [
+      journal,
+      st,
+      wp,
+      journals,
+      metas,
+      mistakes,
+      locks,
+      weekMeta,
+      archived
+    ] = await Promise.all([
+      ensureCoachJournalForDate(todayKey),
+      loadCoachState(),
+      loadCoachWeekPlan(),
+      listCoachJournals(),
+      listMistakeCoachMetas(),
+      loadMistakesWithSync(),
+      loadCoachExamLocks(),
+      loadActiveCoachWeekThreadMeta(todayKey),
+      listArchivedCoachWeekThreads()
+    ]);
+
+    const weekMsgs = await loadCoachWeekThreadMessages(weekMeta.weekCode);
+    const dueMetas = selectDueReviewMistakes(metas, todayKey);
+    const mistakeMap = new Map(mistakes.map((m) => [m.id, m]));
+
+    setTodayJournal(journal);
+    setCoachState(st);
+    setCoachWeekPlan(wp);
+    setCoachWeekMeta(weekMeta);
+    setCoachMessages(weekMsgs);
+    setArchivedCoachWeeks(archived);
+    setActiveLockCount(getActiveExamLocks(locks, todayKey).length);
+    setDueReviewItems(
+      dueMetas.map((meta) => ({ meta, mistake: mistakeMap.get(meta.mistakeId) }))
+    );
+    setWeeklyAudit(
+      computeWeeklyAuditSummary({
+        weekCode: wp.weekCode,
+        startDate: wp.startDate,
+        endDate: wp.endDate,
+        journals,
+        mistakeMetas: metas
+      })
+    );
+  }, [todayKey]);
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshCoachData();
+  }, [open, planRevision, refreshCoachData]);
 
   useEffect(() => {
     setProfileDraft(profile);
@@ -558,7 +710,12 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     }) => {
       const { userText, runtimeAttachments, historyBeforeUser, historyWithUser } =
         params;
-      await persistMessages(historyWithUser);
+      if (activeTrack === 'coach' && coachWeekMeta) {
+        setCoachMessages(historyWithUser);
+        await saveCoachWeekThreadMessages(coachWeekMeta.weekCode, historyWithUser);
+      } else {
+        await persistMessages(historyWithUser);
+      }
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -575,6 +732,11 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           settings,
           bridge,
           signal: controller.signal,
+          track: activeTrack,
+          coachOptions:
+            activeTrack === 'coach'
+              ? { highPressureMode, targetDate: tomorrowKey }
+              : undefined,
           fullAutoMode,
           onDelta: (acc) => setStreamText(acc),
           onEventsUpdate: (evs) => setStreamEvents(evs)
@@ -584,12 +746,19 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           id: `pa_a_${Date.now()}`,
           role: 'assistant',
           text: res.content,
-          agentName: profile.name,
+          agentName: activeTrack === 'coach' ? `本周教练 ${coachWeekMeta?.weekCode ?? ''}` : profile.name,
           agentBadge: profile.badge,
           toolEvents: res.toolEvents.length > 0 ? res.toolEvents : undefined,
           createdAt: new Date().toISOString()
         };
-        await persistMessages([...historyWithUser, assistantMsg]);
+        if (activeTrack === 'coach' && coachWeekMeta) {
+          const nextCoach = [...historyWithUser, assistantMsg];
+          setCoachMessages(nextCoach);
+          await saveCoachWeekThreadMessages(coachWeekMeta.weekCode, nextCoach);
+          await refreshCoachData();
+        } else {
+          await persistMessages([...historyWithUser, assistantMsg]);
+        }
         await refreshPlan();
       } catch (err) {
         const aborted = controller.signal.aborted;
@@ -605,7 +774,13 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           agentBadge: profile.badge,
           createdAt: new Date().toISOString()
         };
-        await persistMessages([...historyWithUser, errMsg]);
+        if (activeTrack === 'coach' && coachWeekMeta) {
+          const nextCoach = [...historyWithUser, errMsg];
+          setCoachMessages(nextCoach);
+          await saveCoachWeekThreadMessages(coachWeekMeta.weekCode, nextCoach);
+        } else {
+          await persistMessages([...historyWithUser, errMsg]);
+        }
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
@@ -615,7 +790,19 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         setStreamEvents([]);
       }
     },
-    [bridge, fullAutoMode, persistMessages, profile, refreshPlan, settings]
+    [
+      activeTrack,
+      bridge,
+      coachWeekMeta,
+      fullAutoMode,
+      highPressureMode,
+      persistMessages,
+      profile,
+      refreshCoachData,
+      refreshPlan,
+      settings,
+      tomorrowKey
+    ]
   );
 
   const handleSend = useCallback(
@@ -654,23 +841,174 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         createdAt: new Date().toISOString()
       };
 
+      const baseHistory = activeTrack === 'coach' ? coachMessages : messages;
+      if (activeTrack === 'coach' && viewingArchiveWeek) {
+        setViewingArchiveWeek(null);
+      }
       await executeAgentTurnWithHistory({
         userText: content,
         runtimeAttachments:
           attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
-        historyBeforeUser: messages,
-        historyWithUser: [...messages, userMsg]
+        historyBeforeUser: baseHistory,
+        historyWithUser: [...baseHistory, userMsg]
       });
     },
     [
+      activeTrack,
       attachmentBusy,
+      coachMessages,
       executeAgentTurnWithHistory,
       inputText,
       isSending,
       messages,
-      pendingAttachments
+      pendingAttachments,
+      viewingArchiveWeek
     ]
   );
+
+  const handleToggleCoachBoxDone = useCallback(
+    async (boxId: string) => {
+      if (!todayJournal) return;
+      const nowIso = new Date().toISOString();
+      const nextResults = todayJournal.planBoxes.map((b) => {
+        const existing = todayJournal.actual.boxResults.find(
+          (r) => r.boxId === b.id
+        ) ?? { boxId: b.id, status: 'pending' as const };
+        if (b.id !== boxId) return existing;
+        return {
+          ...existing,
+          status: existing.status === 'done' ? ('pending' as const) : ('done' as const)
+        };
+      });
+      await saveCoachJournal({
+        ...todayJournal,
+        actual: {
+          ...todayJournal.actual,
+          boxResults: nextResults,
+          submitted: true,
+          updatedAt: nowIso
+        }
+      });
+      bridge.onDataMutated();
+      await refreshCoachData();
+    },
+    [bridge, refreshCoachData, todayJournal]
+  );
+
+  const handleStepCourseCursor = useCallback(
+    async (subjectId: string) => {
+      if (!coachState) return;
+      const course = coachState.courses[subjectId];
+      if (!course) return;
+      await saveCoachState({
+        ...coachState,
+        courses: {
+          ...coachState.courses,
+          [subjectId]: {
+            ...course,
+            cursor: course.cursor + 1,
+            updatedAt: new Date().toISOString()
+          }
+        }
+      });
+      bridge.onDataMutated();
+      await refreshCoachData();
+    },
+    [bridge, coachState, refreshCoachData]
+  );
+
+  const handleRecordCoachReviewOutcome = useCallback(
+    async (meta: MistakeCoachMeta, mode: CoachAttemptMode, stuckNote?: string) => {
+      const [schedule, allMetas] = await Promise.all([
+        loadCoachSchedule(),
+        listMistakeCoachMetas()
+      ]);
+      const updated = applyMistakeReviewOutcome({
+        meta,
+        mode,
+        attemptDate: todayKey,
+        schedule,
+        allMetas
+      });
+      await upsertMistakeCoachMetas([updated]);
+      if (stuckNote && todayJournal) {
+        const mergedStuck = todayJournal.actual.stuckPoint
+          ? `${todayJournal.actual.stuckPoint}；${meta.code}:${stuckNote}`
+          : `${meta.code}:${stuckNote}`;
+        await saveCoachJournal({
+          ...todayJournal,
+          actual: {
+            ...todayJournal.actual,
+            stuckPoint: mergedStuck,
+            updatedAt: new Date().toISOString()
+          }
+        });
+      }
+      bridge.onDataMutated();
+      await refreshCoachData();
+    },
+    [bridge, refreshCoachData, todayJournal, todayKey]
+  );
+
+  const handleSubmitCoachDiagnostics = useCallback(
+    async (diagnostics: CoachDiagnosticActual[], stuckPoint?: string) => {
+      const journal = await ensureCoachJournalForDate(todayKey);
+      const nowIso = new Date().toISOString();
+      await saveCoachJournal({
+        ...journal,
+        actual: {
+          ...journal.actual,
+          diagnostics,
+          stuckPoint: stuckPoint || journal.actual.stuckPoint,
+          submitted: true,
+          updatedAt: nowIso
+        }
+      });
+      bridge.onDataMutated();
+      await refreshCoachData();
+    },
+    [bridge, refreshCoachData, todayKey]
+  );
+
+  const handleExportCoachScheduleIcs = useCallback(async () => {
+    const [st, sched, metas, wp] = await Promise.all([
+      loadCoachState(),
+      loadCoachSchedule(),
+      listMistakeCoachMetas(),
+      loadCoachWeekPlan()
+    ]);
+    const built = buildCoachScheduleIcs({
+      state: st,
+      schedule: sched,
+      startDate: todayKey,
+      endDate: addDaysToDateKey(todayKey, 30),
+      mistakeMetas: metas,
+      bottleneck: wp.bottleneck
+    });
+    const { exportFile, sanitizeExportFilename } = await import(
+      '../../services/fileExport'
+    );
+    await exportFile({
+      content: built.content,
+      fileName: sanitizeExportFilename(`SocraticCalc学习教练-${todayKey}`, '.ics'),
+      mimeType: 'text/calendar;charset=utf-8',
+      shareTitle: 'SocraticCalc 学习教练日程'
+    });
+    setIcsExportTip(`已导出 ${built.eventCount} 条精准时段日程`);
+    window.setTimeout(() => setIcsExportTip(''), 2500);
+  }, [todayKey]);
+
+  const handleTriggerWeeklyRollover = useCallback(async () => {
+    const res = await archiveCurrentCoachWeekAndRollover({ todayKey });
+    setViewingArchiveWeek(null);
+    setActiveTrack('coach');
+    bridge.onDataMutated();
+    await refreshCoachData();
+    setIcsExportTip(
+      `已封存 ${res.archivedWeekCode} 周报并开启 ${res.nextMeta.weekCode}`
+    );
+    window.setTimeout(() => setIcsExportTip(''), 3000);
+  }, [bridge, refreshCoachData, todayKey]);
 
   const handleRetryAssistant = useCallback(
     async (assistantIndex: number) => {
@@ -1196,6 +1534,31 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       data-personal-agent-plan-column="true"
       className="flex max-h-[42vh] min-h-0 flex-col gap-5 overflow-y-auto border-b border-ink/[0.06] bg-surface/25 p-4 lg:max-h-none lg:w-[340px] lg:shrink-0 lg:border-b-0 lg:border-r"
     >
+      {/* 确定性今日学习盒 + 游标推进一步 + 本周三率摘要 */}
+      <CoachPlanSection
+        todayJournal={todayJournal}
+        coachState={coachState}
+        weekPlan={coachWeekPlan}
+        weeklyAudit={weeklyAudit}
+        dueReviewCount={dueReviewItems.length}
+        activeLockCount={activeLockCount}
+        highPressureMode={highPressureMode}
+        onToggleBoxDone={(id) => void handleToggleCoachBoxDone(id)}
+        onStepCourseCursor={(subjId) => void handleStepCourseCursor(subjId)}
+        onToggleHighPressure={setHighPressureMode}
+        onOpenReviewModal={() => setReviewModalOpen(true)}
+        onOpenImportModal={() => setImportModalOpen(true)}
+        onExportCoachIcs={() => void handleExportCoachScheduleIcs()}
+        onTriggerEveningReport={() => {
+          setActiveTrack('coach');
+          setViewingArchiveWeek(null);
+          void handleSend(
+            `【今日汇报 ${todayKey}】请基于最新教练上下文审稿今日实际、给出归因，并输出明日计划与闭卷 10 分钟诊断题。`
+          );
+        }}
+        onTriggerWeeklyRollover={() => void handleTriggerWeeklyRollover()}
+      />
+
       {/* DDL 倒计时板块 */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
@@ -1858,7 +2221,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                 <span>正在读取{profile.name}的常驻线程…</span>
               </div>
-            ) : messages.length === 0 && !isSending ? (
+            ) : displayedMessages.length === 0 && !isSending ? (
               <div className="space-y-4 pt-4">
                 <div className="space-y-1.5">
                   <div className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-sm font-semibold text-accent">
@@ -1868,32 +2231,89 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                     className="text-base font-semibold text-ink"
                     style={{ fontFamily: 'var(--font-display)' }}
                   >
-                    你好{profile.userTitle ? `，${profile.userTitle}` : ''}，我是{profile.name}
+                    {activeTrack === 'coach'
+                      ? `本周教练线程 · ${coachWeekMeta?.weekCode ?? '本周'}`
+                      : `你好${profile.userTitle ? `，${profile.userTitle}` : ''}，我是${profile.name}`}
                   </h3>
                   <p className="text-xs leading-relaxed text-muted">
-                    我可以帮你整理/跳转/归档或删除会话、制定每日复习计划与 DDL 倒计时、跨模块管理错题与学案——直接告诉我你想做什么，绝不反问绕圈。
+                    {activeTrack === 'coach'
+                      ? '周一至周日晚间汇报与周日审计都在此独立纯净线程内进行（屏蔽白天杂事噪音，物理屏蔽已锁禁读卷），周日滚周后自动封存为只读周报。'
+                      : '我可以帮你整理/跳转/归档或删除会话、制定每日复习计划与 DDL 倒计时、跨模块管理错题与学案——直接告诉我你想做什么，绝不反问绕圈。'}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_STARTERS.map((item) => (
+                {activeTrack === 'coach' ? (
+                  <div className="flex flex-wrap gap-1.5">
                     <button
-                      key={item.label}
                       type="button"
-                      onClick={() => void handleSend(item.prompt)}
-                      className="rounded-full bg-surface/85 px-3 py-1.5 text-xs font-medium text-ink/80 transition-colors hover:bg-accent-soft hover:text-accent"
+                      onClick={() =>
+                        void handleSend(
+                          `【今日汇报 ${todayKey}】请基于最新教练上下文审稿今日实际、归因卡点并输出明日计划与 2 道闭卷 10 分钟诊断题。`
+                        )
+                      }
+                      className="rounded-full bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/15"
                     >
-                      {item.label}
+                      发起今日晚间汇报
                     </button>
-                  ))}
-                </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSend(
+                          `请调用 compute_weekly_audit 核算 ${coachWeekPlan?.weekCode ?? '本周'} 完成率、严格独立诊断率与回炉率，并给出下周唯一瓶颈与砍项建议。`
+                        )
+                      }
+                      className="rounded-full bg-surface/85 px-3 py-1.5 text-xs font-medium text-ink/80 hover:bg-accent-soft hover:text-accent"
+                    >
+                      发起周日审计
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReviewModalOpen(true)}
+                      className="rounded-full bg-surface/85 px-3 py-1.5 text-xs font-medium text-ink/80 hover:bg-accent-soft hover:text-accent"
+                    >
+                      开始 8 分钟闭卷回炉（{dueReviewItems.length}）
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setImportModalOpen(true)}
+                      className="rounded-full bg-surface/85 px-3 py-1.5 text-xs font-medium text-ink/80 hover:bg-accent-soft hover:text-accent"
+                    >
+                      D:\seu 导入与禁读锁
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_STARTERS.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => void handleSend(item.prompt)}
+                        className="rounded-full bg-surface/85 px-3 py-1.5 text-xs font-medium text-ink/80 transition-colors hover:bg-accent-soft hover:text-accent"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               <>
-                {messages.map((msg, idx) => {
+                {activeTrack === 'coach' && viewingArchiveWeek && (
+                  <div className="flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+                    <span>正在查看只读历史周报：{viewingArchiveWeek}</span>
+                    <button
+                      type="button"
+                      onClick={() => setViewingArchiveWeek(null)}
+                      className="font-semibold underline"
+                    >
+                      返回本周
+                    </button>
+                  </div>
+                )}
+                {displayedMessages.map((msg, idx) => {
                   const dateKey = getMessageDateKey(msg.createdAt);
                   const prevDateKey =
-                    idx > 0 ? getMessageDateKey(messages[idx - 1].createdAt) : '';
+                    idx > 0 ? getMessageDateKey(displayedMessages[idx - 1].createdAt) : '';
                   const showDateDivider = idx === 0 || dateKey !== prevDateKey;
 
                   return (
@@ -1980,10 +2400,18 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                           {msg.toolEvents &&
                             msg.toolEvents.length > 0 &&
                             renderToolEvents(msg.toolEvents, msg.id)}
-                          <MathMarkdown
-                            content={msg.text}
-                            className="text-[13px] leading-relaxed text-ink sm:text-sm"
-                          />
+                          {msg.text.includes(COACH_ANSWER_SEPARATOR) ? (
+                            <CoachDiagnosticCard
+                              rawText={msg.text}
+                              targetDate={tomorrowKey}
+                              onSubmitDiagnostics={handleSubmitCoachDiagnostics}
+                            />
+                          ) : (
+                            <MathMarkdown
+                              content={msg.text}
+                              className="text-[13px] leading-relaxed text-ink sm:text-sm"
+                            />
+                          )}
                           {msg.isBriefing && (
                             <div className="flex flex-wrap items-center gap-1.5 pt-1">
                               {msg.briefingMeta &&
@@ -2466,6 +2894,67 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                   已保存
                 </span>
               )}
+
+              {/* 顶部极简双轨切换：日常 | 本周教练 Wxx */}
+              <div
+                role="tablist"
+                aria-label="Agent 工作轨道"
+                data-agent-track-switcher="true"
+                className="ml-1 inline-flex shrink-0 items-center rounded-xl bg-surface/85 p-0.5 text-[11px] ring-1 ring-ink/[0.06]"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTrack === 'general'}
+                  data-agent-track-general="true"
+                  onClick={() => {
+                    setActiveTrack('general');
+                    setViewingArchiveWeek(null);
+                  }}
+                  className={`rounded-lg px-2 py-0.5 font-medium transition-colors ${
+                    activeTrack === 'general'
+                      ? 'bg-canvas text-ink shadow-xs'
+                      : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  日常
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTrack === 'coach'}
+                  data-agent-track-coach="true"
+                  onClick={() => {
+                    setActiveTrack('coach');
+                    setViewingArchiveWeek(null);
+                  }}
+                  className={`rounded-lg px-2 py-0.5 font-medium transition-colors ${
+                    activeTrack === 'coach'
+                      ? 'bg-canvas text-accent shadow-xs'
+                      : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  本周教练{coachWeekMeta ? ` ${coachWeekMeta.weekCode}` : ''}
+                </button>
+              </div>
+
+              {activeTrack === 'coach' && archivedCoachWeeks.length > 0 && (
+                <select
+                  aria-label="切换历史周报"
+                  value={viewingArchiveWeek ?? ''}
+                  onChange={(e) =>
+                    setViewingArchiveWeek(e.target.value || null)
+                  }
+                  className="hidden rounded-lg border border-ink/12 bg-surface px-1.5 py-0.5 text-[10px] text-muted sm:inline-block"
+                >
+                  <option value="">本周（实时）</option>
+                  {archivedCoachWeeks.map((w) => (
+                    <option key={w.meta.weekCode} value={w.meta.weekCode}>
+                      {w.meta.weekCode} 只读周报
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             {effectiveExpanded ? (
               <div className="flex items-center gap-2 text-xs text-muted">
@@ -2605,6 +3094,22 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         {effectiveExpanded && planPanelExpanded && renderPlanSidebar()}
         {innerChatColumn}
       </div>
+
+      <CoachReviewModal
+        open={reviewModalOpen}
+        items={dueReviewItems}
+        onRecordOutcome={handleRecordCoachReviewOutcome}
+        onClose={() => setReviewModalOpen(false)}
+      />
+
+      <CoachSeuImportModal
+        open={importModalOpen}
+        onImported={() => {
+          bridge.onDataMutated();
+          void refreshCoachData();
+        }}
+        onClose={() => setImportModalOpen(false)}
+      />
     </div>
   );
 

@@ -21,6 +21,20 @@ import {
   loadStudyPlan,
   savePersonalAgentMeta
 } from '../db/studyPlanRepo';
+import {
+  COACH_ANSWER_SEPARATOR,
+  parseCoachReportOutput
+} from '../coach/boxScheduler';
+import { buildCoachContextPrompt } from '../coach/coachContextBuilder';
+import {
+  ensureCoachJournalForDate,
+  listMistakeCoachMetas,
+  loadCoachExamLocks,
+  loadCoachState,
+  loadCoachWeaknesses,
+  loadCoachWeekPlan,
+  saveCoachJournal
+} from '../coach/coachRepo';
 import { buildPersonalAgentSystemPrompt } from '../prompts/personalAgent';
 import {
   buildUserMessageContentWithAttachments,
@@ -42,6 +56,13 @@ export interface RunPersonalAgentTurnParams {
   settings: AppSettings;
   bridge: PersonalAgentHostBridge;
   signal: AbortSignal;
+  /** 双轨模式：general=日常管家单线程；coach=本周教练纯净线程（屏蔽白天杂事噪音） */
+  track?: 'general' | 'coach';
+  coachOptions?: {
+    highPressureMode?: boolean;
+    targetDate?: string;
+    isWeeklyAudit?: boolean;
+  };
   /** 完全权限模式：开启后收到 L3 高危工具调用直接自动执行 */
   fullAutoMode?: boolean;
   onDelta?: (accumulated: string) => void;
@@ -436,10 +457,182 @@ export async function runPersonalAgentTurn(
     settings,
     bridge,
     signal,
+    track = 'general',
+    coachOptions,
     fullAutoMode = false,
     onDelta,
     onEventsUpdate
   } = params;
+
+  // 双轨分流：本周教练轨道使用独立纯净周线程，绝不混入日常管家杂事上下文
+  if (track === 'coach') {
+    const todayKey = getLocalDateKey();
+    const targetDate =
+      coachOptions?.targetDate ?? addDaysToDateKey(todayKey, 1);
+    const [todayJournal, tomorrowJournal, state, weekPlan, metas, weaknesses, examLocks] =
+      await Promise.all([
+        ensureCoachJournalForDate(todayKey),
+        ensureCoachJournalForDate(targetDate),
+        loadCoachState(),
+        loadCoachWeekPlan(),
+        listMistakeCoachMetas(),
+        loadCoachWeaknesses(),
+        loadCoachExamLocks()
+      ]);
+
+    if (settings.modelConfig.demoMode || !settings.modelConfig.apiKey.trim()) {
+      const boxLines =
+        tomorrowJournal.planBoxes.length > 0
+          ? tomorrowJournal.planBoxes
+              .map(
+                (b) =>
+                  `- 盒${b.index}（${b.start}–${b.end}｜${b.subjectName || b.kindLabel}）：${b.body}`
+              )
+              .join('\n')
+          : '- 明日不排学习盒（考试/休整日），仅保留晚间复盘';
+      const demoReport = [
+        `【${targetDate}计划】`,
+        '',
+        boxLines,
+        '',
+        '【砍】',
+        '',
+        tomorrowJournal.planBoxes.length > 1
+          ? '盒2 —— 精力不足时先保盒1主线推进，避免两盒都烂尾'
+          : '不砍',
+        '',
+        '【判据】',
+        '',
+        '无',
+        '',
+        '【诊断题】闭卷 10 分钟',
+        '',
+        '1. 计算定积分：',
+        '',
+        '$$\\int_0^{\\pi/2} \\frac{\\sin x}{\\sin x + \\cos x}\\,dx$$',
+        '',
+        '2. 设 $3$ 阶实对称阵 $A$ 的特征值为 $2, -1, 0$，对应 $\\lambda_1=2,\\lambda_2=-1$ 的单位特征向量分别为 $u_1, u_2$，用谱分解直接写出 $A$ 并验证 $\\operatorname{tr}(A)$。',
+        '',
+        '【归因】',
+        '',
+        `${metas[0]?.code || 'E001'} → 步骤`,
+        '动作：先写起手信号与区间对称性检查，再动笔计算',
+        '',
+        COACH_ANSWER_SEPARATOR,
+        '',
+        '1. - 答案：$\\frac{\\pi}{4}$',
+        '   - 评分：区间再现换元 $x=\\frac{\\pi}{2}-t$ 得 6 分；两式相加求值 4 分',
+        '',
+        '2. - 答案：$$A = 2u_1 u_1^{\\mathrm{T}} - u_2 u_2^{\\mathrm{T}}$$',
+        '   - 评分：跳过零特征值直接谱分解 7 分；验算 $\\operatorname{tr}(A)=2-1+0=1$ 得 3 分'
+      ].join('\n');
+
+      onDelta?.(demoReport);
+      const parsed = parseCoachReportOutput(demoReport, targetDate);
+      await saveCoachJournal({ ...todayJournal, coachOutput: parsed });
+      return { content: demoReport, toolEvents: [] };
+    }
+
+    const coachSystemPrompt = buildCoachContextPrompt({
+      targetDate,
+      todayJournal,
+      tomorrowJournal,
+      state,
+      weekPlan,
+      mistakeMetas: metas,
+      weaknesses,
+      examLocks,
+      highPressureMode: coachOptions?.highPressureMode
+    });
+
+    const coachHistory: ChatMessage[] = history.slice(-14).map((m) => ({
+      role: m.role,
+      content: m.text
+    }));
+    const userContent = buildUserMessageContentWithAttachments(
+      userInput,
+      params.attachments
+    );
+
+    let coachMessages: ChatMessage[] = [
+      { role: 'system', content: coachSystemPrompt },
+      ...coachHistory,
+      { role: 'user', content: userContent }
+    ];
+
+    const allEvents: PersonalAgentToolEvent[] = [];
+    let finalContent = '';
+
+    for (let step = 1; step <= MAX_PERSONAL_AGENT_STEPS; step += 1) {
+      const res = await sendChatCompletionStream(
+        settings.modelConfig,
+        coachMessages,
+        {
+          temperature: 0.3,
+          signal,
+          tools: [...PERSONAL_AGENT_TOOLS],
+          toolChoice: 'auto',
+          onDelta: (_d, accumulated) => onDelta?.(accumulated)
+        }
+      );
+
+      const toolCalls = res.toolCalls ?? [];
+      if (toolCalls.length === 0 || res.toolsDegraded) {
+        finalContent = res.content;
+        break;
+      }
+
+      coachMessages = [
+        ...coachMessages,
+        { role: 'assistant', content: res.content || null, tool_calls: toolCalls }
+      ];
+
+      for (const tc of toolCalls) {
+        const exec = await executePersonalAgentTool(
+          tc.function.name,
+          tc.function.arguments,
+          bridge,
+          { fullAutoMode }
+        );
+        allEvents.push(exec.event);
+        onEventsUpdate?.([...allEvents]);
+        coachMessages = [
+          ...coachMessages,
+          {
+            role: 'tool',
+            tool_call_id: tc.id,
+            name: tc.function.name,
+            content: truncateToolResultContent(exec.toolMessageContent, 12000)
+          }
+        ];
+      }
+
+      if (step === MAX_PERSONAL_AGENT_STEPS) {
+        const closing = await sendChatCompletionStream(
+          settings.modelConfig,
+          coachMessages,
+          {
+            temperature: 0.3,
+            signal,
+            onDelta: (_d, accumulated) => onDelta?.(accumulated)
+          }
+        );
+        finalContent = closing.content;
+      } else {
+        onDelta?.('');
+      }
+    }
+
+    if (finalContent.includes(COACH_ANSWER_SEPARATOR)) {
+      const parsed = parseCoachReportOutput(finalContent, targetDate);
+      await saveCoachJournal({ ...todayJournal, coachOutput: parsed });
+    }
+
+    return {
+      content: finalContent || '已完成教练审稿。',
+      toolEvents: allEvents
+    };
+  }
 
   const meta = await loadPersonalAgentMeta();
   const prepared = preparePersonalAgentContext({

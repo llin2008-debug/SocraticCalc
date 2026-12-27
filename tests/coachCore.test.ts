@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildCoachScheduleIcs } from '../src/lib/agent/icsUtils.ts';
 import {
+  executePersonalAgentTool,
+  PERSONAL_AGENT_TOOLS,
+  type PersonalAgentHostBridge
+} from '../src/lib/agent/personalAgentTools.ts';
+import {
   buildOrRefreshJournal,
   COACH_ANSWER_SEPARATOR,
   generateDailyBoxes,
@@ -20,6 +25,30 @@ import {
   buildCoachContextPrompt,
   filterUnlockedRagDocs
 } from '../src/lib/coach/coachContextBuilder.ts';
+import {
+  archiveCurrentCoachWeekAndRollover,
+  resolveHomeAdaptivePill,
+  saveCoachExamLocks,
+  saveCoachJournal,
+  saveCoachWeekThreadMessages,
+  upsertMistakeCoachMetas
+} from '../src/lib/coach/coachRepo.ts';
+import {
+  filterMistakesWithExamLocks,
+  filterStudyGuidesWithExamLocks,
+  REDACTED_LOCK_PLACEHOLDER,
+  sanitizeSessionMessagesWithExamLocks
+} from '../src/lib/coach/examLockGuard.ts';
+import {
+  buildSeuCompatibleMarkdownSnapshot,
+  parseSeuErrorMarkdown,
+  parseSeuPlanWeekMd,
+  parseSeuStateJson,
+  previewSeuImportFiles
+} from '../src/lib/coach/seuImporter.ts';
+import { resetDexieReadyForReload } from '../src/lib/db/migration.ts';
+import { retrieveExamChunks } from '../src/lib/rag/retriever.ts';
+import { loadSyncDirtyQueue, saveSyncDirtyQueue } from '../src/lib/sync/syncRepo.ts';
 import type {
   CoachExamLockEntry,
   CoachJournalRecord,
@@ -29,6 +58,7 @@ import type {
   CoachWeekPlan,
   MistakeCoachMeta
 } from '../src/types/coach';
+import type { ExamChunk } from '../src/types/rag';
 
 function createFixtureState(): CoachState {
   return {
@@ -636,5 +666,431 @@ describe('coachAuditEngine anti-self-deception discipline & ICS export', () => {
     assert.match(ics.content, /RRULE:FREQ=DAILY;UNTIL=20270111T155959Z/);
     assert.match(ics.content, /RRULE:FREQ=WEEKLY;UNTIL=20270111T155959Z/);
     assert.match(ics.content, /SUMMARY:\[考试\] 线性代数期末/);
+  });
+});
+
+function createMemoryLocalStorageWindow() {
+  const store = new Map<string, string>();
+  return {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => {
+        store.clear();
+      },
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      get length() {
+        return store.size;
+      }
+    }
+  };
+}
+
+describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & adaptive home pill', () => {
+  it('enqueues fine-grained (domain, recordId) dirty entries for coachRepo writes and rolls over weekly coach thread', async () => {
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = createMemoryLocalStorageWindow();
+    resetDexieReadyForReload();
+
+    try {
+      await saveSyncDirtyQueue([]);
+      const state = createFixtureState();
+      const schedule = createFixtureSchedule();
+      const journal = buildOrRefreshJournal({
+        targetDate: '2026-12-28',
+        state,
+        schedule,
+        mistakeMetas: [],
+        bottleneck: '高数定积分'
+      });
+
+      await saveCoachJournal(journal);
+      await upsertMistakeCoachMetas([createFixtureMetas()[0]]);
+      await saveCoachExamLocks([
+        {
+          id: 'lock-1',
+          targetType: 'keyword',
+          targetId: '16-17-2',
+          label: '16-17-2 期中卷',
+          locked: true,
+          updatedAt: '2026-12-27T00:00:00.000Z'
+        }
+      ]);
+
+      const dirty = await loadSyncDirtyQueue();
+      assert.ok(
+        dirty.some((d) => d.domain === 'coach_journal' && d.recordId === '2026-12-28')
+      );
+      assert.ok(
+        dirty.some((d) => d.domain === 'mistake_meta' && d.recordId === 'm-21')
+      );
+      assert.ok(
+        dirty.some((d) => d.domain === 'coach_state' && d.recordId === 'exam_locks_v1')
+      );
+
+      // 周内教练线程封存并自动滚周
+      await saveCoachWeekThreadMessages('W52', [
+        {
+          id: 'm1',
+          role: 'user',
+          text: '周日晚间汇报',
+          createdAt: '2026-12-27T21:30:00.000Z'
+        }
+      ]);
+      const rolled = await archiveCurrentCoachWeekAndRollover({
+        todayKey: '2026-12-27',
+        nextBottleneck: '线代整卷收口'
+      });
+      assert.equal(rolled.archivedWeekCode, 'W52');
+      assert.equal(rolled.nextMeta.weekCode, 'W53');
+      assert.equal(rolled.nextWeekPlan.bottleneck, '线代整卷收口');
+    } finally {
+      (globalThis as Record<string, unknown>).window = prevWin;
+      resetDexieReadyForReload();
+    }
+  });
+
+  it('parses D:\\seu state.json, PLAN_WEEK.md, and 20_errors/*.md frontmatter into import preview & snapshot', () => {
+    const sampleErrMd = [
+      '---',
+      'id: E020',
+      'title: 实对称阵逆求·谱分解',
+      'serves: G1',
+      'source: 2026-12-17 附图',
+      'kind: efficiency',
+      'err_type: 步骤',
+      'due: 2026-12-22',
+      'confirmed: true',
+      'done: true',
+      '---',
+      '',
+      '# 题目',
+      '求实对称阵 $A$。',
+      '',
+      '# 卡点',
+      '常规正交对角化太慢。',
+      '',
+      '# 起手信号',
+      '实对称阵且含零特征值立刻谱分解。',
+      '',
+      '# 更快路线',
+      '$$A = \\sum \\lambda_i u_i u_i^T$$'
+    ].join('\n');
+
+    const parsedErr = parseSeuErrorMarkdown('E020-谱分解.md', sampleErrMd);
+    assert.ok(parsedErr);
+    assert.equal(parsedErr.code, 'E020');
+    assert.equal(parsedErr.subject, 'linalg');
+    assert.equal(parsedErr.kind, 'efficiency');
+    assert.equal(parsedErr.errType, '步骤');
+    assert.equal(parsedErr.scheduleDone, true);
+    assert.match(parsedErr.triggerSignal ?? '', /谱分解/);
+
+    const sampleState = JSON.stringify({
+      tier: { current: 'B', weeks_at_tier: 3 },
+      capacity: { time_factor: 1.05 },
+      courses: {
+        math: { ch: '§3.4 定积分', cursor: 2, backlog: false },
+        linalg: { ch: '第四章', cursor: 0, backlog: true }
+      },
+      exam: { subject: 'final', date: '2027-01-19', scope: '§1-§4', mode: '闭卷' }
+    });
+    const parsedState = parseSeuStateJson(sampleState);
+    assert.ok(parsedState);
+    assert.equal(parsedState.courses?.calculus?.ch, '§3.4 定积分');
+    assert.equal(parsedState.courses?.linalg?.backlog, true);
+
+    const sampleWeek = [
+      '# 本周计划 · W52（2026-12-21 起）',
+      '',
+      '## 本周唯一瓶颈',
+      '**C++ 指针 + 线代谱分解**',
+      '',
+      '## 下周取舍',
+      '- 砍掉闷头写整题',
+      '',
+      '## 本周不做',
+      '- 不自学新章节'
+    ].join('\n');
+    const parsedWeek = parseSeuPlanWeekMd(sampleWeek);
+    assert.ok(parsedWeek);
+    assert.equal(parsedWeek.weekCode, 'W52');
+    assert.equal(parsedWeek.bottleneck, 'C++ 指针 + 线代谱分解');
+    assert.deepEqual(parsedWeek.cuts, ['砍掉闷头写整题']);
+
+    const preview = previewSeuImportFiles([
+      { name: 'state.json', content: sampleState },
+      { name: 'PLAN_WEEK.md', content: sampleWeek },
+      { name: 'E020-谱分解.md', content: sampleErrMd },
+      { name: 'README.txt', content: 'ignore me' }
+    ]);
+    assert.equal(preview.hasState, true);
+    assert.equal(preview.hasWeekPlan, true);
+    assert.equal(preview.errorCount, 1);
+    assert.deepEqual(preview.skippedFiles, ['README.txt']);
+
+    const snapshotMd = buildSeuCompatibleMarkdownSnapshot({
+      state: createFixtureState(),
+      weekPlan: {
+        weekCode: 'W52',
+        startDate: '2026-12-21',
+        endDate: '2026-12-27',
+        bottleneck: '线代谱分解',
+        cuts: ['砍掉低效刷题'],
+        notDoing: [],
+        history: [],
+        updatedAt: '2026-12-27T00:00:00.000Z'
+      },
+      mistakeMetas: createFixtureMetas()
+    });
+    assert.match(snapshotMd, /id: E021/);
+    assert.match(snapshotMd, /80_meta\/state\.json/);
+  });
+
+  it('enforces exam_locks across RAG retriever, session read_messages, mistakes, study guides & get_app_context while keeping tool count <= 10', async () => {
+    assert.ok(PERSONAL_AGENT_TOOLS.length <= 10);
+
+    const activeLocks: CoachExamLockEntry[] = [
+      {
+        id: 'lk-16',
+        targetType: 'keyword',
+        targetId: '16-17-2',
+        label: '16-17-2 期中卷',
+        locked: true,
+        updatedAt: '2026-12-27T00:00:00.000Z'
+      }
+    ];
+
+    // 1. retriever.ts 物理过滤
+    const chunks: ExamChunk[] = [
+      {
+        id: 'c1',
+        docId: 'doc-15',
+        sourceFile: '15-16-2.md',
+        subject: 'calculus',
+        title: '15-16-2 极限计算',
+        questionText: '求极限 lim x->0 sin(x)/x',
+        hintSummary: '等价无穷小',
+        fullContent: '...',
+        tags: ['极限'],
+        mathOperators: ['\\lim']
+      },
+      {
+        id: 'c2',
+        docId: 'doc-16',
+        sourceFile: '16-17-2-期中答案.md',
+        subject: 'calculus',
+        title: '16-17-2 极限计算',
+        questionText: '求极限 lim x->0 sin(x)/x',
+        hintSummary: '等价无穷小',
+        fullContent: '...',
+        tags: ['极限'],
+        mathOperators: ['\\lim']
+      }
+    ];
+    const hits = retrieveExamChunks('极限 sin(x)/x', chunks, { topK: 5 }, activeLocks);
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].chunk.docId, 'doc-15');
+
+    // 2. 会话消息、错题、历史学案屏蔽
+    const lockedSession = {
+      id: 's-locked',
+      title: '16-17-2 期中卷复盘',
+      subject: 'calculus' as const,
+      createdAt: '2026-12-20T00:00:00.000Z',
+      updatedAt: '2026-12-20T00:00:00.000Z',
+      messages: [
+        {
+          id: 'msg-1',
+          role: 'assistant' as const,
+          text: '16-17-2 第9题答案是 f\'(1)=2',
+          createdAt: '2026-12-20T00:00:00.000Z'
+        }
+      ]
+    };
+    const guardedMsgs = sanitizeSessionMessagesWithExamLocks(
+      lockedSession,
+      lockedSession.messages,
+      activeLocks
+    );
+    assert.equal(guardedMsgs.sessionBlocked, true);
+    assert.equal(guardedMsgs.messages[0].message.text, REDACTED_LOCK_PLACEHOLDER);
+
+    const filteredMistakes = filterMistakesWithExamLocks(
+      [
+        {
+          id: 'm1',
+          subject: 'calculus',
+          topic: '普通极限',
+          tags: ['极限'],
+          question: '求极限',
+          correctIdea: '泰勒展开',
+          source: 'manual',
+          createdAt: '2026-12-20T00:00:00.000Z'
+        },
+        {
+          id: 'm2',
+          subject: 'calculus',
+          topic: '16-17-2 第9题',
+          tags: ['导数'],
+          question: '求导',
+          correctIdea: '答案',
+          source: 'manual',
+          relatedExamTitle: '16-17-2 期中卷',
+          createdAt: '2026-12-20T00:00:00.000Z'
+        }
+      ],
+      activeLocks
+    );
+    assert.equal(filteredMistakes.unlocked.length, 1);
+    assert.equal(filteredMistakes.blockedCount, 1);
+
+    const filteredGuides = filterStudyGuidesWithExamLocks(
+      [
+        {
+          id: 'g-locked',
+          generatedAt: '2026-12-20T00:00:00.000Z',
+          payload: {
+            title: '16-17-2 期中冲刺学案',
+            subject: 'calculus',
+            size: 'standard',
+            generatedAt: '2026-12-20T00:00:00.000Z',
+            summary: 'summary',
+            knowledgePoints: [],
+            formulaCheatSheet: [],
+            mistakeReviews: [],
+            practiceProblems: []
+          }
+        }
+      ],
+      activeLocks
+    );
+    assert.equal(filteredGuides.unlocked.length, 0);
+    assert.equal(filteredGuides.blockedCount, 1);
+
+    // 3. 经由 executePersonalAgentTool 端到端检验 get_app_context 与 manage_sessions(read_messages)
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = createMemoryLocalStorageWindow();
+    resetDexieReadyForReload();
+    try {
+      await saveCoachExamLocks(activeLocks);
+      const mockBridge: PersonalAgentHostBridge = {
+        getSessions: () => [lockedSession],
+        getSubjects: () => [],
+        getEnabledGems: () => [],
+        getPageContext: () => ({
+          activeTab: 'agent',
+          currentThemeId: 'parchment-light',
+          activeGemName: '默认',
+          sessionCount: 1,
+          archivedSessionCount: 0,
+          dueFlashcardCount: 0,
+          pendingMistakeCount: 0,
+          demoMode: true
+        }),
+        getCurrentThemeId: () => 'parchment-light',
+        getActiveGemId: () => 'builtin-gem-socratic',
+        onNavigateTab: () => {},
+        onSelectSession: () => {},
+        onCreateSession: () => lockedSession,
+        onMutateSessions: () => {},
+        onDeleteSessions: () => {},
+        onSelectTheme: () => {},
+        onSelectGem: () => {},
+        onTriggerStudyGuide: () => {},
+        onDataMutated: () => {}
+      };
+
+      const ctxRes = await executePersonalAgentTool('get_app_context', '{}', mockBridge);
+      assert.ok(!ctxRes.toolMessageContent.includes('16-17-2'));
+      assert.ok(ctxRes.toolMessageContent.includes('[考前禁读已屏蔽]'));
+
+      const readRes = await executePersonalAgentTool(
+        'manage_sessions',
+        JSON.stringify({ action: 'read_messages', sessionId: 's-locked' }),
+        mockBridge
+      );
+      assert.ok(!readRes.toolMessageContent.includes("f'(1)=2"));
+      assert.ok(readRes.toolMessageContent.includes(REDACTED_LOCK_PLACEHOLDER));
+    } finally {
+      (globalThis as Record<string, unknown>).window = prevWin;
+      resetDexieReadyForReload();
+    }
+  });
+
+  it('resolves time-adaptive minimal home pill across daytime box, after-21:00 report, and Sunday 20:30+ audit', () => {
+    const state = createFixtureState();
+    const schedule = createFixtureSchedule();
+    const weekPlan: CoachWeekPlan = {
+      weekCode: 'W52',
+      startDate: '2026-12-21',
+      endDate: '2026-12-27',
+      bottleneck: '高数定积分',
+      cuts: [],
+      notDoing: [],
+      history: [],
+      updatedAt: '2026-12-21T00:00:00.000Z'
+    };
+
+    // 周一 15:00 白天 → 高亮待执行学习盒
+    const monJournal = buildOrRefreshJournal({
+      targetDate: '2026-12-28',
+      state,
+      schedule,
+      mistakeMetas: [],
+      bottleneck: ''
+    });
+    const dayPill = resolveHomeAdaptivePill({
+      now: new Date(2026, 11, 28, 15, 0, 0),
+      todayJournal: monJournal,
+      weekPlan,
+      schedule
+    });
+    assert.equal(dayPill?.kind, 'active_box');
+    assert.match(dayPill?.label ?? '', /19:00 盒1/);
+
+    // 周一 21:15 且实际未提交 → 晚间汇报
+    const evePill = resolveHomeAdaptivePill({
+      now: new Date(2026, 11, 28, 21, 15, 0),
+      todayJournal: monJournal,
+      weekPlan,
+      schedule
+    });
+    assert.equal(evePill?.kind, 'evening_report');
+    assert.equal(evePill?.cta, '晚间汇报');
+
+    // 周日 20:45 且本周未审计 → 周审计
+    const sunJournal = buildOrRefreshJournal({
+      targetDate: '2026-12-27',
+      state,
+      schedule,
+      mistakeMetas: createFixtureMetas(),
+      bottleneck: ''
+    });
+    const sunAuditPill = resolveHomeAdaptivePill({
+      now: new Date(2026, 11, 27, 20, 45, 0),
+      todayJournal: sunJournal,
+      weekPlan,
+      schedule,
+      alreadyAuditedThisWeek: false
+    });
+    assert.equal(sunAuditPill?.kind, 'weekly_audit');
+    assert.equal(sunAuditPill?.cta, '2 分钟审计');
+
+    // 周日 20:45 若本周已完成审计 → 不再提示周审计，转入常规待办/回炉
+    const sunAfterAudit = resolveHomeAdaptivePill({
+      now: new Date(2026, 11, 27, 20, 45, 0),
+      todayJournal: sunJournal,
+      weekPlan,
+      schedule,
+      alreadyAuditedThisWeek: true
+    });
+    assert.equal(sunAfterAudit?.kind, 'active_box');
+    assert.equal(sunAfterAudit?.cta, '开始回炉');
   });
 });

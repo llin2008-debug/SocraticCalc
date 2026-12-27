@@ -88,6 +88,33 @@ import {
 import { BUILTIN_THEME_PRESETS } from '../theme/appearanceStorage';
 import { getAttachmentFullText } from './attachmentParser';
 import { buildStudyPlanIcs } from './icsUtils';
+import {
+  applyMistakeReviewOutcome,
+  computeWeeklyAuditSummary
+} from '../coach/coachAuditEngine';
+import {
+  ensureCoachJournalForDate,
+  listCoachJournals,
+  listMistakeCoachMetas,
+  loadCoachExamLocks,
+  loadCoachSchedule,
+  loadCoachState,
+  loadCoachWeekPlan,
+  saveCoachJournal,
+  saveCoachState,
+  upsertMistakeCoachMetas
+} from '../coach/coachRepo';
+import {
+  filterMistakesWithExamLocks,
+  filterStudyGuidesWithExamLocks,
+  filterUnlockedExamDocuments,
+  findMatchingExamLock,
+  findStudyGuideExamLock,
+  getActiveExamLocks,
+  isSessionLockedByExamLocks,
+  sanitizeSessionMessagesWithExamLocks
+} from '../coach/examLockGuard';
+import type { CoachAttemptMode } from '../../types/coach';
 
 export interface PersonalAgentHostBridge {
   getSessions: () => ChatSession[];
@@ -192,7 +219,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'manage_study_plan',
       description:
-        'L2 复习计划与 DDL 待办管理（自动执行并支持一键撤销）：添加/完成/删除 DDL，按 DDL 紧迫度与学情生成或追加今日复习待办，勾选完成或删除待办。',
+        'L2 复习计划、DDL 待办与学习教练排程管理（自动执行并支持一键撤销）：添加/完成/删除 DDL，生成或勾选今日待办，更新课程游标(update_course_cursor)，提交当日实际(log_coach_actual)或核算本周三率审计(compute_weekly_audit)。',
       parameters: {
         type: 'object',
         properties: {
@@ -205,8 +232,24 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
               'set_today_plan',
               'add_todos',
               'toggle_todo',
-              'remove_todo'
+              'remove_todo',
+              'update_course_cursor',
+              'log_coach_actual',
+              'compute_weekly_audit'
             ]
+          },
+          courseId: {
+            type: 'string',
+            description: '仅 update_course_cursor 使用：课程 ID（calculus / linalg / clang）'
+          },
+          ch: { type: 'string', description: '仅 update_course_cursor 使用：当前章节' },
+          cursor: { type: 'number', description: '仅 update_course_cursor 使用：当前习题游标' },
+          focus: { type: 'string', description: '仅 update_course_cursor 使用：聚焦重点' },
+          backlog: { type: 'boolean', description: '仅 update_course_cursor 使用：是否为补覆盖阶段' },
+          stuckPoint: { type: 'string', description: '仅 log_coach_actual 使用：当日卡点' },
+          highPressureFallback: {
+            type: 'boolean',
+            description: '仅 log_coach_actual 使用：是否为高压日保底模式'
           },
           deadline: {
             type: 'object',
@@ -261,6 +304,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
               'add',
               'update',
               'set_mastered',
+              'record_coach_review',
               'delete',
               'list_study_guides',
               'read_study_guide',
@@ -268,6 +312,11 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
               'delete_study_guide',
               'trigger_study_guide'
             ]
+          },
+          reviewMode: {
+            type: 'string',
+            enum: ['independent', 'with_notes', 'not_done', 'self_reported'],
+            description: '仅 record_coach_review 使用：回炉作答方式（口述不升实证，翻笔记/未做自动顺延）'
           },
           subject: { type: 'string', enum: ['all', 'calculus', 'linalg'] },
           includeDetail: {
@@ -774,31 +823,44 @@ export async function executePersonalAgentTool(
   const args = safeParseArgs(rawArgs);
   const todayKey = getLocalDateKey();
   const fullAutoMode = Boolean(options?.fullAutoMode);
+  const activeExamLocks = getActiveExamLocks(await loadCoachExamLocks(), todayKey);
 
   try {
-    // 1. L1 全局只读感知
+    // 1. L1 全局只读感知（强制应用 exam_locks 脱敏屏蔽已锁定考卷）
     if (toolName === 'get_app_context') {
       const includeArchived = args.includeArchived !== false;
       const sessions = bridge.getSessions();
       const subjects = bridge.getSubjects();
-      const [plan, dueCards, mistakes, ragDocs, savedGuides] = await Promise.all([
-        loadStudyPlan(),
-        listDueFlashcards(),
-        loadMistakesWithSync(),
-        loadExamDocumentsAsync(),
-        listSavedStudyGuides()
-      ]);
+      const [plan, dueCards, mistakes, ragDocs, savedGuides, coachState, weekPlan, mistakeMetas] =
+        await Promise.all([
+          loadStudyPlan(),
+          listDueFlashcards(),
+          loadMistakesWithSync(),
+          loadExamDocumentsAsync(),
+          listSavedStudyGuides(),
+          loadCoachState(),
+          loadCoachWeekPlan(),
+          listMistakeCoachMetas()
+        ]);
+
+      const unlockedDocs = filterUnlockedExamDocuments(ragDocs, activeExamLocks).unlocked;
+      const unlockedGuides = filterStudyGuidesWithExamLocks(savedGuides, activeExamLocks).unlocked;
+      const unlockedMistakes = filterMistakesWithExamLocks(mistakes, activeExamLocks).unlocked;
 
       const visibleSessions = sessions
         .filter((s) => (includeArchived ? true : !s.archived))
-        .map((s) => ({
-          id: s.id,
-          title: s.title,
-          subject: resolveSubjectMeta(subjects, s.subjectId, s.subject).name,
-          archived: Boolean(s.archived),
-          messageCount: s.messages.length,
-          updatedAt: s.updatedAt
-        }));
+        .map((s) => {
+          const matchedLock = isSessionLockedByExamLocks(s, activeExamLocks);
+          return {
+            id: s.id,
+            title: matchedLock ? '[考前禁读已屏蔽]' : s.title,
+            subject: resolveSubjectMeta(subjects, s.subjectId, s.subject).name,
+            archived: Boolean(s.archived),
+            messageCount: s.messages.length,
+            lockedByExamLock: Boolean(matchedLock),
+            updatedAt: s.updatedAt
+          };
+        });
 
       const activeDeadlines = sortActiveDeadlines(plan.deadlines, todayKey).map((d) => ({
         id: d.id,
@@ -828,9 +890,18 @@ export async function executePersonalAgentTool(
         deadlines: activeDeadlines,
         todayTodos,
         dueFlashcardCount: dueCards.length,
-        pendingMistakeCount: mistakes.filter((m) => !m.mastered).length,
-        ragDocCount: ragDocs.length,
-        savedStudyGuideCount: savedGuides.length,
+        pendingMistakeCount: unlockedMistakes.filter((m) => !m.mastered).length,
+        ragDocCount: unlockedDocs.length,
+        savedStudyGuideCount: unlockedGuides.length,
+        activeExamLockCount: activeExamLocks.length,
+        coachOverview: {
+          weekCode: weekPlan.weekCode,
+          tier: coachState.tier.current,
+          bottleneck: weekPlan.bottleneck,
+          dueReviewCount: mistakeMetas.filter(
+            (m) => !m.scheduleDone && Boolean(m.dueDate) && m.dueDate <= todayKey
+          ).length
+        },
         subjects: subjects.map((s) => ({
           id: s.id,
           name: s.name,
@@ -840,7 +911,7 @@ export async function executePersonalAgentTool(
         availableGems: bridge.getEnabledGems().map((g) => ({ id: g.id, name: g.name }))
       };
 
-      const summary = `已读取 ${visibleSessions.length} 条会话、${activeDeadlines.length} 个 DDL、${todayTodos.length} 项今日待办、${ragDocs.length} 篇题库文档`;
+      const summary = `已读取 ${visibleSessions.length} 条会话、${activeDeadlines.length} 个 DDL、${todayTodos.length} 项今日待办、${unlockedDocs.length} 篇可用题库文档`;
       return {
         toolMessageContent: JSON.stringify(payload),
         event: {
@@ -924,23 +995,35 @@ export async function executePersonalAgentTool(
           endIdx = Math.min(total, startIdx + limit);
         }
 
-        const sliced = target.messages.slice(startIdx, endIdx).map((m, i) => ({
+        const rawSlice = target.messages.slice(startIdx, endIdx);
+        const guarded = sanitizeSessionMessagesWithExamLocks(
+          target,
+          rawSlice,
+          activeExamLocks
+        );
+
+        const sliced = guarded.messages.map((entry, i) => ({
           index: startIdx + i,
-          id: m.id,
-          role: m.role,
-          text: m.text.slice(0, 1500),
-          truncated: m.text.length > 1500,
-          hasImage: Boolean(m.imageDataUrl || m.assetId),
-          actionType: m.actionType,
-          ragCitations: m.ragCitations?.map((c) => `${c.docTitle}·${c.chunkTitle}`),
-          createdAt: m.createdAt
+          id: entry.message.id,
+          role: entry.message.role,
+          text: entry.message.text.slice(0, 1500),
+          truncated: entry.message.text.length > 1500,
+          redactedByExamLock: entry.redacted || undefined,
+          hasImage: Boolean(entry.message.imageDataUrl || entry.message.assetId),
+          actionType: entry.message.actionType,
+          ragCitations: entry.message.ragCitations?.map(
+            (c) => `${c.docTitle}·${c.chunkTitle}`
+          ),
+          createdAt: entry.message.createdAt
         }));
 
         return {
           toolMessageContent: JSON.stringify({
             ok: true,
             sessionId: target.id,
-            title: target.title,
+            title: guarded.sessionBlocked ? '[考前禁读已屏蔽]' : target.title,
+            sessionBlockedByExamLock: guarded.sessionBlocked || undefined,
+            blockedReason: guarded.blockedReason,
             subject: resolveSubjectMeta(subjects, target.subjectId, target.subject).name,
             totalMessages: total,
             returnedRange: { start: startIdx, end: endIdx },
@@ -1286,20 +1369,129 @@ export async function executePersonalAgentTool(
           }
         };
       }
+
+      if (action === 'update_course_cursor') {
+        const rawCourseId =
+          typeof args.courseId === 'string' ? args.courseId.trim() : '';
+        const courseId = rawCourseId === 'math' ? 'calculus' : rawCourseId;
+        if (!courseId) throw new Error('更新游标必须指定 courseId（calculus / linalg / clang）');
+        const state = await loadCoachState();
+        const existing = state.courses[courseId] ?? {
+          subjectId: courseId,
+          name: courseId === 'calculus' ? '高数' : courseId === 'linalg' ? '线代' : courseId,
+          ch: '§1.1',
+          cursor: 0,
+          status: 'learning' as const,
+          backlog: false,
+          updatedAt: nowIso
+        };
+        const updatedCourse = {
+          ...existing,
+          ch: typeof args.ch === 'string' && args.ch.trim() ? args.ch.trim() : existing.ch,
+          cursor:
+            typeof args.cursor === 'number' && Number.isFinite(args.cursor)
+              ? Math.max(0, Math.floor(args.cursor))
+              : existing.cursor,
+          focus: typeof args.focus === 'string' ? args.focus.trim() || undefined : existing.focus,
+          backlog: typeof args.backlog === 'boolean' ? args.backlog : existing.backlog,
+          updatedAt: nowIso
+        };
+        await saveCoachState({
+          ...state,
+          courses: { ...state.courses, [courseId]: updatedCourse }
+        });
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({ ok: true, course: updatedCourse }),
+          event: {
+            id: makeEventId('cursor'),
+            toolName,
+            level: 'L2',
+            label: '更新课程进度游标',
+            status: 'done',
+            summary: `${updatedCourse.name} → ${updatedCourse.ch}（游标 ${updatedCourse.cursor}）`
+          }
+        };
+      }
+
+      if (action === 'log_coach_actual') {
+        const targetDate =
+          typeof args.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(args.date.trim())
+            ? args.date.trim().slice(0, 10)
+            : todayKey;
+        const journal = await ensureCoachJournalForDate(targetDate);
+        const updated = await saveCoachJournal({
+          ...journal,
+          actual: {
+            ...journal.actual,
+            stuckPoint:
+              typeof args.stuckPoint === 'string'
+                ? args.stuckPoint.trim()
+                : journal.actual.stuckPoint,
+            highPressureFallback:
+              typeof args.highPressureFallback === 'boolean'
+                ? args.highPressureFallback
+                : journal.actual.highPressureFallback,
+            submitted: true,
+            updatedAt: nowIso
+          }
+        });
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({ ok: true, date: updated.date, submitted: true }),
+          event: {
+            id: makeEventId('actual'),
+            toolName,
+            level: 'L2',
+            label: '记录当日学习实际',
+            status: 'done',
+            summary: `已提交 ${updated.date} 当日实际记录`
+          }
+        };
+      }
+
+      if (action === 'compute_weekly_audit') {
+        const [weekPlan, journals, metas] = await Promise.all([
+          loadCoachWeekPlan(),
+          listCoachJournals(),
+          listMistakeCoachMetas()
+        ]);
+        const summaryObj = computeWeeklyAuditSummary({
+          weekCode: weekPlan.weekCode,
+          startDate: weekPlan.startDate,
+          endDate: weekPlan.endDate,
+          journals,
+          mistakeMetas: metas
+        });
+        return {
+          toolMessageContent: JSON.stringify({ ok: true, audit: summaryObj }),
+          event: {
+            id: makeEventId('audit'),
+            toolName,
+            level: 'L1',
+            label: '核算本周学习审计三率',
+            status: 'done',
+            summary: `${summaryObj.weekCode} 完成 ${summaryObj.completionRate ?? '—'} · 独立诊断 ${summaryObj.diagIndependentRate ?? '—'} · 回炉 ${summaryObj.reviewRate ?? '—'}`
+          }
+        };
+      }
     }
 
-    // 4. L1/L2/L3 错题与学案管理
+    // 4. L1/L2/L3 错题与学案管理（全链路考前禁读锁保护）
     if (toolName === 'manage_mistakes_and_guide') {
       const action = String(args.action || '');
       const mistakes = await loadMistakesWithSync();
+      const { unlocked: unlockedMistakes, blockedCount: blockedMistakeCount } =
+        filterMistakesWithExamLocks(mistakes, activeExamLocks);
 
       if (action === 'list') {
         const subj = args.subject === 'calculus' || args.subject === 'linalg' ? args.subject : 'all';
         const includeDetail = args.includeDetail === true;
-        const filtered = mistakes.filter((m) => (subj === 'all' ? true : m.subject === subj));
+        const filtered = unlockedMistakes.filter((m) => (subj === 'all' ? true : m.subject === subj));
         return {
           toolMessageContent: JSON.stringify({
             total: filtered.length,
+            blockedByExamLockCount: blockedMistakeCount,
             pending: filtered.filter((m) => !m.mastered).length,
             items: filtered.slice(0, includeDetail ? 15 : 25).map((m) => ({
               id: m.id,
@@ -1465,11 +1657,65 @@ export async function executePersonalAgentTool(
         };
       }
 
+      if (action === 'record_coach_review') {
+        const mistakeId =
+          typeof args.mistakeId === 'string' ? args.mistakeId.trim() : '';
+        const mode = (
+          args.reviewMode === 'independent' ||
+          args.reviewMode === 'with_notes' ||
+          args.reviewMode === 'not_done' ||
+          args.reviewMode === 'self_reported'
+            ? args.reviewMode
+            : 'self_reported'
+        ) as CoachAttemptMode;
+        const [schedule, allMetas] = await Promise.all([
+          loadCoachSchedule(),
+          listMistakeCoachMetas()
+        ]);
+        const targetMeta =
+          allMetas.find((m) => m.mistakeId === mistakeId || m.code === mistakeId) ??
+          null;
+        if (!targetMeta) {
+          throw new Error('未找到对应错题的教练回炉元数据');
+        }
+        const updated = applyMistakeReviewOutcome({
+          meta: targetMeta,
+          mode,
+          attemptDate: todayKey,
+          schedule,
+          allMetas
+        });
+        await upsertMistakeCoachMetas([updated]);
+        bridge.onDataMutated();
+        return {
+          toolMessageContent: JSON.stringify({
+            ok: true,
+            code: updated.code,
+            scheduleDone: updated.scheduleDone,
+            independentPasses: updated.independentPasses,
+            dueDate: updated.dueDate
+          }),
+          event: {
+            id: makeEventId('rev'),
+            toolName,
+            level: 'L2',
+            label: '记录错题回炉结果',
+            status: 'done',
+            summary: `${updated.code}（${mode === 'independent' ? '闭卷独立通过' : mode === 'self_reported' ? '口述仅清排期' : `顺延至 ${updated.dueDate}`}）`
+          }
+        };
+      }
+
       if (action === 'list_study_guides') {
-        const saved = await listSavedStudyGuides();
+        const savedAll = await listSavedStudyGuides();
+        const { unlocked: saved, blockedCount } = filterStudyGuidesWithExamLocks(
+          savedAll,
+          activeExamLocks
+        );
         return {
           toolMessageContent: JSON.stringify({
             total: saved.length,
+            blockedByExamLockCount: blockedCount,
             demoFallbackAvailable: saved.length === 0 && bridge.getPageContext().demoMode,
             guides: saved.map((g) => ({
               id: g.id,
@@ -1491,8 +1737,8 @@ export async function executePersonalAgentTool(
             status: 'done',
             summary:
               saved.length > 0
-                ? `本地已保存 ${saved.length} 份复习学案`
-                : '本地暂无已生成的历史学案（可先生成一份或读取演示预览学案）',
+                ? `本地已保存 ${saved.length} 份可用复习学案`
+                : '本地暂无可用历史学案（可先生成一份或读取演示预览学案）',
             navigateTo: { tab: 'notebook', label: '前往学案工坊' }
           }
         };
@@ -1510,7 +1756,7 @@ export async function executePersonalAgentTool(
 
         if (!payload && !requestedId && bridge.getPageContext().demoMode) {
           const { buildDemoStudyGuide } = await import('../../services/studyGuide');
-          payload = buildDemoStudyGuide(mistakes, 'standard');
+          payload = buildDemoStudyGuide(unlockedMistakes, 'standard');
           source = 'demo_preview';
         }
 
@@ -1519,6 +1765,13 @@ export async function executePersonalAgentTool(
             requestedId
               ? `未找到 ID 为 ${requestedId} 的学案，请先调用 list_study_guides 查看列表`
               : '当前本地尚无已生成的学案，可先到「错题本与学案工坊」生成一份学案后再读取。'
+          );
+        }
+
+        const guideLock = findStudyGuideExamLock({ payload }, activeExamLocks);
+        if (guideLock) {
+          throw new Error(
+            `该学案关联考前禁读卷「${guideLock.label}」，解锁前禁止读取内容`
           );
         }
 
@@ -2147,10 +2400,12 @@ export async function executePersonalAgentTool(
       };
     }
 
-    // 7. L1/L2/L3 RAG 知识库与真题讲义文档管理
+    // 7. L1/L2/L3 RAG 知识库与真题讲义文档管理（强制应用考前禁读锁）
     if (toolName === 'manage_rag_docs') {
       const action = String(args.action || '');
       const docs = await loadExamDocumentsAsync();
+      const { unlocked: unlockedDocs, blocked: blockedDocs } =
+        filterUnlockedExamDocuments(docs, activeExamLocks);
       const subjects = bridge.getSubjects();
 
       if (action === 'list') {
@@ -2158,12 +2413,13 @@ export async function executePersonalAgentTool(
           args.subject === 'calculus' || args.subject === 'linalg'
             ? args.subject
             : 'all';
-        const filtered = docs.filter((d) =>
+        const filtered = unlockedDocs.filter((d) =>
           subj === 'all' ? true : d.subject === subj
         );
         return {
           toolMessageContent: JSON.stringify({
             total: filtered.length,
+            blockedByExamLockCount: blockedDocs.length,
             enabledCount: filtered.filter((d) => d.enabled).length,
             docs: filtered.slice(0, 30).map((d) => ({
               id: d.id,
@@ -2187,7 +2443,7 @@ export async function executePersonalAgentTool(
             level: 'L1',
             label: '查询 RAG 知识库文档',
             status: 'done',
-            summary: `共 ${filtered.length} 篇文档（已启用 ${filtered.filter((d) => d.enabled).length} 篇）`,
+            summary: `共 ${filtered.length} 篇可用文档（已启用 ${filtered.filter((d) => d.enabled).length} 篇）`,
             navigateTo: { tab: 'rag', label: '查看真题库' }
           }
         };
@@ -2204,9 +2460,14 @@ export async function executePersonalAgentTool(
           typeof args.topK === 'number' && Number.isFinite(args.topK)
             ? Math.max(1, Math.min(8, Math.floor(args.topK)))
             : 4;
-        const chunks = getAllExamChunks(docs, { onlyEnabled: true, subject: subj });
-        const docTitleMap = new Map(docs.map((d) => [d.id, d.title]));
-        const hits = retrieveExamChunks(query, chunks, { subject: subj, topK });
+        const chunks = getAllExamChunks(unlockedDocs, { onlyEnabled: true, subject: subj });
+        const docTitleMap = new Map(unlockedDocs.map((d) => [d.id, d.title]));
+        const hits = retrieveExamChunks(
+          query,
+          chunks,
+          { subject: subj, topK },
+          activeExamLocks
+        );
         return {
           toolMessageContent: JSON.stringify({
             query,
@@ -2366,6 +2627,15 @@ export async function executePersonalAgentTool(
         const target = findDocByArgs();
         if (!target) {
           throw new Error('未匹配到指定知识库文档，请先调用 manage_rag_docs(list) 确认 docId');
+        }
+        const docLock = findMatchingExamLock(
+          { docId: target.id, texts: [target.title, target.fileName] },
+          activeExamLocks
+        );
+        if (docLock) {
+          throw new Error(
+            `文档《${target.title}》已被考前禁读锁「${docLock.label}」锁定，解锁前禁止读取`
+          );
         }
         const maxChars =
           typeof args.maxChars === 'number' && Number.isFinite(args.maxChars)

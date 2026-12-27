@@ -1,9 +1,15 @@
+import type { CoachExamLockEntry } from '../../types/coach';
 import type {
   ExamChunk,
   RetrievalResult,
   SearchOptions,
   SubjectType
 } from '../../types/rag';
+import {
+  filterUnlockedExamChunks,
+  getActiveExamLocks,
+  loadActiveExamLocksSync
+} from '../coach/examLockGuard';
 import {
   extractMathOperators,
   inferSubjectFromContent,
@@ -246,7 +252,8 @@ function computeTagChannel(
 export function retrieveExamChunks(
   query: string,
   chunks: ExamChunk[],
-  options: SearchOptions = {}
+  options: SearchOptions = {},
+  examLocksOverride?: ReadonlyArray<CoachExamLockEntry>
 ): RetrievalResult[] {
   const trimmedQuery = query.trim();
   if (!trimmedQuery || chunks.length === 0) {
@@ -257,7 +264,13 @@ export function retrieveExamChunks(
     ? new Set(options.enabledDocIds)
     : null;
 
-  const candidates = chunks.filter((chunk) => {
+  const activeLocks = examLocksOverride
+    ? getActiveExamLocks(examLocksOverride)
+    : loadActiveExamLocksSync();
+
+  const unlockedChunks = filterUnlockedExamChunks(chunks, activeLocks);
+
+  const candidates = unlockedChunks.filter((chunk) => {
     if (options.subject && chunk.subject !== options.subject) {
       return false;
     }

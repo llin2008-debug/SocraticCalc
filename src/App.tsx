@@ -212,6 +212,10 @@ export default function App() {
     text: string;
     nonce: number;
   } | null>(null);
+  const [requestedAgentTrack, setRequestedAgentTrack] = useState<{
+    track: 'general' | 'coach';
+    nonce: number;
+  } | null>(null);
   const [dueFlashcardCount, setDueFlashcardCount] = useState(0);
   const [pendingCropPdfFile, setPendingCropPdfFile] = useState<File | null>(null);
   const [studioSubTab, setStudioSubTab] = useState<StudioSubTab>('create');
@@ -1464,6 +1468,8 @@ export default function App() {
                 onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
                 pendingDraft={pendingAgentDraft}
                 onConsumePendingDraft={handleConsumePendingAgentDraft}
+                requestedTrack={requestedAgentTrack}
+                onConsumeRequestedTrack={() => setRequestedAgentTrack(null)}
                 onToggleExpanded={() => {
                   const targetTab =
                     lastNonAgentTabRef.current === 'agent'
@@ -1504,8 +1510,11 @@ export default function App() {
                   demoMode={demoMode}
                   storageRevision={combinedAuxRevision}
                   urgentDdlSummary={urgentDdlInfo.homeSummary}
-                  onOpenPersonalAgent={() => {
+                  onOpenPersonalAgent={(track) => {
                     chatControlRef.current?.closeCanvasSplitPane();
+                    if (track) {
+                      setRequestedAgentTrack({ track, nonce: Date.now() });
+                    }
                     setActiveTab('agent');
                   }}
                   onStartChatWithGem={handleStartChatWithGem}
@@ -1739,6 +1748,8 @@ export default function App() {
                 onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
                 pendingDraft={pendingAgentDraft}
                 onConsumePendingDraft={handleConsumePendingAgentDraft}
+                requestedTrack={requestedAgentTrack}
+                onConsumeRequestedTrack={() => setRequestedAgentTrack(null)}
                 onToggleExpanded={() => {
                   setPersonalAgentDrawerOpen(false);
                   setActiveTab('agent');
