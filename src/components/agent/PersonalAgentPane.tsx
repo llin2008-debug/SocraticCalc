@@ -1,33 +1,22 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  ArrowRight,
   ArrowUp,
-  Bell,
-  CalendarClock,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
-  Download,
   FileText,
   Image as ImageIcon,
-  ListTodo,
   Loader2,
   Maximize2,
   Minimize2,
   Paperclip,
-  Plus,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  Shrink,
   SlidersHorizontal,
   Sparkles,
   Square,
-  Trash2,
-  Undo2,
   Upload,
   X
 } from 'lucide-react';
@@ -40,69 +29,27 @@ import {
   stripAttachmentRuntimeFields,
   type PendingAgentAttachment
 } from '../../lib/agent/attachmentParser';
-import {
-  buildCoachScheduleIcs,
-  buildStudyPlanIcs
-} from '../../lib/agent/icsUtils';
-import {
-  COACH_ANSWER_SEPARATOR,
-  selectDueReviewMistakes
-} from '../../lib/coach/boxScheduler';
-import { buildEveningReportDraft } from '../../lib/coach/coachContextBuilder';
-import {
-  applyMistakeReviewOutcome,
-  computeWeeklyAuditSummary
-} from '../../lib/coach/coachAuditEngine';
-import {
-  archiveCurrentCoachWeekAndRollover,
-  ensureCoachJournalForDate,
-  listArchivedCoachWeekThreads,
-  listCoachJournals,
-  listMistakeCoachMetas,
-  loadActiveCoachWeekThreadMeta,
-  loadCoachExamLocks,
-  loadCoachSchedule,
-  loadCoachState,
-  loadCoachWeekPlan,
-  loadCoachWeekThreadMessages,
-  saveCoachJournal,
-  saveCoachState,
-  saveCoachWeekThreadMessages,
-  upsertMistakeCoachMetas,
-  type ArchivedCoachWeekThread
-} from '../../lib/coach/coachRepo';
-import { getActiveExamLocks } from '../../lib/coach/examLockGuard';
-import { loadMistakesWithSync } from '../../services/mistakeStorage';
-import type {
-  CoachAttemptMode,
-  CoachDiagnosticActual,
-  CoachJournalRecord,
-  CoachState,
-  CoachWeeklyThreadMeta,
-  CoachWeekPlan,
-  MistakeCoachMeta,
-  WeeklyAuditSummary
-} from '../../types/coach';
+import { buildStudyPlanIcs } from '../../lib/agent/icsUtils';
+import { COACH_ANSWER_SEPARATOR } from '../../lib/coach/boxScheduler';
+import { AgentPendingConfirmBar } from './AgentPendingConfirmBar';
+import { AgentPersonaSettingsView } from './AgentPersonaSettingsView';
+import { AgentPlanSidebar } from './AgentPlanSidebar';
+import { AgentToolEventsList } from './AgentToolEventsList';
 import { CoachDiagnosticCard } from './CoachDiagnosticCard';
-import { CoachPlanSection } from './CoachPlanSection';
-import { CoachReviewModal, type CoachReviewItem } from './CoachReviewModal';
+import { CoachReviewModal } from './CoachReviewModal';
 import { CoachSeuImportModal } from './CoachSeuImportModal';
-import {
-  PERSONAL_AGENT_WINDOW_SIZE,
-  preparePersonalAgentContext
-} from '../../lib/agent/personalAgentContext';
+import { useCoachTrack } from './useCoachTrack';
+import { preparePersonalAgentContext } from '../../lib/agent/personalAgentContext';
 import {
   buildPendingActionsSummary,
   collectPendingConfirmActions,
   confirmPendingActionEntries,
   dismissPendingActionEntries,
-  formatConfirmActionShortLabel,
   type PendingConfirmEntry
 } from '../../lib/agent/personalAgentPendingActions';
 import {
   loadPersonalAgentFullAuto,
   PERSONAL_AGENT_FULL_AUTO_CHANGE_EVENT,
-  PERSONAL_AGENT_PRESETS,
   savePersonalAgentFullAuto,
   savePersonalAgentProfile
 } from '../../lib/agent/personalAgentProfile';
@@ -136,7 +83,6 @@ import type {
   DeadlinePriority,
   PersonalAgentMessage,
   PersonalAgentProfile,
-  PersonalAgentStyle,
   PersonalAgentThreadMeta,
   PersonalAgentToolEvent,
   StudyDeadlineItem,
@@ -266,29 +212,6 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const effectiveExpanded = isPageView || expanded;
   const [activeTrack, setActiveTrack] = useState<'general' | 'coach'>('general');
   const [messages, setMessages] = useState<PersonalAgentMessage[]>([]);
-  const [coachMessages, setCoachMessages] = useState<PersonalAgentMessage[]>([]);
-  const [coachWeekMeta, setCoachWeekMeta] =
-    useState<CoachWeeklyThreadMeta | null>(null);
-  const [archivedCoachWeeks, setArchivedCoachWeeks] = useState<
-    ArchivedCoachWeekThread[]
-  >([]);
-  const [viewingArchiveWeek, setViewingArchiveWeek] = useState<string | null>(
-    null
-  );
-  const [todayJournal, setTodayJournal] = useState<CoachJournalRecord | null>(
-    null
-  );
-  const [journalsByDate, setJournalsByDate] = useState<
-    Record<string, CoachJournalRecord>
-  >({});
-  const [coachState, setCoachState] = useState<CoachState | null>(null);
-  const [coachWeekPlan, setCoachWeekPlan] = useState<CoachWeekPlan | null>(null);
-  const [weeklyAudit, setWeeklyAudit] = useState<WeeklyAuditSummary | null>(
-    null
-  );
-  const [dueReviewItems, setDueReviewItems] = useState<CoachReviewItem[]>([]);
-  const [activeLockCount, setActiveLockCount] = useState(0);
-  const [highPressureMode, setHighPressureMode] = useState(false);
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [threadMeta, setThreadMeta] = useState<PersonalAgentThreadMeta>({
@@ -323,7 +246,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const [pendingBarExpanded, setPendingBarExpanded] = useState(false);
   const [busyPendingAction, setBusyPendingAction] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
-  const [pendingAttachments, setPendingAttachments] = useState<PendingAgentAttachment[]>([]);
+  const [pendingAttachments, setPendingAttachments] = useState<
+    PendingAgentAttachment[]
+  >([]);
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const [attachmentNotice, setAttachmentNotice] = useState('');
   const [isDragActive, setIsDragActive] = useState(false);
@@ -331,21 +256,14 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const [icsExportTip, setIcsExportTip] = useState('');
   const [handoffBanner, setHandoffBanner] = useState('');
 
-  // 全屏工作台左侧手动快捷新增 DDL / 待办表单状态
-  const [newDdlOpen, setNewDdlOpen] = useState(false);
-  const [newDdlTitle, setNewDdlTitle] = useState('');
-  const [newDdlDate, setNewDdlDate] = useState(() =>
-    addDaysToDateKey(getLocalDateKey(), 7)
-  );
-  const [newDdlPriority, setNewDdlPriority] = useState<DeadlinePriority>('high');
-  const [newTodoTitle, setNewTodoTitle] = useState('');
-
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scannedPdfFilesRef = useRef<Map<string, File>>(new Map());
-  const sentAttachmentsCacheRef = useRef<Map<string, PendingAgentAttachment[]>>(new Map());
+  const sentAttachmentsCacheRef = useRef<Map<string, PendingAgentAttachment[]>>(
+    new Map()
+  );
   const onBriefingReadRef = useRef(onBriefingRead);
   onBriefingReadRef.current = onBriefingRead;
   const isSendingRef = useRef(isSending);
@@ -355,6 +273,34 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
 
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const tomorrowKey = useMemo(() => addDaysToDateKey(todayKey, 1), [todayKey]);
+
+  const coach = useCoachTrack({ open, todayKey, planRevision, bridge });
+  const {
+    coachMessages,
+    coachWeekMeta,
+    archivedCoachWeeks,
+    viewingArchiveWeek,
+    setViewingArchiveWeek,
+    todayJournal,
+    journalsByDate,
+    coachState,
+    coachWeekPlan,
+    weeklyAudit,
+    dueReviewItems,
+    activeLockCount,
+    highPressureMode,
+    setHighPressureMode,
+    refreshCoachData,
+    getLatestCoachMessages,
+    persistCoachMessages,
+    handleToggleCoachBoxDone,
+    handleStepCourseCursor,
+    handleRecordCoachReviewOutcome,
+    handleSubmitCoachDiagnostics,
+    handleExportCoachScheduleIcs,
+    handleTriggerWeeklyRollover,
+    buildTodayEveningReportDraft
+  } = coach;
 
   const displayedMessages = useMemo(() => {
     if (activeTrack === 'general') return messages;
@@ -379,67 +325,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     setViewingArchiveWeek(null);
     setSettingsOpen(false);
     onConsumeRequestedTrack?.();
-  }, [open, requestedTrack, onConsumeRequestedTrack]);
-
-  const refreshCoachData = useCallback(async () => {
-    const [
-      journal,
-      st,
-      wp,
-      journals,
-      metas,
-      mistakes,
-      locks,
-      weekMeta,
-      archived
-    ] = await Promise.all([
-      ensureCoachJournalForDate(todayKey),
-      loadCoachState(),
-      loadCoachWeekPlan(),
-      listCoachJournals(),
-      listMistakeCoachMetas(),
-      loadMistakesWithSync(),
-      loadCoachExamLocks(),
-      loadActiveCoachWeekThreadMeta(todayKey),
-      listArchivedCoachWeekThreads()
-    ]);
-
-    const weekMsgs = await loadCoachWeekThreadMessages(weekMeta.weekCode);
-    const dueMetas = selectDueReviewMistakes(metas, todayKey);
-    const mistakeMap = new Map(mistakes.map((m) => [m.id, m]));
-
-    const journalMap: Record<string, CoachJournalRecord> = {};
-    for (const j of journals) {
-      journalMap[j.date] = j;
-    }
-    journalMap[journal.date] = journal;
-
-    setTodayJournal(journal);
-    setJournalsByDate(journalMap);
-    setCoachState(st);
-    setCoachWeekPlan(wp);
-    setCoachWeekMeta(weekMeta);
-    setCoachMessages(weekMsgs);
-    setArchivedCoachWeeks(archived);
-    setActiveLockCount(getActiveExamLocks(locks, todayKey).length);
-    setDueReviewItems(
-      dueMetas.map((meta) => ({ meta, mistake: mistakeMap.get(meta.mistakeId) }))
-    );
-    setWeeklyAudit(
-      computeWeeklyAuditSummary({
-        weekCode: wp.weekCode,
-        startDate: wp.startDate,
-        endDate: wp.endDate,
-        journals,
-        mistakeMetas: metas
-      })
-    );
-  }, [todayKey]);
-
-  useEffect(() => {
-    if (!open) return;
-    void refreshCoachData();
-  }, [open, planRevision, refreshCoachData]);
+  }, [open, requestedTrack, onConsumeRequestedTrack, setViewingArchiveWeek]);
 
   useEffect(() => {
     setProfileDraft(profile);
@@ -637,17 +523,12 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     ) => {
       const targetTrack = trackOverride ?? activeTrack;
       if (targetTrack === 'coach') {
-        const meta =
-          coachWeekMeta ?? (await loadActiveCoachWeekThreadMeta(todayKey));
-        setCoachWeekMeta(meta);
-        setCoachMessages(next);
-        await saveCoachWeekThreadMessages(meta.weekCode, next);
-        bridge.onDataMutated();
+        await persistCoachMessages(next, { notifyHost: true });
       } else {
         await persistMessages(next);
       }
     },
-    [activeTrack, bridge, coachWeekMeta, persistMessages, todayKey]
+    [activeTrack, persistCoachMessages, persistMessages]
   );
 
   const handleAttachFiles = useCallback(
@@ -751,17 +632,11 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         trackOverride
       } = params;
       const effectiveTrack = trackOverride ?? activeTrack;
-      const effectiveWeekMeta =
-        effectiveTrack === 'coach'
-          ? coachWeekMeta ?? (await loadActiveCoachWeekThreadMeta(todayKey))
-          : null;
-      if (effectiveTrack === 'coach' && effectiveWeekMeta) {
-        setCoachWeekMeta(effectiveWeekMeta);
-        setCoachMessages(historyWithUser);
-        await saveCoachWeekThreadMessages(
-          effectiveWeekMeta.weekCode,
-          historyWithUser
-        );
+      let effectiveWeekMeta = coachWeekMeta;
+      if (effectiveTrack === 'coach') {
+        effectiveWeekMeta = await persistCoachMessages(historyWithUser, {
+          notifyHost: false
+        });
       } else {
         await persistMessages(historyWithUser);
       }
@@ -803,14 +678,10 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           toolEvents: res.toolEvents.length > 0 ? res.toolEvents : undefined,
           createdAt: new Date().toISOString()
         };
-        if (effectiveTrack === 'coach' && effectiveWeekMeta) {
-          const nextCoach = [...historyWithUser, assistantMsg];
-          setCoachMessages(nextCoach);
-          await saveCoachWeekThreadMessages(
-            effectiveWeekMeta.weekCode,
-            nextCoach
-          );
-          bridge.onDataMutated();
+        if (effectiveTrack === 'coach') {
+          await persistCoachMessages([...historyWithUser, assistantMsg], {
+            notifyHost: true
+          });
           await refreshCoachData();
         } else {
           await persistMessages([...historyWithUser, assistantMsg]);
@@ -830,14 +701,10 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           agentBadge: profile.badge,
           createdAt: new Date().toISOString()
         };
-        if (effectiveTrack === 'coach' && effectiveWeekMeta) {
-          const nextCoach = [...historyWithUser, errMsg];
-          setCoachMessages(nextCoach);
-          await saveCoachWeekThreadMessages(
-            effectiveWeekMeta.weekCode,
-            nextCoach
-          );
-          bridge.onDataMutated();
+        if (effectiveTrack === 'coach') {
+          await persistCoachMessages([...historyWithUser, errMsg], {
+            notifyHost: true
+          });
         } else {
           await persistMessages([...historyWithUser, errMsg]);
         }
@@ -856,12 +723,12 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       coachWeekMeta,
       fullAutoMode,
       highPressureMode,
+      persistCoachMessages,
       persistMessages,
       profile,
       refreshCoachData,
       refreshPlan,
       settings,
-      todayKey,
       tomorrowKey
     ]
   );
@@ -906,7 +773,10 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       };
 
       const effectiveTrack = options?.trackOverride ?? activeTrack;
-      const baseHistory = effectiveTrack === 'coach' ? coachMessages : messages;
+      const baseHistory =
+        effectiveTrack === 'coach'
+          ? getLatestCoachMessages()
+          : messagesRef.current;
       if (effectiveTrack === 'coach' && viewingArchiveWeek) {
         setViewingArchiveWeek(null);
       }
@@ -922,168 +792,36 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     [
       activeTrack,
       attachmentBusy,
-      coachMessages,
       executeAgentTurnWithHistory,
+      getLatestCoachMessages,
       inputText,
       isSending,
-      messages,
       pendingAttachments,
+      setViewingArchiveWeek,
       viewingArchiveWeek
     ]
   );
 
-  const handleToggleCoachBoxDone = useCallback(
-    async (boxId: string) => {
-      if (!todayJournal) return;
-      const nowIso = new Date().toISOString();
-      const nextResults = todayJournal.planBoxes.map((b) => {
-        const existing = todayJournal.actual.boxResults.find(
-          (r) => r.boxId === b.id
-        ) ?? { boxId: b.id, status: 'pending' as const };
-        if (b.id !== boxId) return existing;
-        return {
-          ...existing,
-          status: existing.status === 'done' ? ('pending' as const) : ('done' as const)
-        };
-      });
-      // 白天勾选学习盒仅更新 boxResults，不提前将 actual.submitted 置为 true，避免 21:00 后主页跳过晚间汇报提醒
-      await saveCoachJournal({
-        ...todayJournal,
-        actual: {
-          ...todayJournal.actual,
-          boxResults: nextResults,
-          updatedAt: nowIso
-        }
-      });
-      bridge.onDataMutated();
-      await refreshCoachData();
-    },
-    [bridge, refreshCoachData, todayJournal]
-  );
-
-  const handleStepCourseCursor = useCallback(
-    async (subjectId: string) => {
-      if (!coachState) return;
-      const course = coachState.courses[subjectId];
-      if (!course) return;
-      await saveCoachState({
-        ...coachState,
-        courses: {
-          ...coachState.courses,
-          [subjectId]: {
-            ...course,
-            cursor: course.cursor + 1,
-            updatedAt: new Date().toISOString()
-          }
-        }
-      });
-      bridge.onDataMutated();
-      await refreshCoachData();
-    },
-    [bridge, coachState, refreshCoachData]
-  );
-
-  const handleRecordCoachReviewOutcome = useCallback(
-    async (meta: MistakeCoachMeta, mode: CoachAttemptMode, stuckNote?: string) => {
-      const [schedule, allMetas] = await Promise.all([
-        loadCoachSchedule(),
-        listMistakeCoachMetas()
-      ]);
-      const updated = applyMistakeReviewOutcome({
-        meta,
-        mode,
-        attemptDate: todayKey,
-        schedule,
-        allMetas
-      });
-      await upsertMistakeCoachMetas([updated]);
-      if (stuckNote && todayJournal) {
-        const mergedStuck = todayJournal.actual.stuckPoint
-          ? `${todayJournal.actual.stuckPoint}；${meta.code}:${stuckNote}`
-          : `${meta.code}:${stuckNote}`;
-        await saveCoachJournal({
-          ...todayJournal,
-          actual: {
-            ...todayJournal.actual,
-            stuckPoint: mergedStuck,
-            updatedAt: new Date().toISOString()
-          }
-        });
-      }
-      bridge.onDataMutated();
-      await refreshCoachData();
-    },
-    [bridge, refreshCoachData, todayJournal, todayKey]
-  );
-
-  const handleSubmitCoachDiagnostics = useCallback(
-    async (
-      diagnostics: CoachDiagnosticActual[],
-      stuckPoint?: string,
-      journalDate = todayKey
-    ) => {
-      const journal = await ensureCoachJournalForDate(journalDate);
-      const nowIso = new Date().toISOString();
-      await saveCoachJournal({
-        ...journal,
-        actual: {
-          ...journal.actual,
-          diagnostics,
-          stuckPoint: stuckPoint || journal.actual.stuckPoint,
-          submitted: true,
-          updatedAt: nowIso
-        }
-      });
-      bridge.onDataMutated();
-      await refreshCoachData();
-    },
-    [bridge, refreshCoachData, todayKey]
-  );
-
-  const handleExportCoachScheduleIcs = useCallback(async () => {
-    const [st, sched, metas, wp] = await Promise.all([
-      loadCoachState(),
-      loadCoachSchedule(),
-      listMistakeCoachMetas(),
-      loadCoachWeekPlan()
-    ]);
-    const built = buildCoachScheduleIcs({
-      state: st,
-      schedule: sched,
-      startDate: todayKey,
-      endDate: addDaysToDateKey(todayKey, 30),
-      mistakeMetas: metas,
-      bottleneck: wp.bottleneck
-    });
-    const { exportFile, sanitizeExportFilename } = await import(
-      '../../services/fileExport'
-    );
-    await exportFile({
-      content: built.content,
-      fileName: sanitizeExportFilename(`SocraticCalc学习教练-${todayKey}`, '.ics'),
-      mimeType: 'text/calendar;charset=utf-8',
-      shareTitle: 'SocraticCalc 学习教练日程'
-    });
-    setIcsExportTip(`已导出 ${built.eventCount} 条精准时段日程`);
+  const onExportCoachIcsClick = useCallback(async () => {
+    const tip = await handleExportCoachScheduleIcs();
+    setIcsExportTip(tip);
     window.setTimeout(() => setIcsExportTip(''), 2500);
-  }, [todayKey]);
+  }, [handleExportCoachScheduleIcs]);
 
-  const handleTriggerWeeklyRollover = useCallback(async () => {
-    const res = await archiveCurrentCoachWeekAndRollover({ todayKey });
-    setViewingArchiveWeek(null);
+  const onWeeklyRolloverClick = useCallback(async () => {
+    const res = await handleTriggerWeeklyRollover();
     setActiveTrack('coach');
-    bridge.onDataMutated();
-    await refreshCoachData();
     setIcsExportTip(
       `已封存 ${res.archivedWeekCode} 周报并开启 ${res.nextMeta.weekCode}`
     );
     window.setTimeout(() => setIcsExportTip(''), 3000);
-  }, [bridge, refreshCoachData, todayKey]);
+  }, [handleTriggerWeeklyRollover]);
 
   const handleRetryAssistant = useCallback(
     async (assistantIndex: number) => {
       if (isSending || viewingArchiveWeek) return;
-      const sourceMessages = activeTrack === 'coach' ? coachMessages : messages;
+      const sourceMessages =
+        activeTrack === 'coach' ? getLatestCoachMessages() : messagesRef.current;
       let userIndex = -1;
       for (let i = assistantIndex - 1; i >= 0; i -= 1) {
         if (sourceMessages[i]?.role === 'user') {
@@ -1108,10 +846,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     },
     [
       activeTrack,
-      coachMessages,
       executeAgentTurnWithHistory,
+      getLatestCoachMessages,
       isSending,
-      messages,
       viewingArchiveWeek
     ]
   );
@@ -1175,7 +912,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       updater: (ev: PersonalAgentToolEvent) => PersonalAgentToolEvent
     ) => {
       if (viewingArchiveWeek) return;
-      const source = activeTrack === 'coach' ? coachMessages : messages;
+      const source =
+        activeTrack === 'coach' ? getLatestCoachMessages() : messagesRef.current;
       const next = source.map((m) =>
         m.id === msgId && m.toolEvents
           ? {
@@ -1190,8 +928,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     },
     [
       activeTrack,
-      coachMessages,
-      messages,
+      getLatestCoachMessages,
       persistActiveTrackMessages,
       viewingArchiveWeek
     ]
@@ -1211,7 +948,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const handleConfirmEntries = useCallback(
     async (entries: ReadonlyArray<PendingConfirmEntry>) => {
       if (entries.length === 0 || busyPendingAction || viewingArchiveWeek) return;
-      const source = activeTrack === 'coach' ? coachMessages : messages;
+      const source =
+        activeTrack === 'coach' ? getLatestCoachMessages() : messagesRef.current;
       setBusyPendingAction(true);
       try {
         const res = await confirmPendingActionEntries({
@@ -1229,8 +967,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       activeTrack,
       bridge,
       busyPendingAction,
-      coachMessages,
-      messages,
+      getLatestCoachMessages,
       persistActiveTrackMessages,
       refreshPlan,
       viewingArchiveWeek
@@ -1240,7 +977,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const handleDismissEntries = useCallback(
     async (entries: ReadonlyArray<PendingConfirmEntry>) => {
       if (entries.length === 0 || busyPendingAction || viewingArchiveWeek) return;
-      const source = activeTrack === 'coach' ? coachMessages : messages;
+      const source =
+        activeTrack === 'coach' ? getLatestCoachMessages() : messagesRef.current;
       const nextMessages = dismissPendingActionEntries({
         entries,
         messages: source
@@ -1250,8 +988,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     [
       activeTrack,
       busyPendingAction,
-      coachMessages,
-      messages,
+      getLatestCoachMessages,
       persistActiveTrackMessages,
       viewingArchiveWeek
     ]
@@ -1377,16 +1114,19 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   };
 
   // 手动增删/勾选待办与 DDL（全屏工作台左侧直操作）
-  const handleManualAddDeadline = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const title = newDdlTitle.trim();
+  const handleManualAddDeadline = async (payload: {
+    title: string;
+    dueDate: string;
+    priority: DeadlinePriority;
+  }) => {
+    const title = payload.title.trim();
     if (!title) return;
     const nowIso = new Date().toISOString();
     const nextItem: StudyDeadlineItem = {
       id: `ddl_${Date.now()}`,
       title,
-      dueDate: newDdlDate || addDaysToDateKey(todayKey, 7),
-      priority: newDdlPriority,
+      dueDate: payload.dueDate || addDaysToDateKey(todayKey, 7),
+      priority: payload.priority,
       createdAt: nowIso,
       updatedAt: nowIso
     };
@@ -1395,8 +1135,6 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       deadlines: [nextItem, ...studyPlan.deadlines]
     });
     setStudyPlan(nextPlan);
-    setNewDdlTitle('');
-    setNewDdlOpen(false);
     bridge.onDataMutated();
   };
 
@@ -1421,9 +1159,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     bridge.onDataMutated();
   };
 
-  const handleManualAddTodo = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const title = newTodoTitle.trim();
+  const handleManualAddTodo = async (rawTitle: string) => {
+    const title = rawTitle.trim();
     if (!title) return;
     const nowIso = new Date().toISOString();
     const item: DailyTodoItem = {
@@ -1439,7 +1176,6 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       todos: [...studyPlan.todos, item]
     });
     setStudyPlan(nextPlan);
-    setNewTodoTitle('');
     bridge.onDataMutated();
   };
 
@@ -1470,806 +1206,15 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     events: PersonalAgentToolEvent[],
     msgId?: string
   ) => (
-    <div className="mb-2 space-y-1.5">
-      {events.map((ev) => {
-        if (ev.status === 'awaiting_confirm' && ev.confirm && msgId) {
-          return (
-            <div
-              key={ev.id}
-              data-agent-confirm-card={ev.confirm.kind}
-              className="rounded-xl border border-amber-500/35 bg-amber-500/[0.08] p-3 text-xs"
-            >
-              <div className="flex items-start gap-2">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="font-semibold text-ink">{ev.label}</p>
-                  <p className="leading-relaxed text-muted">{ev.confirm.summary}</p>
-                  {ev.confirm.kind === 'delete_sessions' && (
-                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-ink/85">
-                      {ev.confirm.sessionTitles.slice(0, 5).map((t, i) => (
-                        <li key={i} className="truncate">
-                          {t}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {ev.confirm.kind === 'delete_mistakes' && (
-                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-ink/85">
-                      {ev.confirm.mistakeTopics.slice(0, 5).map((t, i) => (
-                        <li key={i} className="truncate">
-                          {t}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {ev.confirm.kind === 'delete_flashcards' && (
-                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-ink/85">
-                      {ev.confirm.flashcardFronts.slice(0, 5).map((t, i) => (
-                        <li key={i} className="truncate">
-                          {t}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {ev.confirm.kind === 'delete_rag_docs' && (
-                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-ink/85">
-                      {ev.confirm.docTitles.slice(0, 5).map((t, i) => (
-                        <li key={i} className="truncate">
-                          {t}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {ev.confirm.kind === 'delete_plugins' && (
-                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-ink/85">
-                      {ev.confirm.pluginNames.slice(0, 5).map((t, i) => (
-                        <li key={i} className="truncate">
-                          {t}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {ev.confirm.kind === 'delete_study_guides' && (
-                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-ink/85">
-                      {ev.confirm.guideTitles.slice(0, 5).map((t, i) => (
-                        <li key={i} className="truncate">
-                          {t}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <div className="flex flex-wrap items-center gap-2 pt-1.5">
-                    <button
-                      type="button"
-                      data-agent-confirm-accept="true"
-                      disabled={busyPendingAction}
-                      onClick={() => void handleConfirmEvent(msgId, ev)}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-white shadow-sm transition-colors disabled:opacity-50 ${
-                        ev.confirm.kind === 'trigger_study_guide'
-                          ? 'sc-btn-primary'
-                          : 'bg-rose-600 hover:bg-rose-700'
-                      }`}
-                    >
-                      <Check className="h-3 w-3" />
-                      <span>
-                        {ev.confirm.kind === 'trigger_study_guide'
-                          ? '确认跳转生成'
-                          : '确认删除'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      data-agent-confirm-dismiss="true"
-                      disabled={busyPendingAction}
-                      onClick={() => void handleDismissConfirm(msgId, ev)}
-                      className="rounded-lg px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
-                    >
-                      取消
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        }
-
-        return (
-          <div
-            key={ev.id}
-            data-agent-tool-event={ev.toolName}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface/65 px-2.5 py-1.5 text-[11px]"
-          >
-            <span className="flex min-w-0 items-center gap-1.5 text-ink/85">
-              {ev.status === 'running' ? (
-                <Loader2 className="h-3 w-3 shrink-0 animate-spin text-accent" />
-              ) : ev.status === 'error' ? (
-                <AlertTriangle className="h-3 w-3 shrink-0 text-rose-500" />
-              ) : (
-                <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--success)]" />
-              )}
-              <span className="truncate font-medium">{ev.label}</span>
-              {ev.autoExecuted && (
-                <span
-                  data-agent-auto-executed-badge="true"
-                  className="shrink-0 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300"
-                >
-                  已自动执行
-                </span>
-              )}
-              <span className="truncate text-muted">· {ev.summary}</span>
-            </span>
-
-            <span className="flex shrink-0 items-center gap-1.5">
-              {ev.navigateTo && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (ev.navigateTo?.sessionId) {
-                      bridge.onSelectSession(ev.navigateTo.sessionId);
-                    } else if (ev.navigateTo?.tab) {
-                      bridge.onNavigateTab(ev.navigateTo.tab);
-                    }
-                  }}
-                  className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-accent-soft"
-                >
-                  <span>{ev.navigateTo.label}</span>
-                  <ArrowRight className="h-2.5 w-2.5" />
-                </button>
-              )}
-              {ev.undo && ev.status === 'done' && msgId && (
-                <button
-                  type="button"
-                  data-agent-undo-btn="true"
-                  onClick={() => void handleUndoEvent(msgId, ev)}
-                  className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium text-muted transition-colors hover:bg-canvas hover:text-ink"
-                >
-                  <Undo2 className="h-2.5 w-2.5" />
-                  <span>撤销</span>
-                </button>
-              )}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
-
-  const renderPlanSidebar = () => (
-    <aside
-      data-personal-agent-plan-column="true"
-      className="flex max-h-[42vh] min-h-0 flex-col gap-5 overflow-y-auto border-b border-ink/[0.06] bg-surface/25 p-4 lg:max-h-none lg:w-[340px] lg:shrink-0 lg:border-b-0 lg:border-r"
-    >
-      {/* 确定性今日学习盒 + 游标推进一步 + 本周三率摘要 */}
-      <CoachPlanSection
-        todayJournal={todayJournal}
-        coachState={coachState}
-        weekPlan={coachWeekPlan}
-        weeklyAudit={weeklyAudit}
-        dueReviewCount={dueReviewItems.length}
-        activeLockCount={activeLockCount}
-        highPressureMode={highPressureMode}
-        onToggleBoxDone={(id) => void handleToggleCoachBoxDone(id)}
-        onStepCourseCursor={(subjId) => void handleStepCourseCursor(subjId)}
-        onToggleHighPressure={setHighPressureMode}
-        onOpenReviewModal={() => setReviewModalOpen(true)}
-        onOpenImportModal={() => setImportModalOpen(true)}
-        onExportCoachIcs={() => void handleExportCoachScheduleIcs()}
-        onTriggerEveningReport={() => {
-          setActiveTrack('coach');
-          setViewingArchiveWeek(null);
-          setSettingsOpen(false);
-          const draft = buildEveningReportDraft({
-            todayKey,
-            todayJournal,
-            dueReviewCount: dueReviewItems.length,
-            highPressureMode
-          });
-          setInputText(draft);
-          setHandoffBanner(
-            '已汇总今日学习盒与回炉实况到输入框，可补一句卡点/精力备注，或直接发送晚间汇报。'
-          );
-          window.requestAnimationFrame(() => {
-            focusElementIfDesktop(inputRef.current, { preventScroll: true });
-          });
-        }}
-        onTriggerWeeklyRollover={() => void handleTriggerWeeklyRollover()}
-      />
-
-      {/* DDL 倒计时板块 */}
-      <section className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-            <CalendarClock className="h-3.5 w-3.5 text-accent" />
-            <span>DDL 倒计时</span>
-            <span className="tabular-nums text-[11px] font-normal text-muted">
-              ({activeDeadlines.length})
-            </span>
-          </div>
-          <div className="flex items-center gap-1">
-            {(activeDeadlines.length > 0 || pendingTodoCount > 0) && (
-              <button
-                type="button"
-                data-agent-export-ics-btn="true"
-                onClick={() => void handleExportPlanIcs()}
-                title="将未完成 DDL 与待办导出为 .ics 日历文件（可导入手机系统日历）"
-                className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
-              >
-                <Download className="h-3 w-3" />
-                <span>导出 .ics</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setNewDdlOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
-            >
-              <Plus className="h-3 w-3" />
-              <span>新增</span>
-            </button>
-          </div>
-        </div>
-        {icsExportTip && (
-          <p className="text-[11px] font-medium text-accent">{icsExportTip}</p>
-        )}
-
-        {newDdlOpen && (
-          <form
-            onSubmit={(e) => void handleManualAddDeadline(e)}
-            className="space-y-2 rounded-xl border border-border bg-canvas p-2.5 text-xs"
-          >
-            <input
-              type="text"
-              value={newDdlTitle}
-              onChange={(e) => setNewDdlTitle(e.target.value)}
-              placeholder="如：高等数学期末考试"
-              className="w-full rounded-lg border border-border bg-surface/40 px-2.5 py-1.5 text-xs text-ink focus:border-accent/55 focus:outline-none"
-            />
-            <div className="flex items-center gap-1.5">
-              <input
-                type="date"
-                value={newDdlDate}
-                onChange={(e) => setNewDdlDate(e.target.value)}
-                className="min-w-0 flex-1 rounded-lg border border-border bg-surface/40 px-2 py-1 text-xs text-ink focus:border-accent/55 focus:outline-none"
-              />
-              <select
-                value={newDdlPriority}
-                onChange={(e) =>
-                  setNewDdlPriority(e.target.value as DeadlinePriority)
-                }
-                className="rounded-lg border border-border bg-surface/40 px-2 py-1 text-xs text-ink focus:outline-none"
-              >
-                <option value="high">高优</option>
-                <option value="medium">常规</option>
-                <option value="low">低优</option>
-              </select>
-            </div>
-            <div className="flex justify-end gap-1.5">
-              <button
-                type="button"
-                onClick={() => setNewDdlOpen(false)}
-                className="rounded-lg px-2 py-1 text-[11px] text-muted hover:text-ink"
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                disabled={!newDdlTitle.trim()}
-                className="sc-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-medium"
-              >
-                保存 DDL
-              </button>
-            </div>
-          </form>
-        )}
-
-        {activeDeadlines.length === 0 ? (
-          <p className="text-xs text-muted/80">
-            暂无进行中的 DDL，可直接告诉{profile.name}「1月5号高数期末考，加个提醒」。
-          </p>
-        ) : (
-          <div className="space-y-1.5">
-            {activeDeadlines.map((ddl) => {
-              const days = computeDaysUntilDeadline(ddl.dueDate, todayKey);
-              const badge = formatCountdownBadge(days);
-              return (
-                <div
-                  key={ddl.id}
-                  className="group flex items-start justify-between gap-2 rounded-xl border border-border/75 bg-canvas px-3 py-2"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-xs font-medium text-ink">
-                        {ddl.title}
-                      </span>
-                      <span
-                        className={`tabular-nums shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${badge.toneClass}`}
-                      >
-                        {badge.text}
-                      </span>
-                    </div>
-                    <p className="tabular-nums mt-0.5 text-[11px] text-muted">
-                      {ddl.dueDate}
-                      {ddl.subject ? ` · ${ddl.subject}` : ''}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-0.5 opacity-65 transition-opacity group-hover:opacity-100">
-                    <button
-                      type="button"
-                      title="标为已完成"
-                      onClick={() => void handleManualToggleDeadline(ddl.id)}
-                      className="rounded-md p-1 text-muted hover:bg-surface hover:text-[var(--success)]"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      title="删除 DDL"
-                      onClick={() => void handleManualDeleteDeadline(ddl.id)}
-                      className="rounded-md p-1 text-muted hover:bg-rose-500/10 hover:text-rose-600"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* 今日复习待办清单 */}
-      <section className="space-y-2.5 border-t border-ink/[0.06] pt-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-            <ListTodo className="h-3.5 w-3.5 text-accent" />
-            <span>今日复习待办</span>
-            <span className="tabular-nums text-[11px] font-normal text-muted">
-              ({todayTodos.length - pendingTodoCount}/{todayTodos.length})
-            </span>
-          </div>
-        </div>
-
-        <form
-          onSubmit={(e) => void handleManualAddTodo(e)}
-          className="flex items-center gap-1.5"
-        >
-          <input
-            type="text"
-            value={newTodoTitle}
-            onChange={(e) => setNewTodoTitle(e.target.value)}
-            placeholder="快速添加今日待办…"
-            className="min-w-0 flex-1 rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs text-ink placeholder:text-muted/65 focus:border-accent/55 focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={!newTodoTitle.trim()}
-            className="sc-btn-primary inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
-            aria-label="添加待办"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </form>
-
-        {todayTodos.length === 0 ? (
-          <p className="text-xs text-muted/80">
-            今日待办为空，可以让{profile.name}结合到期卡与错题自动为你排程。
-          </p>
-        ) : (
-          <div className="space-y-1.5">
-            {todayTodos.map((todo) => (
-              <div
-                key={todo.id}
-                className="group flex items-start gap-2 rounded-xl border border-border/70 bg-canvas px-2.5 py-2"
-              >
-                <input
-                  type="checkbox"
-                  checked={todo.completed}
-                  onChange={() => void handleManualToggleTodo(todo.id)}
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-accent"
-                />
-                <div className="min-w-0 flex-1">
-                  <p
-                    className={`text-xs leading-5 ${
-                      todo.completed
-                        ? 'text-muted line-through'
-                        : 'text-ink'
-                    }`}
-                  >
-                    {todo.title}
-                  </p>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-muted">
-                    {todo.estimatedMinutes && (
-                      <span className="tabular-nums">
-                        约 {todo.estimatedMinutes} 分钟
-                      </span>
-                    )}
-                    {todo.linkedTab && (
-                      <button
-                        type="button"
-                        onClick={() => bridge.onNavigateTab(todo.linkedTab!)}
-                        className="inline-flex items-center gap-0.5 font-medium text-accent hover:underline"
-                      >
-                        <span>前往</span>
-                        <ArrowRight className="h-2.5 w-2.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  title="删除待办"
-                  onClick={() => void handleManualDeleteTodo(todo.id)}
-                  className="rounded p-0.5 text-muted opacity-0 transition-opacity hover:text-rose-600 group-hover:opacity-100"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-    </aside>
-  );
-
-  const renderPersonaSettings = () => (
-    <div
-      data-personal-agent-settings="true"
-      className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4 text-xs"
-    >
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-ink">自定义个人助理人格</h3>
-          <p className="mt-0.5 text-[11px] text-muted">
-            完全独立于解题防剧透规则，保存后下一句话即刻生效
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setSettingsOpen(false)}
-          className="rounded-lg px-2 py-1 text-xs text-muted hover:bg-surface hover:text-ink"
-        >
-          返回对话
-        </button>
-      </div>
-
-      {/* 4 套一键预设 */}
-      <div className="space-y-1.5">
-        <span className="text-[11px] font-medium text-muted">快捷人格预设</span>
-        <div className="grid grid-cols-2 gap-1.5">
-          {PERSONAL_AGENT_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() =>
-                setProfileDraft((prev) => ({
-                  ...preset.profile,
-                  userTitle: prev.userTitle
-                }))
-              }
-              className="rounded-xl border border-border/80 bg-surface/40 p-2 text-left transition-colors hover:border-accent/45 hover:bg-surface"
-            >
-              <div className="flex items-center gap-1.5 font-semibold text-ink">
-                <span className="text-accent">{preset.profile.badge}</span>
-                <span className="truncate">{preset.label}</span>
-              </div>
-              <p className="mt-0.5 line-clamp-1 text-[10px] text-muted">
-                {preset.description}
-              </p>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 名字 + 徽标 + 对用户的称呼 */}
-      <div className="grid grid-cols-3 gap-2">
-        <label className="col-span-2 space-y-1">
-          <span className="text-[11px] font-medium text-muted">助理名字</span>
-          <input
-            type="text"
-            data-agent-profile-name-input="true"
-            maxLength={20}
-            value={profileDraft.name}
-            onChange={(e) =>
-              setProfileDraft((prev) => ({ ...prev, name: e.target.value }))
-            }
-            placeholder="如：agent / 考前督导"
-            className="w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs text-ink focus:border-accent/55 focus:outline-none"
-          />
-        </label>
-        <label className="space-y-1">
-          <span className="text-[11px] font-medium text-muted">徽标</span>
-          <input
-            type="text"
-            maxLength={2}
-            value={profileDraft.badge}
-            onChange={(e) =>
-              setProfileDraft((prev) => ({ ...prev, badge: e.target.value }))
-            }
-            placeholder="✦"
-            className="w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-center text-xs text-ink focus:border-accent/55 focus:outline-none"
-          />
-        </label>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <label className="space-y-1">
-          <span className="text-[11px] font-medium text-muted">对你的称呼（选填）</span>
-          <input
-            type="text"
-            maxLength={16}
-            value={profileDraft.userTitle}
-            onChange={(e) =>
-              setProfileDraft((prev) => ({ ...prev, userTitle: e.target.value }))
-            }
-            placeholder="如：林同学 / 老板"
-            className="w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs text-ink focus:border-accent/55 focus:outline-none"
-          />
-        </label>
-        <div className="space-y-1">
-          <span className="text-[11px] font-medium text-muted">DDL 提前预警</span>
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface/80 p-0.5">
-            {([3, 5, 7] as const).map((days) => (
-              <button
-                key={days}
-                type="button"
-                onClick={() =>
-                  setProfileDraft((prev) => ({ ...prev, ddlAlertDays: days }))
-                }
-                className={`tabular-nums rounded-lg py-1 text-[11px] font-medium transition-all ${
-                  profileDraft.ddlAlertDays === days
-                    ? 'bg-canvas text-ink shadow-sm'
-                    : 'text-muted hover:text-ink'
-                }`}
-              >
-                {days} 天
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="space-y-1">
-        <span className="text-[11px] font-medium text-muted">沟通节奏</span>
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-surface/80 p-0.5">
-          {(
-            [
-              ['concise', '极简干练'],
-              ['warm', '温和陪伴'],
-              ['strict', '严厉督导']
-            ] as Array<[PersonalAgentStyle, string]>
-          ).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              onClick={() =>
-                setProfileDraft((prev) => ({ ...prev, style: val }))
-              }
-              className={`rounded-lg py-1 text-[11px] font-medium transition-all ${
-                profileDraft.style === val
-                  ? 'bg-canvas text-ink shadow-sm'
-                  : 'text-muted hover:text-ink'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <label className="block space-y-1">
-        <span className="flex items-center justify-between text-[11px] font-medium text-muted">
-          <span>自由人设与口吻（最多 800 字）</span>
-          <span className="tabular-nums opacity-75">
-            {Array.from(profileDraft.personaPrompt).length}/800
-          </span>
-        </span>
-        <textarea
-          rows={4}
-          maxLength={800}
-          value={profileDraft.personaPrompt}
-          onChange={(e) =>
-            setProfileDraft((prev) => ({
-              ...prev,
-              personaPrompt: e.target.value
-            }))
-          }
-          placeholder="描述你希望它具备的角色背景、性格、语气或互动风格…"
-          className="w-full resize-y rounded-xl border border-border bg-canvas p-2.5 text-xs leading-relaxed text-ink focus:border-accent/55 focus:outline-none"
-        />
-      </label>
-
-      <label className="block space-y-1">
-        <span className="flex items-center justify-between text-[11px] font-medium text-muted">
-          <span>专属排程习惯与规则（最多 400 字）</span>
-          <span className="tabular-nums opacity-75">
-            {Array.from(profileDraft.customHabits).length}/400
-          </span>
-        </span>
-        <textarea
-          rows={2}
-          maxLength={400}
-          value={profileDraft.customHabits}
-          onChange={(e) =>
-            setProfileDraft((prev) => ({
-              ...prev,
-              customHabits: e.target.value
-            }))
-          }
-          placeholder="如：晚上 10 点后不排新难题，只排抽认卡与错题复习"
-          className="w-full resize-y rounded-xl border border-border bg-canvas p-2.5 text-xs leading-relaxed text-ink focus:border-accent/55 focus:outline-none"
-        />
-      </label>
-
-      {/* 每日推送设置（0 Token 简报 + 可选桌面通知） */}
-      <div className="space-y-2 border-t border-ink/[0.06] pt-3">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink">
-          <Bell className="h-3.5 w-3.5 text-accent" />
-          <span>每日推送提醒</span>
-        </div>
-
-        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl bg-surface/50 px-3 py-2">
-          <div className="min-w-0">
-            <p className="font-medium text-ink">每日首次打开自动推送简报</p>
-            <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
-              纯本地 0 Token 生成，汇总临近 DDL、到期抽认卡与昨日未完待办
-            </p>
-          </div>
-          <input
-            type="checkbox"
-            data-agent-daily-briefing-toggle="true"
-            checked={profileDraft.dailyBriefingEnabled}
-            onChange={(e) =>
-              setProfileDraft((prev) => ({
-                ...prev,
-                dailyBriefingEnabled: e.target.checked
-              }))
-            }
-            className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-accent"
-          />
-        </label>
-
-        <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl bg-surface/50 px-3 py-2">
-          <div className="min-w-0">
-            <p className="font-medium text-ink">同步发送浏览器桌面通知</p>
-            <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
-              默认关闭；开启后仅在当日首次打开有提醒内容时轻弹一次
-            </p>
-          </div>
-          <input
-            type="checkbox"
-            data-agent-browser-notify-toggle="true"
-            checked={profileDraft.browserNotifyEnabled}
-            onChange={() => void handleToggleBrowserNotify()}
-            className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-accent"
-          />
-        </label>
-        {notifyHint && (
-          <p className="px-1 text-[10px] text-amber-700 dark:text-amber-300">
-            {notifyHint}
-          </p>
-        )}
-      </div>
-
-      {/* 三层上下文长度透明管理 */}
-      <div
-        data-agent-context-section="true"
-        className="space-y-2 border-t border-ink/[0.06] pt-3"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold text-ink">
-            上下文管理（三层防膨胀）
-          </span>
-          <span className="tabular-nums text-[10px] text-muted">
-            窗口 {Math.min(Math.max(0, messages.length - threadMeta.summarizedCount), PERSONAL_AGENT_WINDOW_SIZE)}/{PERSONAL_AGENT_WINDOW_SIZE} 条
-            {threadMeta.contextSummary
-              ? ` · 摘要 ${threadMeta.contextSummary.length} 字`
-              : ''}
-          </span>
-        </div>
-
-        <p className="text-[10px] leading-relaxed text-muted">
-          每轮自动注入实时 DDL/待办/会话快照，仅携带最近 {PERSONAL_AGENT_WINDOW_SIZE} 条瘦身对话；超 16 条或跨天会自动把早期对话压缩为备忘摘要，不丢上下文也不烧 Token。
-        </p>
-
-        {threadMeta.contextSummary && (
-          <div className="rounded-xl bg-surface/55 px-2.5 py-2 text-[10px] leading-relaxed text-muted">
-            <span className="font-medium text-ink">当前早期备忘摘要：</span>
-            {threadMeta.contextSummary}
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-agent-compact-now-btn="true"
-            onClick={() => void handleCompactNow()}
-            disabled={messages.length <= PERSONAL_AGENT_WINDOW_SIZE}
-            className="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <Shrink className="h-3 w-3 text-accent" />
-            <span>立即压缩早期记录</span>
-          </button>
-          <button
-            type="button"
-            data-agent-new-day-btn="true"
-            onClick={() => void handleClearThread()}
-            disabled={messages.length === 0 || isSending}
-            className="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:border-rose-500/35 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <RotateCcw className="h-3 w-3" />
-            <span>开启新一天（清空对话）</span>
-          </button>
-        </div>
-        <p className="text-[10px] text-muted/80">
-          「开启新一天」仅清空本栏聊天上下文，DDL、今日待办、人格与长期记忆全部保留。
-        </p>
-        {compactTip && (
-          <p className="text-[10px] font-medium text-[var(--success)]">
-            {compactTip}
-          </p>
-        )}
-      </div>
-
-      {/* 高危操作权限（完全权限开关，默认关闭，即时持久化至 localStorage） */}
-      <div
-        data-agent-permission-section="true"
-        className="space-y-2 border-t border-ink/[0.06] pt-3"
-      >
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-ink">
-          <ShieldAlert className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-          <span>高危操作权限</span>
-        </div>
-
-        <label
-          className={`flex cursor-pointer items-start justify-between gap-3 rounded-xl px-3 py-2.5 transition-colors ${
-            fullAutoMode
-              ? 'border border-amber-500/40 bg-amber-500/[0.09]'
-              : 'bg-surface/50'
-          }`}
-        >
-          <div className="min-w-0">
-            <p className="font-medium text-ink">
-              完全权限（自动确认删除等高危操作）
-            </p>
-            <p className="mt-0.5 text-[10px] leading-relaxed text-muted">
-              默认关闭；开启后删除会话/错题/抽认卡等操作将不再弹窗确认
-            </p>
-          </div>
-          <input
-            type="checkbox"
-            data-agent-full-auto-toggle="true"
-            checked={fullAutoMode}
-            onChange={(e) => handleToggleFullAuto(e.target.checked)}
-            className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-amber-600"
-          />
-        </label>
-
-        {fullAutoMode && (
-          <p
-            data-agent-full-auto-warning="true"
-            className="rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-2.5 py-1.5 text-[11px] font-medium leading-relaxed text-amber-800 dark:text-amber-300"
-          >
-            已开启完全权限：开启后删除会话/错题/抽认卡等操作将不再弹窗确认，可随时在顶部点击「完全权限」徽标一键关闭。
-          </p>
-        )}
-      </div>
-
-      <div className="flex items-center justify-between border-t border-ink/[0.06] pt-3">
-        <span className="text-[11px] text-muted">
-          {fullAutoMode
-            ? '完全权限已开启（L3 自动执行）· 密钥隔离恒生效'
-            : 'L3 删数据确认与密钥隔离恒生效'}
-        </span>
-        <button
-          type="button"
-          data-agent-profile-save="true"
-          onClick={handleSaveProfile}
-          className="sc-btn-primary rounded-xl px-4 py-1.5 text-xs font-medium shadow-sm"
-        >
-          保存设定
-        </button>
-      </div>
-    </div>
+    <AgentToolEventsList
+      events={events}
+      msgId={msgId}
+      busyPendingAction={busyPendingAction}
+      bridge={bridge}
+      onConfirmEvent={(id, ev) => void handleConfirmEvent(id, ev)}
+      onDismissConfirm={(id, ev) => void handleDismissConfirm(id, ev)}
+      onUndoEvent={(id, ev) => void handleUndoEvent(id, ev)}
+    />
   );
 
   const innerChatColumn = (
@@ -2328,7 +1273,22 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       )}
 
       {settingsOpen ? (
-        renderPersonaSettings()
+        <AgentPersonaSettingsView
+          profileDraft={profileDraft}
+          onChangeProfileDraft={setProfileDraft}
+          messagesCount={messages.length}
+          isSending={isSending}
+          threadMeta={threadMeta}
+          notifyHint={notifyHint}
+          compactTip={compactTip}
+          fullAutoMode={fullAutoMode}
+          onToggleBrowserNotify={() => void handleToggleBrowserNotify()}
+          onCompactNow={() => void handleCompactNow()}
+          onClearThread={() => void handleClearThread()}
+          onToggleFullAuto={handleToggleFullAuto}
+          onSaveProfile={handleSaveProfile}
+          onBackToChat={() => setSettingsOpen(false)}
+        />
       ) : (
         <>
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4">
@@ -2649,171 +1609,16 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           </div>
 
           {/* 底部待确认操作栏（完全权限关闭且存在未处理 L3 项时固定展示在输入框正上方） */}
-          {!fullAutoMode && pendingConfirmEntries.length > 0 && (
-            <div
-              data-agent-pending-bar="true"
-              role="region"
-              aria-label="待确认高危操作栏"
-              className="mx-3.5 mb-2 shrink-0 rounded-2xl border border-amber-500/40 bg-amber-500/[0.09] px-3 py-2.5 shadow-sm"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex min-w-0 items-start gap-2">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                  <p
-                    data-agent-pending-summary="true"
-                    className="min-w-0 text-xs font-semibold leading-5 text-ink"
-                  >
-                    {pendingActionsSummary}
-                  </p>
-                </div>
-
-                {pendingConfirmEntries.length > 1 && (
-                  <button
-                    type="button"
-                    data-pending-bar-expand="true"
-                    aria-expanded={pendingBarExpanded}
-                    onClick={() => setPendingBarExpanded((prev) => !prev)}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] font-medium text-amber-800 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
-                  >
-                    <span>
-                      {pendingBarExpanded
-                        ? '收起'
-                        : `逐项 (${pendingConfirmEntries.length})`}
-                    </span>
-                    {pendingBarExpanded ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                )}
-              </div>
-
-              {pendingConfirmEntries.length > 1 && pendingBarExpanded && (
-                <div className="mt-2 max-h-[26vh] space-y-1.5 overflow-y-auto border-t border-amber-500/20 pt-2">
-                  {pendingConfirmEntries.map((entry) => {
-                    const isGuide = entry.confirm.kind === 'trigger_study_guide';
-                    return (
-                      <div
-                        key={`${entry.msgId}::${entry.eventId}`}
-                        data-pending-bar-item={entry.confirm.kind}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-canvas/90 px-2.5 py-2 text-xs"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-medium text-ink">
-                            {formatConfirmActionShortLabel(entry.confirm)}
-                          </p>
-                          <p className="truncate text-[11px] text-muted">
-                            {entry.confirm.summary}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={busyPendingAction}
-                            onClick={() => void handleConfirmEntries([entry])}
-                            className={`inline-flex min-h-[36px] items-center justify-center rounded-lg px-2.5 text-xs font-medium text-white transition-colors disabled:opacity-50 ${
-                              isGuide
-                                ? 'sc-btn-primary'
-                                : 'bg-rose-600 hover:bg-rose-700'
-                            }`}
-                          >
-                            确认
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyPendingAction}
-                            onClick={() => void handleDismissEntries([entry])}
-                            className="inline-flex min-h-[36px] items-center justify-center rounded-lg border border-border bg-canvas px-2.5 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
-                          >
-                            取消
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="mt-2.5 flex items-center gap-2">
-                {pendingConfirmEntries.length === 1 ? (
-                  <>
-                    <button
-                      type="button"
-                      data-pending-bar-confirm="true"
-                      disabled={busyPendingAction}
-                      onClick={() =>
-                        void handleConfirmEntries(pendingConfirmEntries)
-                      }
-                      className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-50 ${
-                        pendingConfirmEntries[0].confirm.kind ===
-                        'trigger_study_guide'
-                          ? 'sc-btn-primary'
-                          : 'bg-rose-600 hover:bg-rose-700'
-                      }`}
-                    >
-                      {busyPendingAction ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Check className="h-3.5 w-3.5" />
-                      )}
-                      <span>{busyPendingAction ? '执行中…' : '确认执行'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-pending-bar-dismiss="true"
-                      disabled={busyPendingAction}
-                      onClick={() =>
-                        void handleDismissEntries(pendingConfirmEntries)
-                      }
-                      className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl border border-border bg-canvas px-4 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
-                    >
-                      取消
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      data-pending-bar-confirm-all="true"
-                      disabled={busyPendingAction}
-                      onClick={() =>
-                        void handleConfirmEntries(pendingConfirmEntries)
-                      }
-                      className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-50 ${
-                        pendingConfirmEntries.every(
-                          (e) => e.confirm.kind === 'trigger_study_guide'
-                        )
-                          ? 'sc-btn-primary'
-                          : 'bg-rose-600 hover:bg-rose-700'
-                      }`}
-                    >
-                      {busyPendingAction ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Check className="h-3.5 w-3.5" />
-                      )}
-                      <span>
-                        {busyPendingAction
-                          ? '正在执行…'
-                          : `全部确认执行 (${pendingConfirmEntries.length})`}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      data-pending-bar-dismiss-all="true"
-                      disabled={busyPendingAction}
-                      onClick={() =>
-                        void handleDismissEntries(pendingConfirmEntries)
-                      }
-                      className="inline-flex min-h-[40px] shrink-0 items-center justify-center rounded-xl border border-border bg-canvas px-3.5 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
-                    >
-                      全部取消
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
+          {!fullAutoMode && (
+            <AgentPendingConfirmBar
+              entries={pendingConfirmEntries}
+              summary={pendingActionsSummary}
+              expanded={pendingBarExpanded}
+              busy={busyPendingAction}
+              onToggleExpanded={() => setPendingBarExpanded((prev) => !prev)}
+              onConfirmEntries={(entries) => void handleConfirmEntries(entries)}
+              onDismissEntries={(entries) => void handleDismissEntries(entries)}
+            />
           )}
 
           {/* 底部极简悬浮输入框（含多格式附件上传、拖拽与截图粘贴） */}
@@ -3228,7 +2033,50 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           effectiveExpanded ? 'flex-col lg:flex-row' : 'flex-col'
         }`}
       >
-        {effectiveExpanded && planPanelExpanded && renderPlanSidebar()}
+        {effectiveExpanded && planPanelExpanded && (
+          <AgentPlanSidebar
+            agentName={profile.name}
+            todayKey={todayKey}
+            todayJournal={todayJournal}
+            coachState={coachState}
+            weekPlan={coachWeekPlan}
+            weeklyAudit={weeklyAudit}
+            dueReviewCount={dueReviewItems.length}
+            activeLockCount={activeLockCount}
+            highPressureMode={highPressureMode}
+            activeDeadlines={activeDeadlines}
+            todayTodos={todayTodos}
+            pendingTodoCount={pendingTodoCount}
+            icsExportTip={icsExportTip}
+            bridge={bridge}
+            onToggleBoxDone={(id) => void handleToggleCoachBoxDone(id)}
+            onStepCourseCursor={(subjId) => void handleStepCourseCursor(subjId)}
+            onToggleHighPressure={setHighPressureMode}
+            onOpenReviewModal={() => setReviewModalOpen(true)}
+            onOpenImportModal={() => setImportModalOpen(true)}
+            onExportCoachIcs={() => void onExportCoachIcsClick()}
+            onTriggerEveningReport={() => {
+              setActiveTrack('coach');
+              setViewingArchiveWeek(null);
+              setSettingsOpen(false);
+              setInputText(buildTodayEveningReportDraft());
+              setHandoffBanner(
+                '已汇总今日学习盒与回炉实况到输入框，可补一句卡点/精力备注，或直接发送晚间汇报。'
+              );
+              window.requestAnimationFrame(() => {
+                focusElementIfDesktop(inputRef.current, { preventScroll: true });
+              });
+            }}
+            onTriggerWeeklyRollover={() => void onWeeklyRolloverClick()}
+            onExportPlanIcs={() => void handleExportPlanIcs()}
+            onAddDeadline={handleManualAddDeadline}
+            onToggleDeadline={(id) => void handleManualToggleDeadline(id)}
+            onDeleteDeadline={(id) => void handleManualDeleteDeadline(id)}
+            onAddTodo={handleManualAddTodo}
+            onToggleTodo={(id) => void handleManualToggleTodo(id)}
+            onDeleteTodo={(id) => void handleManualDeleteTodo(id)}
+          />
+        )}
         {innerChatColumn}
       </div>
 
