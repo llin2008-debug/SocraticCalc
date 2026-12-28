@@ -121,7 +121,7 @@ import {
   confirmPendingActionEntries,
   dismissPendingActionEntries
 } from '../src/lib/agent/personalAgentPendingActions.ts';
-import { isChunkLoadError } from '../src/lib/pwa/preloadGuard.ts';
+import { classifyChunkBoundaryError, isChunkLoadError } from '../src/lib/pwa/preloadGuard.ts';
 import {
   buildCompactToolDigest,
   PERSONAL_AGENT_WINDOW_SIZE,
@@ -3752,6 +3752,23 @@ describe('Gemini / OpenAI-compat tool_calls streaming, thought_signature, schema
     err.name = 'ChunkLoadError';
     assert.equal(isChunkLoadError(err), true);
     assert.equal(isChunkLoadError(new Error('普通网络错误')), false);
+  });
+
+  it('distinguishes online stale-chunk deploy mismatch from true offline errors', () => {
+    const dynamicErr = new Error('Failed to fetch dynamically imported module: /assets/NotebookView-old.js');
+    const onlineStale = classifyChunkBoundaryError(dynamicErr, false);
+    assert.equal(onlineStale.kind, 'stale-chunk');
+    assert.equal(onlineStale.shouldReloadOnRetry, true);
+    assert.match(onlineStale.title, /新版本/);
+
+    const offlineErr = classifyChunkBoundaryError(dynamicErr, true);
+    assert.equal(offlineErr.kind, 'offline');
+    assert.equal(offlineErr.shouldReloadOnRetry, false);
+    assert.match(offlineErr.title, /离线/);
+
+    const genericErr = classifyChunkBoundaryError(new Error('渲染异常'), false);
+    assert.equal(genericErr.kind, 'generic');
+    assert.equal(genericErr.shouldReloadOnRetry, false);
   });
 });
 

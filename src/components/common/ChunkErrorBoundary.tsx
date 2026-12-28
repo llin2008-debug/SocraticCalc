@@ -1,6 +1,9 @@
 import React from 'react';
 import { Home, RotateCw, WifiOff } from 'lucide-react';
-import { isChunkLoadError } from '../../lib/pwa/preloadGuard';
+import {
+  classifyChunkBoundaryError,
+  type ChunkBoundaryErrorKind
+} from '../../lib/pwa/preloadGuard';
 
 export interface ChunkErrorBoundaryProps {
   children: React.ReactNode;
@@ -10,13 +13,15 @@ export interface ChunkErrorBoundaryProps {
 
 interface ChunkErrorBoundaryState {
   hasError: boolean;
-  isOfflineChunk: boolean;
+  errorKind: ChunkBoundaryErrorKind | 'none';
+  title: string;
   message: string;
 }
 
 /**
  * 懒加载模块局部可恢复 ErrorBoundary：
- * - 离线未缓存重型 chunk（如 pdfjs / mathlive / 离线学案）时就地呈现暖纸提示卡，不拖垮整个应用外壳
+ * - 真离线未缓存重型 chunk 时就地呈现离线提示卡
+ * - 在线遇到热更新发版旧 chunk 404 时提示刷新最新版，点击按钮直接重载页面脱困
  */
 export class ChunkErrorBoundary extends React.Component<
   ChunkErrorBoundaryProps,
@@ -24,32 +29,51 @@ export class ChunkErrorBoundary extends React.Component<
 > {
   state: ChunkErrorBoundaryState = {
     hasError: false,
-    isOfflineChunk: false,
+    errorKind: 'none',
+    title: '',
     message: ''
   };
 
   static getDerivedStateFromError(error: Error): ChunkErrorBoundaryState {
-    const chunkErr = isChunkLoadError(error);
     const offline =
       typeof navigator !== 'undefined' && navigator.onLine === false;
+    const classified = classifyChunkBoundaryError(error, offline);
     return {
       hasError: true,
-      isOfflineChunk: chunkErr || offline,
-      message:
-        chunkErr || offline
-          ? '该按需模块尚未在本地缓存，当前无法加载。联网访问一次后即可离线复用。'
-          : error?.message || '模块加载失败，请重试。'
+      errorKind: classified.kind,
+      title: classified.title,
+      message: classified.message
     };
   }
 
   componentDidUpdate(prevProps: ChunkErrorBoundaryProps): void {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, isOfflineChunk: false, message: '' });
+      this.setState({
+        hasError: false,
+        errorKind: 'none',
+        title: '',
+        message: ''
+      });
     }
   }
 
   private handleRetry = (): void => {
-    this.setState({ hasError: false, isOfflineChunk: false, message: '' });
+    const isOnlineNow =
+      typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (
+      typeof window !== 'undefined' &&
+      (this.state.errorKind === 'stale-chunk' ||
+        (this.state.errorKind === 'offline' && isOnlineNow))
+    ) {
+      window.location.reload();
+      return;
+    }
+    this.setState({
+      hasError: false,
+      errorKind: 'none',
+      title: '',
+      message: ''
+    });
   };
 
   render(): React.ReactNode {
@@ -57,18 +81,26 @@ export class ChunkErrorBoundary extends React.Component<
       return this.props.children;
     }
 
+    const isStaleChunk = this.state.errorKind === 'stale-chunk';
+    const isOffline = this.state.errorKind === 'offline';
+
     return (
       <div
         role="alert"
         data-chunk-error-fallback="true"
+        data-chunk-error-kind={this.state.errorKind}
         className="mx-auto flex w-full max-w-md flex-col items-center justify-center gap-3 px-4 py-12 text-center text-ink"
       >
         <span className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300">
-          <WifiOff className="h-5 w-5" aria-hidden="true" />
+          {isOffline ? (
+            <WifiOff className="h-5 w-5" aria-hidden="true" />
+          ) : (
+            <RotateCw className="h-5 w-5" aria-hidden="true" />
+          )}
         </span>
         <div className="space-y-1">
           <h2 className="text-sm font-semibold text-ink">
-            {this.state.isOfflineChunk ? '离线暂未缓存该模块' : '模块加载受阻'}
+            {this.state.title || '模块加载受阻'}
           </h2>
           <p className="text-xs leading-relaxed text-muted">
             {this.state.message}
@@ -78,16 +110,16 @@ export class ChunkErrorBoundary extends React.Component<
           <button
             type="button"
             onClick={this.handleRetry}
-            className="sc-btn-primary inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium"
+            className="sc-btn-primary sc-pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium"
           >
             <RotateCw className="h-3.5 w-3.5" />
-            <span>重试加载</span>
+            <span>{isStaleChunk ? '刷新加载最新版' : '重试加载'}</span>
           </button>
           {this.props.onReturnHome && (
             <button
               type="button"
               onClick={this.props.onReturnHome}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-ink/15 bg-surface px-3.5 text-xs font-medium text-ink transition-colors hover:bg-canvas"
+              className="sc-pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-ink/15 bg-surface px-3.5 text-xs font-medium text-ink transition-colors hover:bg-canvas"
             >
               <Home className="h-3.5 w-3.5" />
               <span>返回主页</span>
