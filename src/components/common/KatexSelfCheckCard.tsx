@@ -60,7 +60,7 @@ export const KatexSelfCheckCard: React.FC = () => {
         </button>
 
         {showRaw && (
-          <pre className="mt-2 max-w-full overflow-x-auto rounded-xl bg-slate-900 p-3 text-xs leading-relaxed text-slate-100">
+          <pre className="mt-2 max-w-full overflow-x-auto rounded-xl border border-ink/10 bg-surface p-3 text-xs leading-relaxed text-ink">
             <code>{SELF_CHECK_MARKDOWN}</code>
           </pre>
         )}

@@ -548,20 +548,17 @@ export async function listCoachJournals(): Promise<CoachJournalRecord[]> {
       .where('pluginId')
       .equals(COACH_PLUGIN_ID)
       .toArray();
-    const merged = new Map<string, CoachJournalRecord>(Object.entries(lsMap));
+    const list: CoachJournalRecord[] = [];
     for (const row of rows) {
       if (
         row.key.startsWith(COACH_JOURNAL_KEY_PREFIX) &&
         row.value &&
         typeof row.value === 'object'
       ) {
-        const j = row.value as CoachJournalRecord;
-        merged.set(j.date, j);
+        list.push(row.value as CoachJournalRecord);
       }
     }
-    return Array.from(merged.values()).sort((a, b) =>
-      a.date.localeCompare(b.date)
-    );
+    return list.sort((a, b) => a.date.localeCompare(b.date));
   } catch {
     return Object.values(lsMap).sort((a, b) => a.date.localeCompare(b.date));
   }

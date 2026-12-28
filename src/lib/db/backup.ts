@@ -35,6 +35,28 @@ import {
   saveAppearanceConfig
 } from '../theme/appearanceStorage';
 import { normalizeExamDocument } from '../rag/examStorage';
+import {
+  COACH_ARCHIVED_THREADS_KEY,
+  COACH_JOURNAL_KEY_PREFIX,
+  COACH_LS_ARCHIVED_THREADS_KEY,
+  COACH_LS_JOURNALS_KEY,
+  COACH_LS_MIRROR_BY_STATE_KEY,
+  COACH_LS_MISTAKE_META_KEY,
+  COACH_LS_WEEK_THREAD_META_KEY,
+  COACH_LS_WEEK_THREAD_MSGS_KEY,
+  COACH_MISTAKE_META_KEY,
+  COACH_PLUGIN_ID,
+  COACH_WEEK_THREAD_META_KEY,
+  COACH_WEEK_THREAD_PREFIX,
+  SYNC_CONFIG_FALLBACK_STORAGE_KEY,
+  SYNC_CONFIG_KEY,
+  SYNC_DIRTY_FALLBACK_STORAGE_KEY,
+  SYNC_KNOWN_FALLBACK_STORAGE_KEY,
+  SYNC_PLUGIN_ID,
+  SYNC_TOMBSTONES_FALLBACK_STORAGE_KEY,
+  SYNC_UPLOADED_ASSETS_FALLBACK_STORAGE_KEY,
+  sanitizeSyncConfig
+} from '../sync/syncStorage';
 import { blobToDataUrl, dataUrlToBlob } from './assets';
 import {
   normalizeExamSetRecord,
@@ -636,6 +658,113 @@ export function syncBackupMirrorsToLocalStorage(
         }
       : null
   );
+
+  // 刷新全部 10 个每日学习教练 localStorage 镜像（含 exam_locks 与 journals，防旧缓存反客为主）
+  for (const [stateKey, lsKey] of Object.entries(COACH_LS_MIRROR_BY_STATE_KEY)) {
+    const row = findRow(COACH_PLUGIN_ID, stateKey);
+    setOrRemove(lsKey, row && row.value !== undefined ? row.value : null);
+  }
+
+  const mistakeMetaRow = findRow(COACH_PLUGIN_ID, COACH_MISTAKE_META_KEY);
+  setOrRemove(
+    COACH_LS_MISTAKE_META_KEY,
+    mistakeMetaRow?.value &&
+      typeof mistakeMetaRow.value === 'object' &&
+      !Array.isArray(mistakeMetaRow.value)
+      ? mistakeMetaRow.value
+      : null
+  );
+
+  const journalMap: Record<string, unknown> = {};
+  for (const row of pluginData) {
+    if (
+      row.pluginId === COACH_PLUGIN_ID &&
+      row.key.startsWith(COACH_JOURNAL_KEY_PREFIX) &&
+      row.value &&
+      typeof row.value === 'object' &&
+      !Array.isArray(row.value)
+    ) {
+      const val = row.value as Record<string, unknown>;
+      const dateKey =
+        typeof val.date === 'string' && val.date.trim()
+          ? val.date.trim()
+          : row.key.slice(COACH_JOURNAL_KEY_PREFIX.length).trim();
+      if (dateKey) {
+        journalMap[dateKey] = row.value;
+      }
+    }
+  }
+  const sortedJournalDates = Object.keys(journalMap).sort();
+  if (sortedJournalDates.length > 21) {
+    for (const oldDate of sortedJournalDates.slice(0, sortedJournalDates.length - 21)) {
+      delete journalMap[oldDate];
+    }
+  }
+  setOrRemove(
+    COACH_LS_JOURNALS_KEY,
+    Object.keys(journalMap).length > 0 ? journalMap : null
+  );
+
+  const weekMetaRow = findRow(COACH_PLUGIN_ID, COACH_WEEK_THREAD_META_KEY);
+  setOrRemove(
+    COACH_LS_WEEK_THREAD_META_KEY,
+    weekMetaRow?.value &&
+      typeof weekMetaRow.value === 'object' &&
+      !Array.isArray(weekMetaRow.value)
+      ? weekMetaRow.value
+      : null
+  );
+
+  const weekMsgsMap: Record<string, unknown[]> = {};
+  for (const row of pluginData) {
+    if (
+      row.pluginId === COACH_PLUGIN_ID &&
+      row.key.startsWith(COACH_WEEK_THREAD_PREFIX) &&
+      Array.isArray(row.value)
+    ) {
+      const weekCode = row.key.slice(COACH_WEEK_THREAD_PREFIX.length).trim();
+      if (weekCode) {
+        weekMsgsMap[weekCode] = row.value;
+      }
+    }
+  }
+  setOrRemove(
+    COACH_LS_WEEK_THREAD_MSGS_KEY,
+    Object.keys(weekMsgsMap).length > 0 ? weekMsgsMap : null
+  );
+
+  const archivedThreadsRow = findRow(COACH_PLUGIN_ID, COACH_ARCHIVED_THREADS_KEY);
+  setOrRemove(
+    COACH_LS_ARCHIVED_THREADS_KEY,
+    archivedThreadsRow && Array.isArray(archivedThreadsRow.value)
+      ? archivedThreadsRow.value
+      : null
+  );
+
+  // 清理/重置 builtin-sync 本地镜像，避免恢复旧备份后残留脏游标/已上传清单导致漏同步或覆盖冲突
+  setOrRemove(SYNC_DIRTY_FALLBACK_STORAGE_KEY, null);
+  setOrRemove(SYNC_KNOWN_FALLBACK_STORAGE_KEY, null);
+  setOrRemove(SYNC_TOMBSTONES_FALLBACK_STORAGE_KEY, null);
+  setOrRemove(SYNC_UPLOADED_ASSETS_FALLBACK_STORAGE_KEY, null);
+
+  try {
+    const rawSyncCfg = window.localStorage.getItem(SYNC_CONFIG_FALLBACK_STORAGE_KEY);
+    if (rawSyncCfg) {
+      const cfg = sanitizeSyncConfig(JSON.parse(rawSyncCfg));
+      if (cfg.enabled) {
+        setOrRemove(SYNC_CONFIG_FALLBACK_STORAGE_KEY, {
+          ...cfg,
+          lastPulledSeq: 0,
+          lastSyncedAt: undefined,
+          updatedAt: new Date().toISOString()
+        });
+      } else {
+        setOrRemove(SYNC_CONFIG_FALLBACK_STORAGE_KEY, null);
+      }
+    }
+  } catch {
+    setOrRemove(SYNC_CONFIG_FALLBACK_STORAGE_KEY, null);
+  }
 }
 
 /**
@@ -668,6 +797,14 @@ export async function restoreFromBackupPayload(
       // 跳过损坏资源
     }
   }
+
+  const existingSyncConfigRow = await db.pluginData.get([
+    SYNC_PLUGIN_ID,
+    SYNC_CONFIG_KEY
+  ]);
+  const nonSyncPluginData = payload.tables.pluginData.filter(
+    (row) => row.pluginId !== SYNC_PLUGIN_ID
+  );
 
   await db.transaction(
     'rw',
@@ -715,14 +852,31 @@ export async function restoreFromBackupPayload(
       if (payload.tables.declarativePlugins.length > 0) {
         await db.declarativePlugins.bulkPut(payload.tables.declarativePlugins);
       }
-      if (payload.tables.pluginData.length > 0) {
-        await db.pluginData.bulkPut(payload.tables.pluginData);
+      if (nonSyncPluginData.length > 0) {
+        await db.pluginData.bulkPut(nonSyncPluginData);
+      }
+      if (existingSyncConfigRow?.value) {
+        const currentSyncCfg = sanitizeSyncConfig(existingSyncConfigRow.value);
+        if (currentSyncCfg.enabled) {
+          const resetUpdatedAt = new Date().toISOString();
+          await db.pluginData.put({
+            pluginId: SYNC_PLUGIN_ID,
+            key: SYNC_CONFIG_KEY,
+            value: {
+              ...currentSyncCfg,
+              lastPulledSeq: 0,
+              lastSyncedAt: undefined,
+              updatedAt: resetUpdatedAt
+            },
+            updatedAt: resetUpdatedAt
+          });
+        }
       }
     }
   );
 
   await replaceAllMistakesFromBackup(payload.tables.mistakes);
-  syncBackupMirrorsToLocalStorage(payload.tables.pluginData);
+  syncBackupMirrorsToLocalStorage(nonSyncPluginData);
 
   try {
     window.localStorage.setItem(DEXIE_MIGRATION_FLAG_KEY, '1');

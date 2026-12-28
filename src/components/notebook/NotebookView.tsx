@@ -361,9 +361,9 @@ export function NotebookView({
     }
   }
 
-  function handleExportBackup(): void {
+  async function handleExportBackup(): Promise<void> {
     try {
-      const result = downloadMistakesBackup(mistakes);
+      const result = await downloadMistakesBackup(mistakes);
       setFeedback({
         tone: 'success',
         text: `已导出 ${mistakes.length} 道错题的 JSON 备份：${result.fileName}（${(result.bytes / 1024).toFixed(1)} KB）。`
@@ -455,7 +455,7 @@ export function NotebookView({
                 <span aria-hidden="true" className="opacity-45">·</span>
                 <span className="text-[var(--success)]">{masteredCount} 已掌握</span>
                 <span aria-hidden="true" className="opacity-45">·</span>
-                <span>本地存储，不上传云端</span>
+                <span>本地优先存储</span>
               </p>
             </div>
 

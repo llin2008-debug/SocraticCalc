@@ -10,6 +10,12 @@ import type {
 import type { MemoryKind } from '../../types/memory';
 import type { SubjectType } from '../../types/rag';
 import type { SearchAndAgentConfig } from '../../types/search';
+import { loadCoachExamLocks } from '../coach/coachRepo';
+import {
+  filterMistakesWithExamLocks,
+  getActiveExamLocks,
+  loadActiveExamLocksSync
+} from '../coach/examLockGuard';
 import { createMemory, deleteMemory } from '../db/memoryRepo';
 import {
   createFlashcards,
@@ -516,6 +522,16 @@ export async function executeAgentToolCall(
 
     if (toolName === 'query_mistakes') {
       const mistakes = await syncMistakesFromLocalStorageToDexie();
+      let activeLocks = loadActiveExamLocksSync();
+      try {
+        activeLocks = getActiveExamLocks(await loadCoachExamLocks());
+      } catch {
+        // 兜底使用同步镜像中的禁读锁
+      }
+      const { unlocked: unlockedMistakes } = filterMistakesWithExamLocks(
+        mistakes,
+        activeLocks
+      );
       const subjectFilter =
         args.subject === 'calculus' || args.subject === 'linalg'
           ? args.subject
@@ -527,7 +543,7 @@ export async function executeAgentToolCall(
           ? Math.max(1, Math.min(20, Math.round(args.limit)))
           : 8;
 
-      const filtered = mistakes
+      const filtered = unlockedMistakes
         .filter((m) => {
           if (subjectFilter && m.subject !== subjectFilter) return false;
           if (!kw) return true;
@@ -542,7 +558,7 @@ export async function executeAgentToolCall(
       return finish(
         {
           ok: true,
-          totalCount: mistakes.length,
+          totalCount: unlockedMistakes.length,
           matchedCount: filtered.length,
           items: filtered.map((m) => ({
             id: m.id,
@@ -555,7 +571,7 @@ export async function executeAgentToolCall(
         },
         {
           status: 'success',
-          summary: `已同步错题本（共 ${mistakes.length} 题，命中 ${filtered.length} 条）。`,
+          summary: `已同步错题本（共 ${unlockedMistakes.length} 题，命中 ${filtered.length} 条）。`,
           viewAction: { type: 'open_tab', tab: 'notebook', label: '打开错题本' }
         }
       );

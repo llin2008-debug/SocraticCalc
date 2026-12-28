@@ -1460,7 +1460,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                             className={`absolute rounded border-2 transition-colors ${
                               isSelected
                                 ? 'border-accent bg-accent/15 ring-2 ring-accent/30'
-                                : 'border-emerald-600 bg-emerald-500/150/10 hover:border-indigo-500'
+                                : 'border-emerald-600 bg-emerald-500/10 hover:border-accent'
                             }`}
                           >
                             <span

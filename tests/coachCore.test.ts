@@ -32,8 +32,7 @@ import {
 } from '../src/lib/coach/coachAuditEngine.ts';
 import {
   buildCoachContextPrompt,
-  buildEveningReportDraft,
-  filterUnlockedRagDocs
+  buildEveningReportDraft
 } from '../src/lib/coach/coachContextBuilder.ts';
 import {
   archiveCurrentCoachWeekAndRollover,
@@ -49,11 +48,18 @@ import {
   upsertMistakeCoachMetas
 } from '../src/lib/coach/coachRepo.ts';
 import {
+  filterMemoriesWithExamLocks,
+  filterMistakeCoachMetasWithExamLocks,
   filterMistakesWithExamLocks,
   filterStudyGuidesWithExamLocks,
+  filterUnlockedExamDocuments,
+  getActiveExamLocks,
+  isExamLockActive,
   REDACTED_LOCK_PLACEHOLDER,
   sanitizeSessionMessagesWithExamLocks
 } from '../src/lib/coach/examLockGuard.ts';
+import { executeAgentToolCall } from '../src/lib/agent/toolRegistry.ts';
+import { recallRelevantMemories } from '../src/lib/db/memoryRepo.ts';
 import {
   buildSeuCompatibleMarkdownSnapshot,
   parseSeuErrorMarkdown,
@@ -452,19 +458,241 @@ describe('coachContextBuilder & exam lock filter', () => {
       }
     ];
 
-    const lockedRes = filterUnlockedRagDocs(docs, locks, '2026-12-28');
+    const activeOn28 = getActiveExamLocks(locks, '2026-12-28');
+    const lockedRes = filterUnlockedExamDocuments(docs, activeOn28);
     assert.deepEqual(
       lockedRes.unlocked.map((d) => d.id),
       ['doc-15']
     );
-    assert.deepEqual(lockedRes.blockedIds.sort(), ['doc-16', 'doc-sim']);
+    assert.deepEqual(
+      lockedRes.blocked.map((d) => d.id).sort(),
+      ['doc-16', 'doc-sim']
+    );
 
     // 2026-12-31 超过 lock-1 的 unlockAfterDate，doc-16 放行，无期限的 doc-sim 仍锁定
-    const afterUnlock = filterUnlockedRagDocs(docs, locks, '2026-12-31');
+    assert.equal(isExamLockActive(locks[0], '2026-12-30'), true);
+    assert.equal(isExamLockActive(locks[0], '2026-12-31'), false);
+    const activeOn31 = getActiveExamLocks(locks, '2026-12-31');
+    const afterUnlock = filterUnlockedExamDocuments(docs, activeOn31);
     assert.deepEqual(
       afterUnlock.unlocked.map((d) => d.id),
       ['doc-15', 'doc-16']
     );
+  });
+
+  it('closes all 3 exam_locks gaps: coachContextBuilder todayKey/mistakeMetas, query_mistakes & recallRelevantMemories', async () => {
+    const state = createFixtureState();
+    const schedule = createFixtureSchedule();
+    const tomorrow = buildOrRefreshJournal({
+      targetDate: '2026-12-29',
+      state,
+      schedule,
+      mistakeMetas: [],
+      bottleneck: '二重积分'
+    });
+    const locks: CoachExamLockEntry[] = [
+      {
+        id: 'lock-today',
+        targetType: 'keyword',
+        targetId: 'SECRET_MOCK_2026',
+        label: '2026 绝密模拟卷',
+        locked: true,
+        unlockAfterDate: '2026-12-28',
+        updatedAt: '2026-12-20T00:00:00.000Z'
+      }
+    ];
+    const mistakeMetas: MistakeCoachMeta[] = [
+      {
+        mistakeId: 'm_locked',
+        code: 'E099',
+        title: 'SECRET_MOCK_2026 压轴积分题',
+        kind: 'error',
+        errType: '概念',
+        source: '2026 绝密模拟卷',
+        dueDate: '2026-12-29',
+        confirmed: true,
+        scheduleDone: false,
+        independentPasses: 0,
+        examPriority: 90,
+        updatedAt: '2026-12-28T00:00:00.000Z'
+      },
+      {
+        mistakeId: 'm_safe',
+        code: 'E001',
+        title: '换元积分边界漏乘 Jacobian',
+        kind: 'error',
+        errType: '步骤',
+        source: '平时作业',
+        dueDate: '2026-12-29',
+        confirmed: true,
+        scheduleDone: false,
+        independentPasses: 0,
+        examPriority: 60,
+        updatedAt: '2026-12-27T00:00:00.000Z'
+      }
+    ];
+
+    // 1. 即使 targetDate 是次日 2026-12-29，传入 todayKey: '2026-12-28' 时 lock-today 依然生效且过滤错题元数据
+    const prompt = buildCoachContextPrompt({
+      todayKey: '2026-12-28',
+      targetDate: '2026-12-29',
+      todayJournal: null,
+      tomorrowJournal: tomorrow,
+      state,
+      weekPlan: {
+        weekCode: 'W52',
+        startDate: '2026-12-28',
+        endDate: '2027-01-03',
+        bottleneck: '二重积分',
+        cuts: [],
+        notDoing: [],
+        history: [],
+        updatedAt: '2026-12-28T00:00:00.000Z'
+      },
+      mistakeMetas,
+      weaknesses: [],
+      examLocks: locks
+    });
+    assert.ok(prompt.includes('2026 绝密模拟卷'), 'lock warning must remain active on todayKey');
+    assert.ok(!prompt.includes('SECRET_MOCK_2026 压轴积分题'), 'locked mistakeMeta must be stripped from prompt');
+    assert.ok(prompt.includes('换元积分边界漏乘 Jacobian'), 'unlocked mistakeMeta must remain');
+
+    const metaFiltered = filterMistakeCoachMetasWithExamLocks(
+      mistakeMetas,
+      getActiveExamLocks(locks, '2026-12-28')
+    );
+    assert.equal(metaFiltered.blockedCount, 1);
+    assert.deepEqual(metaFiltered.unlocked.map((m) => m.code), ['E001']);
+
+    // 2. query_mistakes 在存在 exam_locks 同步镜像时物理剔除锁定错题（不依赖测试运行当天的系统时钟）
+    const activeToolLocks: CoachExamLockEntry[] = [
+      {
+        ...locks[0],
+        unlockAfterDate: '2099-12-31'
+      }
+    ];
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    const store = new Map<string, string>();
+    store.set(
+      'socraticcalc_coach_exam_locks_v1',
+      JSON.stringify(activeToolLocks)
+    );
+    store.set(
+      'socraticcalc_mistakes_v1',
+      JSON.stringify([
+        {
+          id: 'mk_locked',
+          subject: 'calculus',
+          topic: 'SECRET_MOCK_2026 第三题',
+          question: '求积分',
+          correctIdea: '分部积分',
+          tags: ['模拟卷'],
+          mastered: false,
+          source: 'manual',
+          createdAt: '2026-12-28T00:00:00.000Z'
+        },
+        {
+          id: 'mk_ok',
+          subject: 'calculus',
+          topic: '等价无穷小替换条件',
+          question: '求极限',
+          correctIdea: '加减项慎用',
+          tags: ['极限'],
+          mastered: false,
+          source: 'manual',
+          createdAt: '2026-12-28T00:00:00.000Z'
+        }
+      ])
+    );
+    store.set(
+      'socraticcalc_memories_fallback_v1',
+      JSON.stringify([
+        {
+          id: 'mem_locked',
+          kind: 'weakness',
+          topic: 'SECRET_MOCK_2026 记忆',
+          insight: '这张卷子的泰勒题还没做',
+          content: 'SECRET_MOCK_2026 记忆：这张卷子的泰勒题还没做',
+          tags: ['SECRET_MOCK_2026'],
+          enabled: true,
+          createdAt: '2026-12-28T00:00:00.000Z',
+          updatedAt: '2026-12-28T00:00:00.000Z'
+        },
+        {
+          id: 'mem_pref',
+          kind: 'preference',
+          topic: '讲解偏好',
+          insight: '先给几何直觉再推公式',
+          content: '讲解偏好：先给几何直觉再推公式',
+          tags: ['偏好'],
+          enabled: true,
+          createdAt: '2026-12-28T00:00:00.000Z',
+          updatedAt: '2026-12-28T00:00:00.000Z'
+        }
+      ])
+    );
+
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v); },
+        removeItem: (k: string) => { store.delete(k); }
+      }
+    };
+    resetDexieReadyForReload();
+
+    try {
+      const toolRes = await executeAgentToolCall(
+        'query_mistakes',
+        JSON.stringify({}),
+        {
+          sessionId: 's1',
+          sessionTitle: 'test',
+          subject: 'calculus',
+          quotaTier: 'standard',
+          searchConfig: {
+            preferredProvider: 'open',
+            quotaTier: 'standard',
+            agentToolsEnabled: true,
+            bochaApiKey: '',
+            tavilyApiKey: ''
+          },
+          flashcardEnabled: true,
+          ragEnabled: true
+        }
+      );
+      const parsed = JSON.parse(toolRes.toolMessageContent) as {
+        totalCount: number;
+        items: Array<{ id: string; topic: string }>;
+      };
+      assert.equal(parsed.totalCount, 1);
+      assert.deepEqual(parsed.items.map((x) => x.id), ['mk_ok']);
+
+      // 3. recallRelevantMemories 过滤匹配 exam_locks 的记忆
+      const recalled = await recallRelevantMemories({
+        query: 'SECRET_MOCK_2026 泰勒',
+        subject: 'calculus',
+        quotaTier: 'standard',
+        enabled: true,
+        examLocksOverride: locks,
+        referenceDate: '2026-12-28'
+      });
+      assert.ok(recalled.every((r) => r.memory.id !== 'mem_locked'));
+      assert.ok(recalled.some((r) => r.memory.id === 'mem_pref'));
+
+      const memFilterRes = filterMemoriesWithExamLocks(
+        [
+          { topic: 'SECRET_MOCK_2026 记忆', insight: 'x', content: 'x', tags: [] },
+          { topic: '普通偏好', insight: 'y', content: 'y', tags: [] }
+        ],
+        getActiveExamLocks(locks, '2026-12-28')
+      );
+      assert.equal(memFilterRes.blockedCount, 1);
+      assert.equal(memFilterRes.unlocked.length, 1);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      resetDexieReadyForReload();
+    }
   });
 
   it('builds deterministic coach prompt including high-pressure fallback mode', () => {

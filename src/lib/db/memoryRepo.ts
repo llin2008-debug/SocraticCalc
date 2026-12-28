@@ -1,3 +1,4 @@
+import type { CoachExamLockEntry } from '../../types/coach';
 import type {
   CreateMemoryInput,
   LearnerMemoryItem,
@@ -7,6 +8,12 @@ import type {
 } from '../../types/memory';
 import type { SubjectType } from '../../types/rag';
 import type { QuotaTier } from '../../types/search';
+import { loadCoachExamLocks } from '../coach/coachRepo';
+import {
+  filterMemoriesWithExamLocks,
+  getActiveExamLocks,
+  loadActiveExamLocksSync
+} from '../coach/examLockGuard';
 import {
   extractMathOperators,
   inferTagsFromText,
@@ -374,6 +381,8 @@ export async function recallRelevantMemories(params: {
   subject?: SubjectType;
   quotaTier: QuotaTier;
   enabled: boolean;
+  examLocksOverride?: ReadonlyArray<CoachExamLockEntry>;
+  referenceDate?: string;
 }): Promise<RecalledMemoryItem[]> {
   if (!params.enabled) {
     return [];
@@ -384,13 +393,37 @@ export async function recallRelevantMemories(params: {
     return [];
   }
 
+  let activeLocks = loadActiveExamLocksSync(params.referenceDate);
+  if (params.examLocksOverride) {
+    activeLocks = getActiveExamLocks(
+      params.examLocksOverride,
+      params.referenceDate
+    );
+  } else {
+    try {
+      activeLocks = getActiveExamLocks(
+        await loadCoachExamLocks(),
+        params.referenceDate
+      );
+    } catch {
+      // 兜底使用同步镜像中的禁读锁
+    }
+  }
+  const { unlocked: unlockedMemories } = filterMemoriesWithExamLocks(
+    allEnabled,
+    activeLocks
+  );
+  if (unlockedMemories.length === 0) {
+    return [];
+  }
+
   const limits = getQuotaLimits(params.quotaTier);
   const queryText = params.query.trim();
   const queryTokens = new Set(tokenizeForRag(queryText));
   const queryOps = new Set(extractMathOperators(queryText));
   const queryTags = new Set(inferTagsFromText(queryText, params.subject));
 
-  const scored = allEnabled.map((memory) => ({
+  const scored = unlockedMemories.map((memory) => ({
     memory,
     score: scoreMemoryRelevance(memory, queryTokens, queryOps, queryTags),
     updatedMs: new Date(memory.updatedAt).getTime() || 0

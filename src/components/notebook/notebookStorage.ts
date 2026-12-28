@@ -216,27 +216,25 @@ function timestampForFile(date: Date): string {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}`;
 }
 
-/** Web/PWA：通过 Blob 下载 JSON 备份。集中在本存储层，UI 不直接操作 a.download。 */
-export function downloadMistakesBackup(items: MistakeItem[], now: Date = new Date()): { fileName: string; bytes: number } {
+import { exportFile } from '../../services/fileExport';
+
+/** Web/PWA：通过统一 exportFile() 下载 JSON 备份。集中在本存储层，UI 不直接操作 a.download。 */
+export async function downloadMistakesBackup(
+  items: MistakeItem[],
+  now: Date = new Date()
+): Promise<{ fileName: string; bytes: number }> {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     throw new Error('当前环境不支持浏览器文件下载。');
   }
   const content = serializeMistakesBackup(items, now.toISOString());
   const fileName = `socraticcalc_mistakes_backup_${timestampForFile(now)}.json`;
-  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  try {
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = fileName;
-    anchor.style.display = 'none';
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-  } finally {
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-  return { fileName, bytes: blob.size };
+  const result = await exportFile({
+    content,
+    fileName,
+    mimeType: 'application/json;charset=utf-8',
+    shareTitle: 'SocraticCalc 错题本备份'
+  });
+  return { fileName: result.fileName, bytes: result.bytes };
 }
 
 /**

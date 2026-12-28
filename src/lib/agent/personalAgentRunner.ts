@@ -133,6 +133,7 @@ export async function runPersonalAgentTurn(
       ]);
 
     const coachSystemPrompt = buildCoachContextPrompt({
+      todayKey,
       targetDate,
       todayJournal,
       tomorrowJournal,

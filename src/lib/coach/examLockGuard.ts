@@ -5,15 +5,29 @@
  */
 
 import type { ChatSession, StoredChatMessage } from '../../components/chat/chatStorage';
-import type { CoachExamLockEntry } from '../../types/coach';
+import type { CoachExamLockEntry, MistakeCoachMeta } from '../../types/coach';
+import type { LearnerMemoryItem } from '../../types/memory';
 import type { MistakeItem } from '../../types/mistake';
 import type { ExamChunk, ExamDocument } from '../../types/rag';
 import type { SavedStudyGuideRecord } from '../db/studyGuideRepo';
 import { getLocalDateKey } from '../db/studyPlanRepo';
-import { isExamLockActive } from './coachContextBuilder';
 
 export const COACH_EXAM_LOCKS_FALLBACK_KEY = 'socraticcalc_coach_exam_locks_v1';
 export const REDACTED_LOCK_PLACEHOLDER = '[内容已由考前禁读锁屏蔽，考后解锁前不可读取]';
+
+/**
+ * 判断某条禁读锁在 referenceDate 下是否仍然生效
+ */
+export function isExamLockActive(
+  lock: CoachExamLockEntry,
+  referenceDate: string
+): boolean {
+  if (!lock.locked) return false;
+  if (lock.unlockAfterDate && referenceDate > lock.unlockAfterDate) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * 同步读取本地镜像中的当前生效禁读锁（供 retriever.ts 等同步纯函数兜底使用，不阻塞首屏）
@@ -311,6 +325,58 @@ export function filterStudyGuidesWithExamLocks(
     } else {
       unlocked.push(g);
     }
+  }
+  return { unlocked, blockedCount };
+}
+
+/**
+ * 6. 教练错题元数据过滤（供 coachContextBuilder 与 get_coach_status 共用）
+ */
+export function filterMistakeCoachMetasWithExamLocks(
+  metas: ReadonlyArray<MistakeCoachMeta>,
+  activeLocks: ReadonlyArray<CoachExamLockEntry>
+): { unlocked: MistakeCoachMeta[]; blockedCount: number } {
+  if (activeLocks.length === 0) {
+    return { unlocked: [...metas], blockedCount: 0 };
+  }
+  const unlocked: MistakeCoachMeta[] = [];
+  let blockedCount = 0;
+  for (const m of metas) {
+    const matched = findMatchingExamLock(
+      {
+        texts: [m.code, m.title, m.source, m.triggerSignal, m.fastRoute]
+      },
+      activeLocks
+    );
+    if (matched) blockedCount += 1;
+    else unlocked.push(m);
+  }
+  return { unlocked, blockedCount };
+}
+
+/**
+ * 7. 长期记忆过滤（供 memoryRepo.recallRelevantMemories 及双轨复用）
+ */
+export function filterMemoriesWithExamLocks<
+  T extends Pick<LearnerMemoryItem, 'topic' | 'insight' | 'content' | 'tags'>
+>(
+  memories: ReadonlyArray<T>,
+  activeLocks: ReadonlyArray<CoachExamLockEntry>
+): { unlocked: T[]; blockedCount: number } {
+  if (activeLocks.length === 0) {
+    return { unlocked: [...memories], blockedCount: 0 };
+  }
+  const unlocked: T[] = [];
+  let blockedCount = 0;
+  for (const m of memories) {
+    const matched = findMatchingExamLock(
+      {
+        texts: [m.topic, m.insight, m.content, ...(m.tags ?? [])]
+      },
+      activeLocks
+    );
+    if (matched) blockedCount += 1;
+    else unlocked.push(m);
   }
   return { unlocked, blockedCount };
 }

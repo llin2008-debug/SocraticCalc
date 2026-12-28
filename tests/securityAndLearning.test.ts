@@ -370,3 +370,72 @@ describe('SM-2 flashcard scheduling', () => {
     }
   });
 });
+
+describe('Phase 1 static guardrails (colors, single export choke point, line-clamp padding)', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+
+  function collectSourceFiles(dir: string): string[] {
+    const results: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        results.push(...collectSourceFiles(fullPath));
+      } else if (/\.(ts|tsx)$/.test(entry.name)) {
+        results.push(fullPath);
+      }
+    }
+    return results;
+  }
+
+  const FORBIDDEN_COLOR_RE =
+    /(?<![a-zA-Z0-9-])(?:bg|text|border|ring|from|to|via|divide|outline|fill|stroke|decoration|placeholder|caret|accent)-(?:slate|indigo)(?:-\d+(?:\/\d+)?)?(?![a-zA-Z0-9-])/;
+  const INVALID_OPACITY_RE = /\bbg-[a-z]+-\d+\/150\b/;
+  const NAKED_DOWNLOAD_RE = /\.download\s*=/;
+  const LINE_CLAMP_WITH_VPAD_RE =
+    /className=(?:"[^"]*\bline-clamp-\d+\b[^"]*\b(?:p|py|pt|pb)-\S+[^"]*"|"[^"]*\b(?:p|py|pt|pb)-\S+[^"]*\bline-clamp-\d+\b[^"]*")/;
+
+  it('matches real hardcoded slate/indigo classes without false-positiving translate-*', () => {
+    assert.equal(FORBIDDEN_COLOR_RE.test('-translate-x-1/2 translate-y-0.5'), false);
+    assert.equal(FORBIDDEN_COLOR_RE.test('bg-surface text-ink border-ink/10'), false);
+    assert.equal(FORBIDDEN_COLOR_RE.test('bg-slate-900'), true);
+    assert.equal(FORBIDDEN_COLOR_RE.test('hover:border-indigo-500'), true);
+    assert.equal(FORBIDDEN_COLOR_RE.test('ring-slate-200/80'), true);
+  });
+
+  it('enforces zero forbidden colors, zero naked .download outside fileExport.ts, and zero line-clamp+padding', () => {
+    const srcDir = path.resolve(process.cwd(), 'src');
+    const files = collectSourceFiles(srcDir);
+    const colorViolations: string[] = [];
+    const opacityViolations: string[] = [];
+    const downloadViolations: string[] = [];
+    const lineClampViolations: string[] = [];
+
+    for (const file of files) {
+      const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
+      const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        if (FORBIDDEN_COLOR_RE.test(line)) {
+          colorViolations.push(`${rel}:${idx + 1}: ${line.trim()}`);
+        }
+        if (INVALID_OPACITY_RE.test(line)) {
+          opacityViolations.push(`${rel}:${idx + 1}: ${line.trim()}`);
+        }
+        if (
+          rel !== 'src/services/fileExport.ts' &&
+          NAKED_DOWNLOAD_RE.test(line)
+        ) {
+          downloadViolations.push(`${rel}:${idx + 1}: ${line.trim()}`);
+        }
+        if (LINE_CLAMP_WITH_VPAD_RE.test(line)) {
+          lineClampViolations.push(`${rel}:${idx + 1}: ${line.trim()}`);
+        }
+      });
+    }
+
+    assert.deepEqual(colorViolations, [], `Forbidden colors found:\n${colorViolations.join('\n')}`);
+    assert.deepEqual(opacityViolations, [], `Invalid opacity found:\n${opacityViolations.join('\n')}`);
+    assert.deepEqual(downloadViolations, [], `Naked .download found outside fileExport.ts:\n${downloadViolations.join('\n')}`);
+    assert.deepEqual(lineClampViolations, [], `line-clamp stacked with vertical padding:\n${lineClampViolations.join('\n')}`);
+  });
+});

@@ -155,7 +155,7 @@ function getSubjectMeta(subject: SubjectType): {
   return {
     short: '线代',
     full: '线性代数',
-    badgeClass: 'bg-surface text-ink/85 ring-1 ring-inset ring-slate-200/80'
+    badgeClass: 'bg-surface text-ink/85 ring-1 ring-inset ring-ink/12'
   };
 }
 
@@ -169,7 +169,7 @@ const QUESTION_STATUS_META: Record<
 > = {
   todo: {
     label: '未做',
-    badgeClass: 'bg-surface text-ink/85 ring-1 ring-inset ring-slate-200/80'
+    badgeClass: 'bg-surface text-ink/85 ring-1 ring-inset ring-ink/12'
   },
   stuck: {
     label: '卡壳',
@@ -214,7 +214,7 @@ const ExamQuestionCard: React.FC<ExamQuestionCardProps> = ({
               alt={question.label}
               className="h-full w-full object-contain"
             />
-            <span className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-0.5 rounded bg-slate-900/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
+            <span className="absolute right-1.5 bottom-1.5 inline-flex items-center gap-0.5 rounded bg-ink/75 px-1.5 py-0.5 text-[10px] font-medium text-canvas">
               <ZoomIn className="h-2.5 w-2.5" />
               <span>放大</span>
             </span>
@@ -1405,7 +1405,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           </div>
                           <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface">
                             <div
-                              className="h-full rounded-full bg-emerald-500/150"
+                              className="h-full rounded-full bg-emerald-500"
                               style={{
                                 width: formatPercent(result.breakdown.mathScore)
                               }}
@@ -1577,7 +1577,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     onClick={() => void handleToggleDoc(doc.id)}
                     className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                       doc.enabled
-                        ? 'justify-end bg-emerald-500/150'
+                        ? 'justify-end bg-emerald-500'
                         : 'justify-start bg-ink/25'
                     }`}
                     title={doc.enabled ? '已启用检索，点击停用' : '已停用，点击启用'}

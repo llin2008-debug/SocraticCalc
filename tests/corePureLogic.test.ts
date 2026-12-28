@@ -3006,6 +3006,114 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
         }
       ]);
       assert.ok(store.get(STUDY_GUIDE_FALLBACK_STORAGE_KEY)?.includes('restored_sg'));
+
+      // Phase 1 regression: coach mirrors (all 10 keys) & builtin-sync cursor reset on restore
+      const {
+        COACH_ARCHIVED_THREADS_KEY,
+        COACH_JOURNAL_KEY_PREFIX,
+        COACH_LS_ARCHIVED_THREADS_KEY,
+        COACH_LS_JOURNALS_KEY,
+        COACH_LS_MIRROR_BY_STATE_KEY,
+        COACH_LS_MISTAKE_META_KEY,
+        COACH_LS_WEEK_THREAD_META_KEY,
+        COACH_LS_WEEK_THREAD_MSGS_KEY,
+        COACH_MISTAKE_META_KEY,
+        COACH_PLUGIN_ID,
+        COACH_WEEK_THREAD_META_KEY,
+        COACH_WEEK_THREAD_PREFIX,
+        SYNC_CONFIG_FALLBACK_STORAGE_KEY,
+        SYNC_DIRTY_FALLBACK_STORAGE_KEY,
+        SYNC_KNOWN_FALLBACK_STORAGE_KEY,
+        SYNC_TOMBSTONES_FALLBACK_STORAGE_KEY,
+        SYNC_UPLOADED_ASSETS_FALLBACK_STORAGE_KEY
+      } = await import('../src/lib/sync/syncStorage.ts');
+      const { loadActiveExamLocksSync } = await import('../src/lib/coach/examLockGuard.ts');
+
+      store.set(
+        COACH_LS_JOURNALS_KEY,
+        JSON.stringify({ '2026-12-29': { date: '2026-12-29', marker: 'newer_stale' } })
+      );
+      store.set(
+        COACH_LS_MIRROR_BY_STATE_KEY.exam_locks_v1,
+        JSON.stringify([{ id: 'lock-stale', targetType: 'keyword', targetId: 'STALE', label: 'stale', locked: true, updatedAt: '' }])
+      );
+      store.set(
+        SYNC_CONFIG_FALLBACK_STORAGE_KEY,
+        JSON.stringify({ enabled: true, vaultId: 'v1', deviceId: 'dev_1', lastPulledSeq: 42, lastSyncedAt: '2026-12-28T00:00:00Z', syncAssetsMode: 'on_demand', updatedAt: '2026-12-28T00:00:00Z' })
+      );
+      store.set(SYNC_DIRTY_FALLBACK_STORAGE_KEY, JSON.stringify([{ domain: 'session', recordId: 's1' }]));
+      store.set(SYNC_KNOWN_FALLBACK_STORAGE_KEY, JSON.stringify({ 'session:s1': { updatedAt: 'x', fingerprint: 'y' } }));
+      store.set(SYNC_TOMBSTONES_FALLBACK_STORAGE_KEY, JSON.stringify({ 'session:s2': '2026-12-28T00:00:00Z' }));
+      store.set(SYNC_UPLOADED_ASSETS_FALLBACK_STORAGE_KEY, JSON.stringify(['a1']));
+
+      syncBackupMirrorsToLocalStorage([
+        {
+          pluginId: COACH_PLUGIN_ID,
+          key: 'exam_locks_v1',
+          value: [{ id: 'lock-restored', targetType: 'keyword', targetId: 'RESTORED', label: 'restored', locked: true, updatedAt: '2026-12-26T00:00:00Z' }],
+          updatedAt: '2026-12-26T00:00:00Z'
+        },
+        {
+          pluginId: COACH_PLUGIN_ID,
+          key: `${COACH_JOURNAL_KEY_PREFIX}2026-12-26`,
+          value: { date: '2026-12-26', marker: 'old_restored' },
+          updatedAt: '2026-12-26T00:00:00Z'
+        },
+        {
+          pluginId: COACH_PLUGIN_ID,
+          key: COACH_MISTAKE_META_KEY,
+          value: { mk1: { mistakeId: 'mk1', code: 'E001' } },
+          updatedAt: '2026-12-26T00:00:00Z'
+        },
+        {
+          pluginId: COACH_PLUGIN_ID,
+          key: COACH_WEEK_THREAD_META_KEY,
+          value: { weekCode: 'W52', archived: false },
+          updatedAt: '2026-12-26T00:00:00Z'
+        },
+        {
+          pluginId: COACH_PLUGIN_ID,
+          key: `${COACH_WEEK_THREAD_PREFIX}W52`,
+          value: [{ id: 'wm1', role: 'user', text: 'hi' }],
+          updatedAt: '2026-12-26T00:00:00Z'
+        },
+        {
+          pluginId: COACH_PLUGIN_ID,
+          key: COACH_ARCHIVED_THREADS_KEY,
+          value: [{ meta: { weekCode: 'W51', archived: true }, messages: [] }],
+          updatedAt: '2026-12-26T00:00:00Z'
+        }
+      ]);
+
+      assert.equal(store.get(COACH_LS_JOURNALS_KEY)?.includes('newer_stale'), false);
+      assert.ok(store.get(COACH_LS_JOURNALS_KEY)?.includes('old_restored'));
+      const activeLocks = loadActiveExamLocksSync('2026-12-28');
+      assert.deepEqual(activeLocks.map((l) => l.id), ['lock-restored']);
+      assert.ok(store.get(COACH_LS_MISTAKE_META_KEY)?.includes('E001'));
+      assert.ok(store.get(COACH_LS_WEEK_THREAD_META_KEY)?.includes('W52'));
+      assert.ok(store.get(COACH_LS_WEEK_THREAD_MSGS_KEY)?.includes('wm1'));
+      assert.ok(store.get(COACH_LS_ARCHIVED_THREADS_KEY)?.includes('W51'));
+
+      assert.equal(store.has(SYNC_DIRTY_FALLBACK_STORAGE_KEY), false);
+      assert.equal(store.has(SYNC_KNOWN_FALLBACK_STORAGE_KEY), false);
+      assert.equal(store.has(SYNC_TOMBSTONES_FALLBACK_STORAGE_KEY), false);
+      assert.equal(store.has(SYNC_UPLOADED_ASSETS_FALLBACK_STORAGE_KEY), false);
+      const resetSyncCfg = JSON.parse(store.get(SYNC_CONFIG_FALLBACK_STORAGE_KEY) || '{}') as { lastPulledSeq?: number; enabled?: boolean };
+      assert.equal(resetSyncCfg.enabled, true);
+      assert.equal(resetSyncCfg.lastPulledSeq, 0);
+
+      // Restoring an empty pluginData backup must clear all 10 coach localStorage mirrors
+      syncBackupMirrorsToLocalStorage([]);
+      for (const lsKey of [
+        ...Object.values(COACH_LS_MIRROR_BY_STATE_KEY),
+        COACH_LS_MISTAKE_META_KEY,
+        COACH_LS_JOURNALS_KEY,
+        COACH_LS_WEEK_THREAD_META_KEY,
+        COACH_LS_WEEK_THREAD_MSGS_KEY,
+        COACH_LS_ARCHIVED_THREADS_KEY
+      ]) {
+        assert.equal(store.has(lsKey), false, `expected stale mirror cleared: ${lsKey}`);
+      }
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
       resetDexieReadyForReload();

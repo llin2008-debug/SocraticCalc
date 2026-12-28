@@ -15,9 +15,12 @@ import type {
   CoachWeekPlan,
   MistakeCoachMeta
 } from '../../types/coach';
-import type { ExamDocument } from '../../types/rag';
 import { computeDaysUntilDeadline } from '../db/studyPlanRepo';
 import { COACH_ANSWER_SEPARATOR } from './boxScheduler';
+import {
+  filterMistakeCoachMetasWithExamLocks,
+  getActiveExamLocks
+} from './examLockGuard';
 
 const WEAKNESS_STATUS_LABELS: Record<CoachWeaknessStatus, string> = {
   passed: '✅ 已通',
@@ -25,62 +28,6 @@ const WEAKNESS_STATUS_LABELS: Record<CoachWeaknessStatus, string> = {
   blocked: '❌ 未通',
   untested: '⬜ 待验证'
 };
-
-/**
- * 判断某条禁读锁在 referenceDate 下是否仍然生效
- */
-export function isExamLockActive(
-  lock: CoachExamLockEntry,
-  referenceDate: string
-): boolean {
-  if (!lock.locked) return false;
-  if (lock.unlockAfterDate && referenceDate > lock.unlockAfterDate) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * 物理过滤被考前锁定的 RAG 真题文档（支持按 docId 精确锁或标题/文件名关键词锁）
- */
-export function filterUnlockedRagDocs<
-  T extends Pick<ExamDocument, 'id' | 'title' | 'fileName'>
->(
-  docs: ReadonlyArray<T>,
-  locks: ReadonlyArray<CoachExamLockEntry>,
-  referenceDate: string
-): { unlocked: T[]; blockedIds: string[] } {
-  const activeLocks = locks.filter((l) => isExamLockActive(l, referenceDate));
-  if (activeLocks.length === 0) {
-    return { unlocked: [...docs], blockedIds: [] };
-  }
-
-  const lockedDocIds = new Set(
-    activeLocks
-      .filter((l) => l.targetType === 'rag_doc')
-      .map((l) => l.targetId.trim())
-  );
-  const lockedKeywords = activeLocks
-    .filter((l) => l.targetType === 'keyword')
-    .map((l) => l.targetId.trim().toLowerCase())
-    .filter(Boolean);
-
-  const unlocked: T[] = [];
-  const blockedIds: string[] = [];
-
-  for (const doc of docs) {
-    const hay = `${doc.title} ${doc.fileName}`.toLowerCase();
-    const blockedById = lockedDocIds.has(doc.id);
-    const blockedByKw = lockedKeywords.some((kw) => hay.includes(kw));
-    if (blockedById || blockedByKw) {
-      blockedIds.push(doc.id);
-    } else {
-      unlocked.push(doc);
-    }
-  }
-
-  return { unlocked, blockedIds };
-}
 
 function formatExamCountdownLine(
   exams: ReadonlyArray<CoachExamEntry>,
@@ -179,6 +126,8 @@ function formatActualSummary(journal?: CoachJournalRecord | null): string {
 }
 
 export interface BuildCoachContextParams {
+  /** 今日日期 YYYY-MM-DD（用于禁读锁生效判定，缺省时回退 targetDate 以兼容纯单测） */
+  todayKey?: string;
   /** 次日计划目标日期 YYYY-MM-DD */
   targetDate: string;
   /** 当日（昨日）已填实际的 Journal */
@@ -201,6 +150,7 @@ export interface BuildCoachContextParams {
  */
 export function buildCoachContextPrompt(params: BuildCoachContextParams): string {
   const {
+    todayKey,
     targetDate,
     todayJournal,
     tomorrowJournal,
@@ -212,6 +162,9 @@ export function buildCoachContextPrompt(params: BuildCoachContextParams): string
     highPressureMode = false,
     recentMistakeLimit = 20
   } = params;
+
+  const lockReferenceDate = todayKey ?? targetDate;
+  const activeLocks = getActiveExamLocks(examLocks, lockReferenceDate);
 
   const goalsBlock =
     state.goals.length > 0
@@ -239,7 +192,11 @@ export function buildCoachContextPrompt(params: BuildCoachContextParams): string
           .join('\n')
       : '| 暂无弱点记录 | — | — |';
 
-  const sortedErrors = [...mistakeMetas]
+  const { unlocked: unlockedErrors } = filterMistakeCoachMetasWithExamLocks(
+    mistakeMetas,
+    activeLocks
+  );
+  const sortedErrors = [...unlockedErrors]
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, recentMistakeLimit);
 
@@ -257,7 +214,6 @@ export function buildCoachContextPrompt(params: BuildCoachContextParams): string
           .join('\n')
       : '（错题本为空）';
 
-  const activeLocks = examLocks.filter((l) => isExamLockActive(l, targetDate));
   const lockWarningBlock =
     activeLocks.length > 0
       ? activeLocks
