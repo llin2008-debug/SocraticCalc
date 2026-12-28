@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, ChevronDown, Download, RotateCw } from 'lucide-react';
-import { isChunkLoadError } from '../../lib/pwa/preloadGuard';
+import { isChunkLoadError, reloadWithLatestServiceWorker } from '../../lib/pwa/preloadGuard';
 import { sanitizeErrorText } from '../../services/llm';
 import { BrandLogo } from '../BrandLogo';
 
@@ -54,7 +54,7 @@ export class AppErrorBoundary extends React.Component<
   }
 
   private handleReload = (): void => {
-    window.location.reload();
+    void reloadWithLatestServiceWorker();
   };
 
   private handleExportBackup = async (): Promise<void> => {

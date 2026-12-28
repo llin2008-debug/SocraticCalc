@@ -63,6 +63,44 @@ export function classifyChunkBoundaryError(
   };
 }
 
+/**
+ * 强力刷新到最新部署版本：
+ * - 在 VitePWA registerType:'prompt' 下，普通 window.location.reload() 不会激活 waiting Service Worker，
+ *   导致页面反复加载旧 index.html 并请求已 404 的旧 chunk。
+ * - 先主动触发 SW update()，若存在 waiting SW 则发送 SKIP_WAITING 并等待 controllerchange 后重载；
+ *   若无 SW 或超时则降级执行 window.location.reload()。
+ */
+export async function reloadWithLatestServiceWorker(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        await reg.update().catch(() => {});
+        const waiting = reg.waiting;
+        if (waiting) {
+          await new Promise<void>((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              resolve();
+            };
+            navigator.serviceWorker.addEventListener('controllerchange', finish, {
+              once: true
+            });
+            window.setTimeout(finish, 1200);
+            waiting.postMessage({ type: 'SKIP_WAITING' });
+          });
+        }
+      }
+    }
+  } catch {
+    // 忽略 SW 访问异常，直接降级刷新
+  }
+  window.location.reload();
+}
+
 let installed = false;
 
 export function installVitePreloadErrorGuard(): void {
@@ -92,7 +130,7 @@ export function installVitePreloadErrorGuard(): void {
       if (!Number.isFinite(last) || now - last > RELOAD_COOLDOWN_MS) {
         window.sessionStorage.setItem(RELOAD_COOLDOWN_KEY, String(now));
         event.preventDefault();
-        window.location.reload();
+        void reloadWithLatestServiceWorker();
       }
     } catch {
       // sessionStorage 不可用时交回 ErrorBoundary 呈现友好重试界面

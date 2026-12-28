@@ -2,6 +2,7 @@ import React from 'react';
 import { Home, RotateCw, WifiOff } from 'lucide-react';
 import {
   classifyChunkBoundaryError,
+  reloadWithLatestServiceWorker,
   type ChunkBoundaryErrorKind
 } from '../../lib/pwa/preloadGuard';
 
@@ -65,7 +66,7 @@ export class ChunkErrorBoundary extends React.Component<
       (this.state.errorKind === 'stale-chunk' ||
         (this.state.errorKind === 'offline' && isOnlineNow))
     ) {
-      window.location.reload();
+      void reloadWithLatestServiceWorker();
       return;
     }
     this.setState({
