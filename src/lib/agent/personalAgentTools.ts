@@ -2045,7 +2045,6 @@ export async function executePersonalAgentTool(
           toolMessageContent: JSON.stringify({
             total: saved.length,
             blockedByExamLockCount: blockedCount,
-            demoFallbackAvailable: saved.length === 0 && bridge.getPageContext().demoMode,
             guides: saved.map((g) => ({
               id: g.id,
               title: g.payload.title,
@@ -2067,7 +2066,7 @@ export async function executePersonalAgentTool(
             summary:
               saved.length > 0
                 ? `本地已保存 ${saved.length} 份可用复习学案`
-                : '本地暂无可用历史学案（可先生成一份或读取演示预览学案）',
+                : '本地暂无可用历史学案（可前往学案工坊生成）',
             navigateTo: { tab: 'notebook', label: '前往学案工坊' }
           }
         };
@@ -2079,15 +2078,9 @@ export async function executePersonalAgentTool(
             ? args.guideId.trim()
             : undefined;
         const found = await getSavedStudyGuide(requestedId);
-        let payload: StudyGuidePayload | null = found?.payload ?? null;
-        let guideId = found?.id ?? 'demo_preview';
-        let source: 'saved' | 'demo_preview' = 'saved';
-
-        if (!payload && !requestedId && bridge.getPageContext().demoMode) {
-          const { buildDemoStudyGuide } = await import('../../services/studyGuide');
-          payload = buildDemoStudyGuide(unlockedMistakes, 'standard');
-          source = 'demo_preview';
-        }
+        const payload: StudyGuidePayload | null = found?.payload ?? null;
+        const guideId = found?.id ?? '';
+        const source = 'saved' as const;
 
         if (!payload) {
           throw new Error(
@@ -2153,11 +2146,7 @@ export async function executePersonalAgentTool(
             ? args.guideId.trim()
             : undefined;
         const found = await getSavedStudyGuide(requestedId);
-        let payload: StudyGuidePayload | null = found?.payload ?? null;
-        if (!payload && !requestedId && bridge.getPageContext().demoMode) {
-          const { buildDemoStudyGuide } = await import('../../services/studyGuide');
-          payload = buildDemoStudyGuide(mistakes, 'standard');
-        }
+        const payload: StudyGuidePayload | null = found?.payload ?? null;
         if (!payload) {
           throw new Error(
             requestedId
@@ -3244,10 +3233,7 @@ export async function executePersonalAgentTool(
         if (matched.length === 0) {
           throw new Error('未匹配到指定文档 ID，请先调用 list 核对');
         }
-        const deletable = matched.filter((d) => !d.isPreset);
-        if (deletable.length === 0) {
-          throw new Error('内置预置真题样卷不支持删除（可通过 toggle_enabled 停用）。');
-        }
+        const deletable = matched;
         const docIds = deletable.map((d) => d.id);
         const docTitles = deletable.map((d) => d.title);
         const summary = `待确认删除 ${deletable.length} 篇知识库文档：${docTitles.slice(0, 2).join('、')}${deletable.length > 2 ? '…' : ''}`;
@@ -3619,12 +3605,7 @@ export async function executePersonalAgentTool(
             ? args.guideId.trim()
             : undefined;
         const found = await getSavedStudyGuide(requestedId);
-        let payload: StudyGuidePayload | null = found?.payload ?? null;
-        if (!payload && !requestedId && bridge.getPageContext().demoMode) {
-          const mistakes = await loadMistakesWithSync();
-          const { buildDemoStudyGuide } = await import('../../services/studyGuide');
-          payload = buildDemoStudyGuide(mistakes, 'standard');
-        }
+        const payload: StudyGuidePayload | null = found?.payload ?? null;
         if (!payload) {
           throw new Error(
             requestedId

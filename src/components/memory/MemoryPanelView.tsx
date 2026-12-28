@@ -12,7 +12,6 @@ import {
 import {
   createMemory,
   deleteMemory,
-  ensureDemoMemories,
   listMemories,
   toggleMemoryEnabled,
   updateMemory
@@ -27,7 +26,6 @@ import { MathMarkdown } from '../common/MathMarkdown';
 import { SubjectBadgePicker } from '../common/SubjectBadgePicker';
 
 export interface MemoryPanelViewProps {
-  demoMode: boolean;
   quotaTier: QuotaTier;
   memoryInjectionEnabled: boolean;
   subjects?: ReadonlyArray<SubjectDefinition>;
@@ -82,7 +80,6 @@ function formatMemoryTimestamp(iso: string): {
 }
 
 export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
-  demoMode,
   quotaTier,
   memoryInjectionEnabled,
   subjects: subjectsProp,
@@ -121,15 +118,12 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      if (demoMode && storageRevision === 0) {
-        await ensureDemoMemories(true);
-      }
       const loaded = await listMemories();
       setMemories(loaded);
     } finally {
       setLoading(false);
     }
-  }, [demoMode, storageRevision]);
+  }, [storageRevision]);
 
   useEffect(() => {
     void reload();

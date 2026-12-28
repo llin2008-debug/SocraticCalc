@@ -38,6 +38,7 @@ import {
   sanitizeSettingsForBackup,
   type SanitizedBackupSettings
 } from '../db/backup';
+import { isLegacyDemoRecord } from '../db/legacyDemoCleanup';
 import {
   db,
   type DeclarativePluginRecord,
@@ -1467,10 +1468,7 @@ function applyProfileRecord(
           currentSettings.modelConfig.baseUrl,
         model:
           remoteSettings.modelConfig?.model ?? currentSettings.modelConfig.model,
-        demoMode:
-          typeof remoteSettings.modelConfig?.demoMode === 'boolean'
-            ? remoteSettings.modelConfig.demoMode
-            : currentSettings.modelConfig.demoMode
+        demoMode: false
       },
       toneConfig: remoteSettings.toneConfig ?? currentSettings.toneConfig,
       enableRag:
@@ -1520,6 +1518,17 @@ export async function applyRemoteSyncRecord(
     tombstones,
     preferRemoteIfFreshLocal = false
   } = params;
+
+  // 忽略历史旧设备推来的精确内置预置/演示 ID，防止旧端把已淘汰的预置项重新拉回
+  if (isLegacyDemoRecord(domain, recordId)) {
+    return {
+      changedLocal: false,
+      needsPushBack: false,
+      resultingUpdatedAt: updatedAt,
+      resultingDeleted: true
+    };
+  }
+
   const ready = await ensureDexieReady();
   const useDexie = ready.ok && !ready.fallbackToLocalStorage;
   const compKey = syncCompositeKey(domain, recordId);

@@ -3,7 +3,6 @@ import katex from 'katex';
 import {
   AlertCircle,
   ArrowDown,
-  BookOpen,
   Brain,
   Check,
   CheckCircle2,
@@ -47,15 +46,10 @@ import {
   TUTOR_GUIDANCE_MODE_OPTIONS,
   type TutorGuidanceMode
 } from '../../lib/prompts/tutorModeStorage';
-import {
-  clearCompactionCache,
-  compactConversationHistory
-} from '../../lib/agent/contextCompactor';
+import { clearCompactionCache } from '../../lib/agent/contextCompactor';
 import { appendQuickDailyTodo } from '../../lib/db/studyPlanRepo';
-import {
-  AGENT_TOOL_DEFINITIONS,
-  executeToolUndo
-} from '../../lib/agent/toolRegistry';
+import { executeToolUndo } from '../../lib/agent/toolRegistry';
+import { isModelConfigReady } from '../settings/settingsStorage';
 import {
   BUILTIN_GEM_IDS,
   importDeclarativePluginJson,
@@ -143,12 +137,6 @@ import {
   type StoredRagCitation,
   type StoredVariantQuizState
 } from './chatStorage';
-import {
-  WELCOME_AGENT_DEMOS,
-  WELCOME_SAMPLE_PROBLEMS,
-  type WelcomeAgentDemoItem,
-  type WelcomeSampleProblem
-} from './demoWelcomeData';
 import { ImageLightbox } from './ImageLightbox';
 import { PostSolveReviewCard } from './PostSolveReviewCard';
 import { FlashcardCreateModal } from '../plugins/FlashcardCreateModal';
@@ -179,7 +167,7 @@ const LazyCanvasSplitPane = React.lazy(() =>
 );
 
 interface SlashCommandItem {
-  id: 'create' | 'taylor' | 'canvas' | 'mistakes' | 'search';
+  id: 'create' | 'canvas' | 'mistakes' | 'search';
   command: string;
   label: string;
   description: string;
@@ -193,22 +181,16 @@ const SLASH_COMMANDS: ReadonlyArray<SlashCommandItem> = [
     description: '跳转到「创造工坊」开始定制专属学习工具'
   },
   {
-    id: 'taylor',
-    command: '/taylor',
-    label: '泰勒展开逐阶逼近 Canvas（高数）',
-    description: '可视化 sin x、eˣ 与 ln(1+x) 逐阶逼近、截断误差与收敛边界'
-  },
-  {
     id: 'canvas',
     command: '/canvas',
-    label: '打开分屏数学 Canvas 演示（线代）',
-    description: '演示「正交变换法 vs 配方法」几何变形对比'
+    label: '定制分屏数学 Canvas',
+    description: '填入草稿，按你的数学主题生成交互式可视化画布'
   },
   {
     id: 'mistakes',
     command: '/mistakes',
     label: '联动错题本与抽认卡复盘',
-    description: '让助教查阅本地错题并生成复习卡片与长期记忆'
+    description: '填入草稿，让助教查阅本地错题并整理复习卡片'
   },
   {
     id: 'search',
@@ -1514,7 +1496,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [inputText]);
 
-  const demoMode = settings.modelConfig.demoMode;
+  const modelReady = isModelConfigReady(settings.modelConfig);
   const isSendingAny = sendingSessionId !== null;
   const isActiveSessionSending = Boolean(
     activeSession && sendingSessionId === activeSession.id
@@ -1588,7 +1570,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       namingCtx: Stage2TitleNamingContext,
       assistantReplyText: string
     ) => {
-      if (settings.modelConfig.demoMode) return;
       const ctrl = new AbortController();
       titleNamingControllersRef.current.add(ctrl);
       try {
@@ -1650,7 +1631,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       subject: SubjectType,
       historySnapshot: StoredChatMessage[],
       existingRagContext?: StoredRagCitation[],
-      forceAgentDemo?: boolean,
       stage2NamingCtx?: Stage2TitleNamingContext
     ) => {
       if (requestAbortRef.current) {
@@ -1692,7 +1672,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         sessionId: targetSessionId,
         rawText: '',
         gemName: activeGem?.name,
-        isDemo: settings.modelConfig.demoMode,
+        isDemo: false,
         ragCitations: activeCitations.length > 0 ? activeCitations : undefined,
         relatedExamTitle: ragOutcome.relatedExamTitle
       };
@@ -1738,139 +1718,73 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           return `【${item.docTitle} · ${item.chunkTitle}】${tagLabel}核心思路：${item.hintSummary}`;
         });
 
-        let rawContent = '';
-        let finalReasoning = '';
-        let isDemoReply = false;
-        let finalToolTrace: AgentToolTraceEntry[] = [];
         const latestUserMsg = [...historySnapshot]
           .reverse()
           .find((m) => m.role === 'user');
-        const latestUserText = latestUserMsg?.text ?? '';
         const isUnlockFullSolutionTurn =
           latestUserMsg?.actionType === 'UNLOCK_FULL_SOLUTION';
 
-        if (settings.modelConfig.demoMode) {
-          const demoCompaction = await compactConversationHistory({
-            sessionId: targetSessionId,
-            messages: historySnapshot,
-            quotaTier: searchConfig.quotaTier,
-            modelConfig: settings.modelConfig,
-            tools: searchConfig.agentToolsEnabled
-              ? AGENT_TOOL_DEFINITIONS
-              : undefined,
-            signal: controller.signal
-          });
-          if (demoCompaction.compacted) {
+        const targetSessionObj = sessions.find((s) => s.id === targetSessionId);
+        const agentRes = await runAgentTurn({
+          sessionId: targetSessionId,
+          sessionTitle: targetSessionObj?.title || SUBJECT_LABELS[subject].defaultTitle,
+          subject,
+          historySnapshot,
+          settings,
+          searchConfig,
+          activeGem: activeGem
+            ? {
+                id: activeGem.id,
+                name: activeGem.name,
+                strategyPrompt: activeGem.config.strategyPrompt
+              }
+            : undefined,
+          sessionKind: targetSessionObj?.sessionKind,
+          boundRagDocIds: activeGem?.config.boundRagDocIds,
+          ragHints,
+          memoryInjectionEnabled,
+          flashcardEnabled,
+          tutorMode,
+          signal: controller.signal,
+          onDelta: handleStreamDelta,
+          onReasoningDelta: handleReasoningDelta,
+          onTraceUpdate: handleTraceUpdate,
+          onCompacted: (info) => {
             setCompactedNotice({
               sessionId: targetSessionId,
-              coveredCount: demoCompaction.coveredCount
-            });
-          } else {
-            setCompactedNotice((prev) =>
-              prev?.sessionId === targetSessionId ? null : prev
-            );
-          }
-
-          const demoMod = await import('./demoScript');
-          const matchedScenario =
-            searchConfig.agentToolsEnabled || forceAgentDemo
-              ? demoMod.matchDemoAgentScenario(latestUserText)
-              : null;
-          if (matchedScenario) {
-            const targetSessionObj = sessions.find((s) => s.id === targetSessionId);
-            const demoAgentRes = await demoMod.runDemoAgentTurn({
-              scenario: matchedScenario,
-              sessionId: targetSessionId,
-              sessionTitle: targetSessionObj?.title || SUBJECT_LABELS[subject].defaultTitle,
-              subject,
-              enableRag: settings.enableRag,
-              flashcardEnabled,
-              searchConfig,
-              historyMessages: historySnapshot,
-              signal: controller.signal,
-              onTraceUpdate: handleTraceUpdate,
-              onDelta: handleStreamDelta
-            });
-            rawContent = demoAgentRes.content;
-            finalToolTrace = demoAgentRes.toolTrace;
-            onStorageMutated?.();
-          } else {
-            rawContent = await demoMod.generateDemoSocraticReply({
-              subject,
-              toneConfig: settings.toneConfig,
-              activeGemId: activeGem?.id,
-              activeGemName: activeGem?.name,
-              messages: demoCompaction.keptMessages,
-              ragCitations: activeCitations,
-              signal: controller.signal,
-              onDelta: handleStreamDelta
+              coveredCount: info.coveredCount
             });
           }
-          isDemoReply = true;
-        } else {
-          const targetSessionObj = sessions.find((s) => s.id === targetSessionId);
-          const agentRes = await runAgentTurn({
-            sessionId: targetSessionId,
-            sessionTitle: targetSessionObj?.title || SUBJECT_LABELS[subject].defaultTitle,
-            subject,
-            historySnapshot,
-            settings,
-            searchConfig,
-            activeGem: activeGem
-              ? {
-                  id: activeGem.id,
-                  name: activeGem.name,
-                  strategyPrompt: activeGem.config.strategyPrompt
-                }
-              : undefined,
-            sessionKind: targetSessionObj?.sessionKind,
-            boundRagDocIds: activeGem?.config.boundRagDocIds,
-            ragHints,
-            memoryInjectionEnabled,
-            flashcardEnabled,
-            tutorMode,
-            signal: controller.signal,
-            onDelta: handleStreamDelta,
-            onReasoningDelta: handleReasoningDelta,
-            onTraceUpdate: handleTraceUpdate,
-            onCompacted: (info) => {
-              setCompactedNotice({
-                sessionId: targetSessionId,
-                coveredCount: info.coveredCount
-              });
-            }
-          });
+        });
 
-          if (!agentRes.compacted) {
-            setCompactedNotice((prev) =>
-              prev?.sessionId === targetSessionId ? null : prev
-            );
-          }
+        if (!agentRes.compacted) {
+          setCompactedNotice((prev) =>
+            prev?.sessionId === targetSessionId ? null : prev
+          );
+        }
 
-          if (!agentRes.content.trim()) {
-            throw new LlmServiceError(
-              'INVALID_RESPONSE',
-              '模型返回了空内容，请点击重试或检查模型配置。'
-            );
-          }
+        if (!agentRes.content.trim()) {
+          throw new LlmServiceError(
+            'INVALID_RESPONSE',
+            '模型返回了空内容，请点击重试或检查模型配置。'
+          );
+        }
 
-          rawContent = agentRes.content;
-          finalReasoning =
-            agentRes.reasoning ??
-            (streamingDraftRef.current?.id === draftId
-              ? streamingDraftRef.current.reasoningText ?? ''
-              : '');
-          finalToolTrace = agentRes.toolTrace;
-          isDemoReply = Boolean(agentRes.isDemo);
-          if (agentRes.toolsDegraded) {
-            showToast(
-              '当前模型接口不支持 Tool Calling，已自动降级为纯对话模式。',
-              'amber'
-            );
-          }
-          if (finalToolTrace.length > 0) {
-            onStorageMutated?.();
-          }
+        const rawContent = agentRes.content;
+        const finalReasoning =
+          agentRes.reasoning ??
+          (streamingDraftRef.current?.id === draftId
+            ? streamingDraftRef.current.reasoningText ?? ''
+            : '');
+        const finalToolTrace = agentRes.toolTrace;
+        if (agentRes.toolsDegraded) {
+          showToast(
+            '当前模型接口不支持 Tool Calling，已自动降级为纯对话模式。',
+            'amber'
+          );
+        }
+        if (finalToolTrace.length > 0) {
+          onStorageMutated?.();
         }
 
         const draftSnapshot =
@@ -1898,7 +1812,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           gemName: activeGem?.name || undefined,
           readyForQuiz: stripped.readyForQuiz ? true : undefined,
           fullSolutionUnlocked: isUnlockFullSolutionTurn ? true : undefined,
-          isDemo: isDemoReply ? true : undefined,
           ragCitations:
             activeCitations.length > 0 ? activeCitations : undefined,
           toolTrace: finalToolTrace.length > 0 ? finalToolTrace : undefined,
@@ -1924,12 +1837,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           )
         );
 
-        if (
-          stage2NamingCtx &&
-          !settings.modelConfig.demoMode &&
-          !isDemoReply &&
-          stripped.cleanContent.trim().length > 0
-        ) {
+        if (stage2NamingCtx && stripped.cleanContent.trim().length > 0) {
           void requestStage2SessionTitle(
             targetSessionId,
             stage2NamingCtx,
@@ -2293,7 +2201,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         sessionId: targetSessionId,
         rawText: '',
         gemName: activeGem?.name,
-        isDemo: settings.modelConfig.demoMode,
+        isDemo: false,
         isRemedial: true
       };
       streamingDraftRef.current = initialDraft;
@@ -2310,46 +2218,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       };
 
       try {
-        let remedialText = '';
-        let isDemoReply = false;
-
-        if (settings.modelConfig.demoMode) {
-          const { generateDemoRemedialReply } = await import('./demoScript');
-          remedialText = await generateDemoRemedialReply({
-            subject,
-            toneConfig: settings.toneConfig,
-            quiz,
-            selectedOption,
+        const remedialMessages = buildRemedialPrompt(
+          quiz,
+          selectedOption,
+          settings.toneConfig
+        );
+        const response = await sendChatCompletionStream(
+          settings.modelConfig,
+          remedialMessages,
+          {
+            temperature: 0.4,
             signal: controller.signal,
             onDelta: handleStreamDelta
-          });
-          isDemoReply = true;
-        } else {
-          const remedialMessages = buildRemedialPrompt(
-            quiz,
-            selectedOption,
-            settings.toneConfig
-          );
-          const response = await sendChatCompletionStream(
-            settings.modelConfig,
-            remedialMessages,
-            {
-              temperature: 0.4,
-              signal: controller.signal,
-              onDelta: handleStreamDelta
-            }
-          );
-
-          if (!response.content.trim()) {
-            throw new LlmServiceError(
-              'INVALID_RESPONSE',
-              '定向纠偏返回内容为空，请点击重试。'
-            );
           }
+        );
 
-          remedialText = stripReadyForQuizTag(response.content).cleanContent;
-          isDemoReply = Boolean(response.isDemo);
+        if (!response.content.trim()) {
+          throw new LlmServiceError(
+            'INVALID_RESPONSE',
+            '定向纠偏返回内容为空，请点击重试。'
+          );
         }
+
+        const remedialText = stripReadyForQuizTag(response.content).cleanContent;
 
         const draftSnapshot =
           streamingDraftRef.current?.id === draftId
@@ -2373,7 +2264,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           text: remedialText,
           gemName: activeGem?.name || undefined,
           isRemedial: true,
-          isDemo: isDemoReply ? true : undefined,
           createdAt: new Date().toISOString()
         };
 
@@ -2511,61 +2401,48 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setErrorState((prev) => (prev?.sessionId === targetSession.id ? null : prev));
 
     try {
-      let quiz: VariantQuiz;
-      let isDemoQuiz = false;
-
-      if (settings.modelConfig.demoMode) {
-        const { generateDemoVariantQuiz } = await import('./demoScript');
-        quiz = await generateDemoVariantQuiz({
-          subject: targetSession.subject,
-          messages: targetSession.messages,
+      const summary = summarizeConversationForQuiz(
+        targetSession.messages,
+        targetSession.title
+      );
+      const promptMessages = buildVariantQuizPrompt(
+        targetSession.subject,
+        summary
+      );
+      const response = await sendChatCompletion(
+        settings.modelConfig,
+        promptMessages,
+        {
+          temperature: 0.4,
           signal: controller.signal
-        });
-        isDemoQuiz = true;
-      } else {
-        const summary = summarizeConversationForQuiz(
-          targetSession.messages,
-          targetSession.title
-        );
-        const promptMessages = buildVariantQuizPrompt(
-          targetSession.subject,
-          summary
-        );
-        const response = await sendChatCompletion(
-          settings.modelConfig,
-          promptMessages,
-          {
-            temperature: 0.4,
-            signal: controller.signal
-          }
-        );
-
-        const parsed = parseVariantQuizJson(response.content);
-        if (!parsed.ok) {
-          if (controller.signal.aborted) return;
-          const errNow = new Date().toISOString();
-          setSessions((prev) =>
-            prev.map((session) =>
-              session.id === targetSession.id
-                ? {
-                    ...session,
-                    quizState: {
-                      status: 'error',
-                      anchorMessageId,
-                      errorMessage: parsed.error,
-                      updatedAt: errNow
-                    },
-                    updatedAt: errNow
-                  }
-                : session
-            )
-          );
-          return;
         }
+      );
 
-        quiz = parsed.data;
-        isDemoQuiz = Boolean(response.isDemo);
+      const parsed = parseVariantQuizJson(response.content);
+      if (!parsed.ok) {
+        if (controller.signal.aborted) return;
+        const errNow = new Date().toISOString();
+        setSessions((prev) =>
+          prev.map((session) =>
+            session.id === targetSession.id
+              ? {
+                  ...session,
+                  quizState: {
+                    status: 'error',
+                    anchorMessageId,
+                    errorMessage: parsed.error,
+                    updatedAt: errNow
+                  },
+                  updatedAt: errNow
+                }
+              : session
+          )
+        );
+        return;
       }
+
+      const quiz: VariantQuiz = parsed.data;
+      const isDemoQuiz = false;
 
       if (controller.signal.aborted) {
         return;
@@ -3018,27 +2895,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           : `${SUBJECT_LABELS[targetSession.subject].short}截图题引导`
       : targetSession.title;
 
-    let autoClassified =
+    const autoClassified =
       targetSession.messages.length === 0 &&
       targetSession.subjectId === UNCLASSIFIED_SUBJECT_ID &&
       trimmedText &&
       targetSession.sessionKind !== 'creator'
         ? classifySubjectStrongMatch(trimmedText, subjects)
         : null;
-    if (
-      targetSession.messages.length === 0 &&
-      targetSession.subjectId === UNCLASSIFIED_SUBJECT_ID &&
-      !autoClassified &&
-      demoMode &&
-      trimmedText &&
-      targetSession.sessionKind !== 'creator'
-    ) {
-      if (trimmedText.includes('泰勒展开') && trimmedText.includes('Canvas')) {
-        autoClassified = { subject: 'calculus', subjectId: 'calculus' };
-      } else if (trimmedText.includes('正交变换法') && trimmedText.includes('配方法')) {
-        autoClassified = { subject: 'linalg', subjectId: 'linalg' };
-      }
-    }
     const effectiveSubject = autoClassified?.subject ?? targetSession.subject;
     const effectiveSubjectId =
       autoClassified?.subjectId ?? targetSession.subjectId ?? effectiveSubject;
@@ -3070,7 +2933,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       effectiveSubject,
       nextMessages,
       targetSession.ragContext,
-      undefined,
       shouldAutoName
         ? {
             stage1Title: nextTitle,
@@ -3208,26 +3070,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         sessionId: targetSession.id,
         rawText: baseText,
         reasoningText: baseReasoning || undefined,
-        isDemo: settings.modelConfig.demoMode,
+        isDemo: false,
         continuingMessageId: targetMsg.id
       };
       streamingDraftRef.current = initialDraft;
       setStreamingDraft(initialDraft);
 
       try {
-        if (settings.modelConfig.demoMode) {
-          const demoCont = '\n\n（续写完成）请先核对换元后的新积分形式，并检查定义域边界与积分常数 $+C$。';
-          latestAppended = demoCont;
-          const stripped = stripReadyForQuizTag(`${baseText}${demoCont}`);
-          applyPatch({
-            text: stripped.cleanContent,
-            stopped: undefined,
-            interrupted: undefined,
-            interruptedMessage: undefined
-          });
-          return;
-        }
-
         const continuationPrompt: StoredChatMessage = {
           id: `cont_${Date.now()}`,
           role: 'user',
@@ -3327,79 +3176,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       settings
     ]
   );
-
-  const handlePickSampleProblem = (sample: WelcomeSampleProblem) => {
-    if (isSendingAny || isCompressingImage || !activeSession) return;
-
-    const targetSession = activeSession;
-    const userMsg: StoredChatMessage = {
-      id: generateChatId('msg'),
-      role: 'user',
-      text: sample.promptText,
-      createdAt: new Date().toISOString()
-    };
-
-    const nextMessages = [...targetSession.messages, userMsg];
-    shouldAutoScrollRef.current = true;
-    setShowScrollToBottom(false);
-
-    setSessions((prev) =>
-      prev.map((session) =>
-        session.id === targetSession.id
-          ? {
-              ...session,
-              subject: sample.subject,
-              subjectId: sample.subject,
-              title: sample.sessionTitle,
-              messages: nextMessages,
-              updatedAt: userMsg.createdAt
-            }
-          : session
-      )
-    );
-    setComposerNotice(null);
-
-    void executeAssistantRequest(targetSession.id, sample.subject, nextMessages);
-  };
-
-  const handlePickAgentDemo = (demo: WelcomeAgentDemoItem) => {
-    if (isSendingAny || isCompressingImage || !activeSession) return;
-    if (!searchConfig.agentToolsEnabled && onChangeSearchConfig) {
-      onChangeSearchConfig({ ...searchConfig, agentToolsEnabled: true });
-    }
-    const targetSession = activeSession;
-    const userMsg: StoredChatMessage = {
-      id: generateChatId('msg'),
-      role: 'user',
-      text: demo.promptText,
-      createdAt: new Date().toISOString()
-    };
-    const nextMessages = [...targetSession.messages, userMsg];
-    shouldAutoScrollRef.current = true;
-    setShowScrollToBottom(false);
-    setSessions((prev) =>
-      prev.map((session) =>
-        session.id === targetSession.id
-          ? {
-              ...session,
-              subject: demo.subject,
-              subjectId: demo.subject,
-              title: demo.sessionTitle,
-              messages: nextMessages,
-              updatedAt: userMsg.createdAt
-            }
-          : session
-      )
-    );
-    setComposerNotice(null);
-    void executeAssistantRequest(
-      targetSession.id,
-      demo.subject,
-      nextMessages,
-      undefined,
-      true
-    );
-  };
 
   const handleUndoToolAction = useCallback(
     async (msgId: string, entry: AgentToolTraceEntry) => {
@@ -4088,7 +3864,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const handleSelectSlashCommand = useCallback(
     (cmd: SlashCommandItem) => {
-      setSlashDismissed(false);
+      setSlashDismissed(true);
       setSlashSelectedIndex(0);
       if (cmd.id === 'create') {
         setInputText('');
@@ -4096,43 +3872,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         else onOpenPluginManager?.();
         return;
       }
-      if (cmd.id === 'taylor') {
-        setInputText('');
-        const target = WELCOME_AGENT_DEMOS.find(
-          (d) => d.id === 'agent-canvas-taylor'
-        );
-        if (target) {
-          handlePickAgentDemo(target);
-        }
-        return;
-      }
       if (cmd.id === 'canvas') {
-        setInputText('');
-        const target = WELCOME_AGENT_DEMOS.find(
-          (d) => d.id === 'agent-canvas-quadratic'
-        );
-        if (target) {
-          handlePickAgentDemo(target);
-        }
-        return;
+        setInputText('请生成一个交互式分屏 Canvas 可视化演示：');
+      } else if (cmd.id === 'mistakes') {
+        setInputText('请查阅我的本地错题本，帮我梳理薄弱点并生成复习抽认卡：');
+      } else {
+        setInputText('请联网检索关于 ');
       }
-      if (cmd.id === 'mistakes') {
-        setInputText('');
-        const target = WELCOME_AGENT_DEMOS.find(
-          (d) => d.id === 'agent-review-taylor'
-        );
-        if (target) {
-          handlePickAgentDemo(target);
-        }
-        return;
-      }
-      // /search 仅填入草稿由用户补充关键词发送
-      setInputText('请联网检索关于 ');
       window.requestAnimationFrame(() => {
         focusElementIfDesktop(textareaRef.current, { preventScroll: true });
       });
     },
-    [handlePickAgentDemo, onOpenPluginManager, onOpenStudio]
+    [onOpenPluginManager, onOpenStudio]
   );
 
   const handleOpenCanvas = useCallback((artifact: CanvasArtifactMeta) => {
@@ -4209,8 +3960,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         className="relative z-20 w-full shrink-0 bg-canvas sm:rounded-t-[22px]"
       >
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-1.5 border-b border-ink/[0.06] px-3 py-2 sm:px-5">
-          <div className="flex min-w-0 items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex min-w-0 items-center justify-between gap-1.5 sm:gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
               <SubjectBadgePicker
                 subjects={subjects}
                 subjectId={activeSession.subjectId}
@@ -4238,7 +3989,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               </button>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               {showHeaderQuestionImageButton && firstQuestionImageTarget && (
                 <button
                   type="button"
@@ -4248,11 +3999,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       assetId: firstQuestionImageTarget.assetId
                     })
                   }
-                  className="inline-flex items-center gap-1 rounded-xl border border-accent/30 bg-accent-soft/75 px-2 py-1 text-[11px] font-semibold text-accent transition-colors hover:bg-accent-soft"
+                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-accent/30 bg-accent-soft/75 px-1.5 py-1 text-[11px] font-semibold text-accent transition-colors hover:bg-accent-soft sm:px-2"
                   title="查看原题截图"
                 >
                   <ImagePlus className="h-3.5 w-3.5 shrink-0" />
-                  <span>查看题图</span>
+                  <span className="hidden sm:inline">查看题图</span>
+                  <span className="sm:hidden">题图</span>
                 </button>
               )}
 
@@ -4268,39 +4020,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <span className="whitespace-nowrap">导出</span>
               </button>
 
-              {/* 解题辅导模式三档显式切换（温和引导 / 直接详解 / 严格防剧透） */}
-              {activeSession.sessionKind !== 'creator' && (
-                <div
-                  role="radiogroup"
-                  aria-label="解题辅导模式"
-                  data-tutor-mode-switch="true"
-                  className="inline-flex shrink-0 items-center rounded-lg border border-ink/10 bg-surface/75 p-0.5 text-[11px]"
-                >
-                  {TUTOR_GUIDANCE_MODE_OPTIONS.map((opt) => {
-                    const active = tutorMode === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        data-tutor-mode-option={opt.id}
-                        title={opt.description}
-                        onClick={() => handleChangeTutorMode(opt.id)}
-                        className={`rounded-md px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
-                          active
-                            ? 'bg-canvas text-accent shadow-xs ring-1 ring-ink/[0.06]'
-                            : 'text-muted hover:text-ink'
-                        }`}
-                      >
-                        <span className="hidden sm:inline">{opt.label}</span>
-                        <span className="sm:hidden">{opt.shortLabel}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
               {/* Gem 导师下拉选择器 */}
               <div ref={gemMenuRef} className="relative">
                 <button
@@ -4309,11 +4028,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   aria-expanded={gemMenuOpen}
                   aria-label="切换 Gem 导师策略"
                   onClick={() => setGemMenuOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+                  className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink sm:px-2"
                   title="切换当前 Gem 导师教学策略"
                 >
                   <Sparkles className="h-3 w-3 shrink-0 text-accent" />
-                  <span className="max-w-[92px] truncate sm:max-w-[132px]">
+                  <span className="max-w-[78px] truncate sm:max-w-[132px]">
                     {activeGem?.name ?? '严格苏格拉底导师'}
                   </span>
                   <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
@@ -4454,73 +4173,196 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </button>
               )}
 
-              {/* <768px 移动端轻菜单折叠（确保 375px 无挤压溢出，已移除重复 + 会话） */}
-              <div ref={headerMenuRef} className="relative md:hidden">
+              {/* 全端通用 ⋯ 展开小菜单：收纳三档辅导模式切换与移动端快捷项（避免 375px 挤压冲突） */}
+              <div ref={headerMenuRef} className="relative">
                 <button
                   type="button"
-                  aria-label="更多会话操作"
+                  data-chat-header-more-btn="true"
+                  aria-label="更多会话操作与辅导模式"
                   aria-expanded={headerMenuOpen}
                   onClick={() => setHeaderMenuOpen((prev) => !prev)}
-                  className="inline-flex h-7 items-center gap-1 rounded-xl border border-ink/15 bg-surface/80 px-2 text-xs font-semibold text-ink transition-colors hover:bg-surface"
+                  className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-xl border px-2 text-xs font-semibold transition-colors ${
+                    headerMenuOpen
+                      ? 'border-accent/40 bg-accent-soft/75 text-accent'
+                      : 'border-ink/15 bg-surface/80 text-ink hover:bg-surface'
+                  }`}
+                  title={
+                    activeSession.sessionKind !== 'creator'
+                      ? `更多操作（当前辅导模式：${
+                          TUTOR_GUIDANCE_MODE_OPTIONS.find(
+                            (o) => o.id === tutorMode
+                          )?.label ?? '温和引导'
+                        }）`
+                      : '更多会话操作'
+                  }
                 >
+                  {activeSession.sessionKind !== 'creator' &&
+                    tutorMode !== 'balanced' && (
+                      <span
+                        data-tutor-mode-indicator={tutorMode}
+                        className={`rounded-md px-1 py-0.5 text-[10px] font-semibold leading-none ${
+                          tutorMode === 'direct'
+                            ? 'bg-accent-soft text-accent'
+                            : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                        }`}
+                      >
+                        {tutorMode === 'direct' ? '详解' : '严格'}
+                      </span>
+                    )}
                   <span>⋯</span>
                 </button>
 
                 {headerMenuOpen && (
-                  <div className="sc-popover-enter absolute right-0 top-full z-30 mt-1.5 w-44 rounded-xl border border-ink/15 bg-canvas p-1.5 shadow-lg">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHeaderMenuOpen(false);
-                        setDrawerOpen(true);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface"
-                    >
-                      <Plus className="h-3.5 w-3.5 text-accent" />
-                      <span>新建 / 切换会话</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={activeSession.messages.length === 0}
-                      onClick={() => {
-                        setHeaderMenuOpen(false);
-                        void handleExportMarkdown();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface disabled:opacity-40"
-                    >
-                      <Download className="h-3.5 w-3.5 text-accent" />
-                      <span>导出 .md 笔记</span>
-                    </button>
-                    {onHandOffToAgent && (
+                  <div
+                    data-chat-header-more-menu="true"
+                    className="sc-popover-enter absolute right-0 top-full z-30 mt-1.5 w-60 max-w-[calc(100vw-24px)] rounded-2xl border border-ink/15 bg-canvas p-2 shadow-xl"
+                  >
+                    {activeSession.sessionKind !== 'creator' && (
+                      <div className="mb-1.5 border-b border-ink/10 pb-2">
+                        <div className="mb-1.5 flex items-center justify-between px-1">
+                          <span className="text-[11px] font-semibold text-ink">
+                            解题辅导模式
+                          </span>
+                          <span className="text-[10px] text-muted">
+                            {
+                              TUTOR_GUIDANCE_MODE_OPTIONS.find(
+                                (o) => o.id === tutorMode
+                              )?.label
+                            }
+                          </span>
+                        </div>
+                        <div
+                          role="radiogroup"
+                          aria-label="解题辅导模式"
+                          data-tutor-mode-switch="true"
+                          className="grid grid-cols-3 gap-0.5 rounded-xl border border-ink/10 bg-surface/80 p-0.5 text-[11px]"
+                        >
+                          {TUTOR_GUIDANCE_MODE_OPTIONS.map((opt) => {
+                            const active = tutorMode === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={active}
+                                data-tutor-mode-option={opt.id}
+                                title={opt.description}
+                                onClick={() => handleChangeTutorMode(opt.id)}
+                                className={`rounded-lg px-1.5 py-1 font-medium transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'bg-canvas text-accent shadow-xs ring-1 ring-ink/[0.06]'
+                                    : 'text-muted hover:text-ink'
+                                }`}
+                              >
+                                {opt.shortLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <p className="mt-1.5 px-1 text-[10px] leading-4 text-muted">
+                          {
+                            TUTOR_GUIDANCE_MODE_OPTIONS.find(
+                              (o) => o.id === tutorMode
+                            )?.description
+                          }
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="space-y-0.5">
                       <button
                         type="button"
-                        data-chat-handoff-agent-mobile="true"
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          setDrawerOpen(true);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface md:hidden"
+                      >
+                        <Plus className="h-3.5 w-3.5 text-accent" />
+                        <span>新建 / 切换会话</span>
+                      </button>
+
+                      {onChangeSearchConfig && (
+                        <button
+                          type="button"
+                          role="switch"
+                          data-agent-tools-toggle-mobile="true"
+                          aria-checked={searchConfig.agentToolsEnabled}
+                          onClick={() =>
+                            onChangeSearchConfig({
+                              ...searchConfig,
+                              agentToolsEnabled: !searchConfig.agentToolsEnabled
+                            })
+                          }
+                          className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface md:hidden"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Wrench
+                              className={`h-3.5 w-3.5 ${
+                                searchConfig.agentToolsEnabled
+                                  ? 'text-accent'
+                                  : 'text-muted'
+                              }`}
+                            />
+                            <span>Agent 工具调用</span>
+                          </span>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                              searchConfig.agentToolsEnabled
+                                ? 'bg-accent-soft text-accent'
+                                : 'bg-surface text-muted'
+                            }`}
+                          >
+                            {searchConfig.agentToolsEnabled ? '已开' : '已关'}
+                          </span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
                         disabled={activeSession.messages.length === 0}
                         onClick={() => {
                           setHeaderMenuOpen(false);
-                          onHandOffToAgent({
-                            sessionId: activeSession.id,
-                            sessionTitle: activeSession.title,
-                            draftPrompt: `请读取我刚才的解题会话《${activeSession.title}》（sessionId: ${activeSession.id}），帮我提炼关键易错点并做成 2~3 张抽认卡，同时顺便排入近期复习待办。`
-                          });
+                          void handleExportMarkdown();
                         }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface disabled:opacity-40"
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface disabled:opacity-40 md:hidden"
                       >
-                        <Sparkles className="h-3.5 w-3.5 text-accent" />
-                        <span>转交管家制卡/排计划</span>
+                        <Download className="h-3.5 w-3.5 text-accent" />
+                        <span>导出 .md 笔记</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setHeaderMenuOpen(false);
-                        onOpenSettings();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface"
-                    >
-                      <Settings className="h-3.5 w-3.5 text-muted" />
-                      <span>模型与设置</span>
-                    </button>
+
+                      {onHandOffToAgent && (
+                        <button
+                          type="button"
+                          data-chat-handoff-agent-mobile="true"
+                          disabled={activeSession.messages.length === 0}
+                          onClick={() => {
+                            setHeaderMenuOpen(false);
+                            onHandOffToAgent({
+                              sessionId: activeSession.id,
+                              sessionTitle: activeSession.title,
+                              draftPrompt: `请读取我刚才的解题会话《${activeSession.title}》（sessionId: ${activeSession.id}），帮我提炼关键易错点并做成 2~3 张抽认卡，同时顺便排入近期复习待办。`
+                            });
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface disabled:opacity-40 md:hidden"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-accent" />
+                          <span>转交管家制卡/排计划</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          onOpenSettings();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface"
+                      >
+                        <Settings className="h-3.5 w-3.5 text-muted" />
+                        <span>模型与设置</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -4556,6 +4398,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
       <main className="mx-auto flex min-h-full w-full max-w-3xl min-w-0 flex-col gap-3 px-3 pt-3 pb-6 sm:px-5 sm:pt-4 sm:pb-8">
+        {/* 未配置模型 API Key 时的轻量顶部提示 */}
+        {!modelReady && (
+          <div
+            data-chat-unconfigured-key-banner="true"
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="leading-relaxed">
+                尚未配置模型 API Key 或接口地址，请先前往设置完成配置后再发起对话。
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-accent-hover"
+            >
+              去配置模型
+            </button>
+          </div>
+        )}
+
         {/* 存储空间降级温和提示 */}
         {storageWarning && (
           <div className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
@@ -4617,126 +4482,43 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               )}
             </div>
           ) : (
-          <section className="flex min-w-0 flex-1 flex-col justify-center gap-4 py-4">
-            <div className="space-y-1 px-1 text-center">
+          <section
+            data-chat-empty-state="true"
+            className="flex min-w-0 flex-1 flex-col items-center justify-center gap-5 py-8 text-center"
+          >
+            <div className="max-w-md space-y-1.5 px-2">
               <h2 className="text-base font-bold text-ink sm:text-lg">
-                今天想探索什么？
+                发一道题，或开启你的推导
               </h2>
-              <p className="text-xs text-muted">
-                {demoMode ? '免 Key 演示已开启 · ' : ''}
-                直接发题将严守防剧透分步引导；纯概念对比则直讲原理并按需展开分屏 Canvas。
+              <p className="text-xs leading-relaxed text-muted">
+                支持直接输入公式、粘贴截图或导入 PDF 整卷；随时可在右上角「⋯」菜单切换温和引导 / 直接详解 / 严格防剧透。
               </p>
             </div>
 
-            {/* 空白页 2×2 场景引导卡（高数防剧透 + 双学科官方 Canvas + 自由创造） */}
-            <div
-              data-starter-grid="true"
-              className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
-            >
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                data-starter-card="solve"
                 disabled={isSendingAny || isCompressingImage}
-                onClick={() => handlePickSampleProblem(WELCOME_SAMPLE_PROBLEMS[0])}
-                className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-ink/10 bg-surface/65 p-4 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface disabled:opacity-60"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface/70 px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:border-accent/40 hover:bg-surface disabled:opacity-50"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-                      <BookOpen className="h-4 w-4" />
-                    </span>
-                    <span className="rounded-md bg-ink/5 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
-                      高数
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
-                    开始 →
-                  </span>
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-bold text-ink">防剧透解题引导</h3>
-                  <p className="text-xs leading-relaxed text-muted">
-                    体验一道经典不定积分的分步思路点拨，严守防剧透与变式检测。
-                  </p>
-                </div>
+                <ImagePlus className="h-3.5 w-3.5 text-accent" />
+                <span>拍题 / 上传题图</span>
               </button>
-
               <button
                 type="button"
-                data-starter-card="canvas-taylor"
-                disabled={isSendingAny || isCompressingImage}
-                onClick={() => {
-                  const target = WELCOME_AGENT_DEMOS.find(
-                    (d) => d.id === 'agent-canvas-taylor'
-                  );
-                  if (target) handlePickAgentDemo(target);
-                }}
-                className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-accent/25 bg-accent-soft/35 p-4 text-left shadow-sm transition-all hover:border-accent/55 hover:bg-accent-soft/55 disabled:opacity-60"
+                disabled={isSendingAny}
+                onClick={() => setSymbolBarOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface/70 px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:border-accent/40 hover:bg-surface disabled:opacity-50"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-canvas text-accent ring-1 ring-inset ring-accent/20">
-                      <Sparkles className="h-4 w-4" />
-                    </span>
-                    <span className="rounded-md bg-canvas/80 px-1.5 py-0.5 text-[10px] font-semibold text-accent ring-1 ring-inset ring-accent/20">
-                      高数 · 可视化
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
-                    演示 →
-                  </span>
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-bold text-ink">
-                    泰勒展开逐阶逼近（分屏 Canvas）
-                  </h3>
-                  <p className="text-xs leading-relaxed text-muted">
-                    切换 sin x、eˣ 与 ln(1+x)，拖动阶数与探针观察截断误差与收敛边界。
-                  </p>
-                </div>
+                <Sigma className="h-3.5 w-3.5 text-accent" />
+                <span>公式键盘</span>
               </button>
-
               <button
                 type="button"
-                data-starter-card="canvas-quadratic"
-                disabled={isSendingAny || isCompressingImage}
-                onClick={() => {
-                  const target = WELCOME_AGENT_DEMOS.find(
-                    (d) => d.id === 'agent-canvas-quadratic'
-                  );
-                  if (target) handlePickAgentDemo(target);
-                }}
-                className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-accent/25 bg-accent-soft/35 p-4 text-left shadow-sm transition-all hover:border-accent/55 hover:bg-accent-soft/55 disabled:opacity-60"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-canvas text-accent ring-1 ring-inset ring-accent/20">
-                      <Sparkles className="h-4 w-4" />
-                    </span>
-                    <span className="rounded-md bg-canvas/80 px-1.5 py-0.5 text-[10px] font-semibold text-accent ring-1 ring-inset ring-accent/20">
-                      线代 · 可视化
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
-                    演示 →
-                  </span>
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-bold text-ink">
-                    正交变换法 vs 配方法（分屏 Canvas）
-                  </h3>
-                  <p className="text-xs leading-relaxed text-muted">
-                    同屏拖动滑块对比椭圆刚体旋转（保形保角）与剪切畸变差异。
-                  </p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                data-starter-card="create-canvas"
                 onClick={() => {
                   setSlashDismissed(true);
-                  setInputText('/canvas ');
+                  setInputText('请生成一个交互式分屏 Canvas 可视化演示：');
                   window.requestAnimationFrame(() => {
                     const el = textareaRef.current;
                     if (!el) return;
@@ -4744,34 +4526,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     const end = el.value.length;
                     el.setSelectionRange(end, end);
                   });
-                  showToast(
-                    '已填入 /canvas 草稿，直接描述你想定制的几何可视化或符号包即可。',
-                    'emerald'
-                  );
                 }}
-                className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-ink/10 bg-surface/65 p-4 text-left shadow-sm transition-all hover:border-accent/45 hover:bg-surface"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface/70 px-3.5 py-2 text-xs font-medium text-ink transition-colors hover:border-accent/40 hover:bg-surface"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
-                      <Puzzle className="h-4 w-4" />
-                    </span>
-                    <span className="rounded-md bg-ink/5 px-1.5 py-0.5 text-[10px] font-semibold text-muted">
-                      创造
-                    </span>
-                  </div>
-                  <span className="text-[11px] font-medium text-accent transition-transform group-hover:translate-x-0.5">
-                    填入 →
-                  </span>
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-bold text-ink">
-                    自由创造 / 定制交互工具
-                  </h3>
-                  <p className="text-xs leading-relaxed text-muted">
-                    填入 /canvas 草稿，按你的学习主题定制交互几何画布或专属符号包。
-                  </p>
-                </div>
+                <Puzzle className="h-3.5 w-3.5 text-accent" />
+                <span>定制交互 Canvas</span>
               </button>
             </div>
           </section>
@@ -4861,7 +4620,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         isQuizGenerating={isQuizGeneratingForActive}
                         isQuizTriggerDisabled={quizTriggerDisabled}
                         flashcardEnabled={flashcardEnabled}
-                        demoMode={demoMode}
+                        demoMode={false}
                         enabledWidgets={enabledWidgets}
                         activeCanvasArtifactId={activeCanvas?.artifactId ?? null}
                         activeCanvasKey={activeCanvas?.instanceKey ?? null}
@@ -5081,15 +4840,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         <RotateCcw className="h-3.5 w-3.5" />
                         点击重试
                       </button>
-                      {(activeError.isVisionHint || !demoMode) && (
-                        <button
-                          type="button"
-                          onClick={onOpenSettings}
-                          className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-canvas px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-500/10 dark:text-rose-300"
-                        >
-                          打开设置检查模型
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-canvas px-3 py-1.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-500/10 dark:text-rose-300"
+                      >
+                        打开设置检查模型
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -5662,7 +5419,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           <LazyCanvasSplitPane
             artifact={activeCanvas}
             fullscreen={canvasFullscreen}
-            demoMode={demoMode}
+            demoMode={false}
             onToggleFullscreen={() => setCanvasFullscreen((prev) => !prev)}
             onClose={() => {
               if (!isVisibleRef.current) return;

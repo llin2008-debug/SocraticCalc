@@ -502,70 +502,6 @@ export async function restoreFlashcardSnapshot(
   });
 }
 
-const DEMO_SAMPLE_CARDS: ReadonlyArray<FlashcardCreateInput> = [
-  {
-    deck: '高数高频易错卡组',
-    subject: 'calculus',
-    front:
-      '加减项中能否直接使用等价无穷小替换？例如求 $\\lim_{x \\to 0} \\frac{x - \\sin x}{x^3}$ 时能把 $\\sin x$ 换成 $x$ 吗？',
-    back:
-      '**不能直接替换！**\n\n- **乘除因子**可放心使用等价无穷小；\n- **加减相消项**若替换后主部抵消为 $0$，必须改用**泰勒（麦克劳林）展开**至与分母同阶：$\\sin x = x - \\frac{x^3}{6} + o(x^3)$，原极限等于 $\\frac{1}{6}$。',
-    tags: ['等价无穷小陷阱', '泰勒展开']
-  },
-  {
-    deck: '高数高频易错卡组',
-    subject: 'calculus',
-    front:
-      '默写 $\\sin x$、$\\cos x$、$e^x$、$\\ln(1+x)$ 在 $x=0$ 处展开到 $x^3$ 阶的麦克劳林公式。',
-    back:
-      '- $\\sin x = x - \\frac{x^3}{6} + o(x^3)$\n- $\\cos x = 1 - \\frac{x^2}{2} + o(x^2)$\n- $e^x = 1 + x + \\frac{x^2}{2} + \\frac{x^3}{6} + o(x^3)$\n- $\\ln(1+x) = x - \\frac{x^2}{2} + \\frac{x^3}{3} + o(x^3)$',
-    tags: ['泰勒展开', '极限比阶']
-  },
-  {
-    deck: '高数高频易错卡组',
-    subject: 'calculus',
-    front:
-      '中值定理证明题常见组合 $f\'(x) + \\lambda f(x) = 0$ 或 $x f\'(x) + n f(x) = 0$，应构造什么辅助函数用罗尔定理？',
-    back:
-      '- 见到 $f\'(x) + \\lambda f(x)$：构造 **$F(x) = e^{\\lambda x} f(x)$**\n- 见到 $x f\'(x) + n f(x)$：构造 **$F(x) = x^n f(x)$**\n- 见到 $f\'(x) + g\'(x)f(x)$：构造 **$F(x) = e^{g(x)} f(x)$**\n\n口诀：积分还原法先求通解常数，再把常数分离为 $F(x)$。',
-    tags: ['中值定理', '辅助函数构造']
-  },
-  {
-    deck: '高数高频易错卡组',
-    subject: 'calculus',
-    front:
-      '分部积分 $\\int u\\,dv = uv - \\int v\\,du$ 的选 $u$ 优先级口诀是什么？求 $\\int x\\arctan x\\,dx$ 有何巧算技巧？',
-    back:
-      '选 $u$ 优先级：**「反对幂指三」**（反三角 > 对数 > 幂函数 > 指数 > 三角）。\n\n计算 $\\int x\\arctan x\\,dx$ 时，取 $u = \\arctan x$，并给 $v$ **巧补常数**：$dv = x\\,dx = \\frac{1}{2}d(x^2 + 1)$，可一步与 $\\frac{1}{1+x^2}$ 约分！',
-    tags: ['分部积分', '巧补常数']
-  }
-];
-
-let demoSeedPromise: Promise<boolean> | null = null;
-
-/**
- * demoMode: true 且抽认卡为空时，自动初始化 4 张高数高频样卡
- */
-export async function ensureDemoFlashcards(
-  demoMode: boolean
-): Promise<boolean> {
-  if (!demoMode || typeof window === 'undefined') return false;
-  if (demoSeedPromise) return demoSeedPromise;
-
-  demoSeedPromise = (async () => {
-    try {
-      const existing = await listFlashcards();
-      if (existing.length > 0) return false;
-      await createFlashcards([...DEMO_SAMPLE_CARDS]);
-      return true;
-    } finally {
-      demoSeedPromise = null;
-    }
-  })();
-
-  return demoSeedPromise;
-}
-
 function stripMarkdownFencesForJson(raw: string): string {
   const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   const fenced = withoutThink.match(/```(?:json|JSON)?\s*([\s\S]*?)```/);
@@ -582,9 +518,8 @@ function stripMarkdownFencesForJson(raw: string): string {
 
 /**
  * AI 提炼抽认卡正反面：
- * - 真实 Key 模式统一走 src/services/llm.ts 的 sendChatCompletion
+ * - 统一走 src/services/llm.ts 的 sendChatCompletion
  * - 剥离 ```json 代码块包裹并做 try/catch 兜底，失败返回可读错误供 UI 点击重试
- * - demoMode 下直接本地精简提炼，不发外网请求
  */
 export async function refineFlashcardWithAi(params: {
   modelConfig: ModelConfig;
@@ -596,22 +531,6 @@ export async function refineFlashcardWithAi(params: {
   const { modelConfig, subject, rawFront, rawBack, signal } = params;
   const frontTrim = rawFront.trim();
   const backTrim = rawBack.trim();
-
-  if (modelConfig.demoMode) {
-    const cleanFront = frontTrim
-      ? frontTrim.slice(0, 180)
-      : '请写出本题的关键起手式与收尾边界检查要点。';
-    const cleanBack = backTrim
-      ? `**核心思路提炼**：\n${backTrim.slice(0, 320)}\n\n- 收尾必查：定义域、绝对值符号与常数检查。`
-      : '先识别结构特征，再按分步公式推演并做边界核验。';
-    return {
-      ok: true,
-      front: cleanFront,
-      back: cleanBack,
-      tags: [subject === 'calculus' ? '高等数学' : '线性代数', 'AI提炼'],
-      isDemo: true
-    };
-  }
 
   const subjectLabel = subject === 'calculus' ? '《高等数学》' : '《线性代数》';
   const messages: ChatMessage[] = [

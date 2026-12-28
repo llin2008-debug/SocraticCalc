@@ -17,6 +17,21 @@ import type { ChatSession } from '../src/components/chat/chatStorage';
 import { fetchAssetWithDedupe } from '../src/lib/db/assets.ts';
 import { sanitizeSettingsForBackup } from '../src/lib/db/backup.ts';
 import { resetDexieReadyForReload } from '../src/lib/db/migration.ts';
+import {
+  isLegacyDemoRecord,
+  LEGACY_DEMO_CLEANUP_FLAG_KEY,
+  runLegacyDemoDataCleanupOnce
+} from '../src/lib/db/legacyDemoCleanup.ts';
+import {
+  loadAppSettings,
+  SETTINGS_STORAGE_KEY
+} from '../src/components/settings/settingsStorage.ts';
+import { EXAM_DOCS_STORAGE_KEY } from '../src/lib/rag/examStorage.ts';
+import { MISTAKES_STORAGE_KEY } from '../src/services/mistakeStorage.ts';
+import {
+  loadSyncDirtyQueue,
+  loadSyncTombstones
+} from '../src/lib/sync/syncStorage.ts';
 import { mergeMultiStepContentParts } from '../src/lib/agent/agentRunner.ts';
 import {
   clearPersonalAgentThread,
@@ -1158,6 +1173,283 @@ describe('Cloudflare D1 Sync API (atomic seq, pagination, blob limit, CORS, 503)
       });
       assert.equal(modeSyncRes.changedLocal, true);
       assert.equal(loadTutorGuidanceMode(), 'direct');
+    } finally {
+      (globalThis as Record<string, unknown>).window = prevWin;
+      resetDexieReadyForReload();
+    }
+  });
+
+  it('cleans exact legacy demo/preset IDs once with sync tombstones and blocks remote resurrection', async () => {
+    assert.equal(isLegacyDemoRecord('rag_doc', 'preset_calculus_final_v1'), true);
+    assert.equal(isLegacyDemoRecord('rag_doc', 'preset_linalg_final_v1'), true);
+    assert.equal(isLegacyDemoRecord('rag_doc', 'user_exam_2026'), false);
+    assert.equal(isLegacyDemoRecord('mistake', 'mock-m-1'), true);
+    assert.equal(isLegacyDemoRecord('mistake', 'mock-m-2'), true);
+    assert.equal(isLegacyDemoRecord('mistake', 'mock-m-3'), true);
+    assert.equal(isLegacyDemoRecord('mistake', 'E021'), false);
+
+    const store = new Map<string, string>();
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, String(v)),
+        removeItem: (k: string) => store.delete(k),
+        clear: () => store.clear(),
+        key: (i: number) => Array.from(store.keys())[i] ?? null,
+        get length() {
+          return store.size;
+        }
+      }
+    };
+    resetDexieReadyForReload();
+
+    try {
+      // 模拟旧设备残留：2 份预置样卷 + 1 份用户真题；3 道 mock 错题 + 1 道用户真实错题
+      store.set(
+        EXAM_DOCS_STORAGE_KEY,
+        JSON.stringify([
+          {
+            id: 'preset_calculus_final_v1',
+            fileName: 'calculus-final-2024.md',
+            title: '内置高数样卷',
+            subject: 'calculus',
+            enabled: true,
+            rawContent: '# 样卷\n## 1\n内容',
+            chunkCount: 1,
+            isPreset: true,
+            uploadedAt: '2026-12-01T00:00:00.000Z'
+          },
+          {
+            id: 'user_seu_final_1',
+            fileName: 'seu-final.md',
+            title: 'SEU 期末真题',
+            subject: 'calculus',
+            enabled: true,
+            rawContent: '# 真题\n## 1\n真实内容',
+            chunkCount: 1,
+            uploadedAt: '2026-12-28T00:00:00.000Z'
+          }
+        ])
+      );
+      store.set(
+        MISTAKES_STORAGE_KEY,
+        JSON.stringify([
+          {
+            id: 'mock-m-1',
+            subject: 'calculus',
+            topic: '示例错题',
+            tags: ['示例'],
+            question: '示例题干',
+            correctIdea: '示例思路',
+            source: 'manual',
+            createdAt: '2026-12-13T10:30:00.000Z',
+            mastered: false
+          },
+          {
+            id: 'E021',
+            subject: 'linalg',
+            topic: '实对称矩阵正交化',
+            tags: ['线代'],
+            question: '真实错题 E021',
+            correctIdea: '先检验正交再单位化',
+            source: 'manual',
+            createdAt: '2026-12-28T10:00:00.000Z',
+            mastered: false
+          }
+        ])
+      );
+
+      const firstRun = await runLegacyDemoDataCleanupOnce();
+      assert.equal(firstRun.ran, true);
+      assert.deepEqual(firstRun.removedRagDocIds, ['preset_calculus_final_v1']);
+      assert.deepEqual(firstRun.removedMistakeIds, ['mock-m-1']);
+      assert.equal(store.get(LEGACY_DEMO_CLEANUP_FLAG_KEY), '1');
+
+      // 验证用户真实记录丝毫未损
+      const remainingDocs = JSON.parse(
+        store.get(EXAM_DOCS_STORAGE_KEY) ?? '[]'
+      ) as Array<{ id: string }>;
+      assert.deepEqual(
+        remainingDocs.map((d) => d.id),
+        ['user_seu_final_1']
+      );
+      const remainingMistakes = JSON.parse(
+        store.get(MISTAKES_STORAGE_KEY) ?? '[]'
+      ) as Array<{ id: string }>;
+      assert.deepEqual(
+        remainingMistakes.map((m) => m.id),
+        ['E021']
+      );
+
+      // 验证同步墓碑与脏队列均已写入删除标记
+      const tombstones = await loadSyncTombstones();
+      assert.ok(tombstones[syncCompositeKey('rag_doc', 'preset_calculus_final_v1')]);
+      assert.ok(tombstones[syncCompositeKey('mistake', 'mock-m-1')]);
+      const dirty = await loadSyncDirtyQueue();
+      assert.ok(
+        dirty.some(
+          (d) =>
+            d.domain === 'mistake' &&
+            d.recordId === 'mock-m-1' &&
+            d.deleted === true
+        )
+      );
+
+      // 第二次运行直接短路不再重复扫表
+      const secondRun = await runLegacyDemoDataCleanupOnce();
+      assert.equal(secondRun.ran, false);
+
+      // 远端旧设备推送 mock-m-2 / preset_linalg_final_v1 时必须被 syncApplyRemote 忽略防复活
+      const blockedMistake = await applyRemoteSyncRecord({
+        domain: 'mistake',
+        recordId: 'mock-m-2',
+        updatedAt: '2026-12-29T00:00:00.000Z',
+        deleted: false,
+        value: {
+          id: 'mock-m-2',
+          subject: 'calculus',
+          topic: '假错题复活测试',
+          tags: ['示例'],
+          question: 'q',
+          correctIdea: 'c',
+          source: 'manual',
+          createdAt: '2026-12-13T11:00:00.000Z',
+          mastered: false
+        },
+        tombstones: {}
+      });
+      assert.equal(blockedMistake.changedLocal, false);
+      assert.equal(blockedMistake.resultingDeleted, true);
+
+      const blockedPresetDoc = await applyRemoteSyncRecord({
+        domain: 'rag_doc',
+        recordId: 'preset_linalg_final_v1',
+        updatedAt: '2026-12-29T00:00:00.000Z',
+        deleted: false,
+        value: {
+          id: 'preset_linalg_final_v1',
+          fileName: 'linalg-final-2024.md',
+          title: '旧样卷',
+          subject: 'linalg',
+          enabled: true,
+          rawContent: '# 旧样卷',
+          chunkCount: 1,
+          uploadedAt: '2026-12-01T00:00:00.000Z'
+        },
+        tombstones: {}
+      });
+      assert.equal(blockedPresetDoc.changedLocal, false);
+      assert.equal(blockedPresetDoc.resultingDeleted, true);
+
+      // 远端旧设备推送 demoMode: true 的设置时，本机必须强制归一为 demoMode: false
+      store.set(
+        SETTINGS_STORAGE_KEY,
+        JSON.stringify({
+          modelConfig: { baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-local', model: 'deepseek-flash', demoMode: false },
+          toneConfig: { preset: 'encouraging', customNote: '' },
+          enableRag: true
+        })
+      );
+      await applyRemoteSyncRecord({
+        domain: 'profile',
+        recordId: 'sanitized_settings',
+        updatedAt: '2026-12-29T00:00:00.000Z',
+        deleted: false,
+        value: {
+          modelConfig: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', demoMode: true },
+          toneConfig: { preset: 'encouraging', customNote: '' },
+          enableRag: true
+        },
+        tombstones: {}
+      });
+      assert.equal(loadAppSettings().modelConfig.demoMode, false);
+      assert.equal(loadAppSettings().modelConfig.apiKey, 'sk-local');
+
+      // decomposeLocalBundleToSyncRecords 绝不上报精确遗留演示 ID
+      const decomposed = decomposeLocalBundleToSyncRecords({
+        sessions: [],
+        mistakes: [
+          {
+            id: 'mock-m-3',
+            subject: 'linalg',
+            topic: '旧示例',
+            tags: ['线代'],
+            question: 'q',
+            correctIdea: 'c',
+            source: 'manual',
+            createdAt: '2026-12-13T14:00:00.000Z',
+            mastered: true
+          },
+          {
+            id: 'E021',
+            subject: 'linalg',
+            topic: '真实错题',
+            tags: ['线代'],
+            question: 'real',
+            correctIdea: 'real',
+            source: 'manual',
+            createdAt: '2026-12-28T10:00:00.000Z',
+            mastered: false
+          }
+        ],
+        flashcards: [],
+        memories: [],
+        ragDocs: [
+          {
+            id: 'preset_calculus_final_v1',
+            fileName: 'c.md',
+            title: '旧样卷',
+            subject: 'calculus',
+            enabled: true,
+            rawContent: '# 样卷',
+            chunkCount: 1,
+            uploadedAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-01T00:00:00.000Z'
+          }
+        ],
+        declarativePlugins: [],
+        studyGuides: [],
+        deadlines: [],
+        todos: [],
+        coachStateRows: [],
+        coachJournals: [],
+        mistakeCoachMetas: [],
+        personalAgentProfile: {
+          name: '管家',
+          badge: '✦',
+          userTitle: '',
+          style: 'concise',
+          customPrompt: '',
+          dailyBriefingEnabled: true,
+          ddlAlertDays: 3,
+          browserNotifyEnabled: false
+        },
+        appearance: {
+          themeId: 'parchment-light',
+          customColors: {},
+          fontScale: 'md',
+          density: 'comfortable',
+          activeGemId: 'builtin-gem-socratic',
+          flashcardPluginEnabled: true,
+          memoryInjectionEnabled: true,
+          sidebarCollapsed: false
+        },
+        subjects: [],
+        sanitizedSettings: sanitizeSettingsForBackup(loadAppSettings())
+      });
+      assert.equal(
+        decomposed.some((r) => r.recordId === 'mock-m-3'),
+        false
+      );
+      assert.equal(
+        decomposed.some((r) => r.recordId === 'preset_calculus_final_v1'),
+        false
+      );
+      assert.equal(
+        decomposed.some((r) => r.domain === 'mistake' && r.recordId === 'E021'),
+        true
+      );
     } finally {
       (globalThis as Record<string, unknown>).window = prevWin;
       resetDexieReadyForReload();

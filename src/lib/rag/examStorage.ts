@@ -17,7 +17,6 @@ import {
   extractExamTitle,
   inferSubjectFromContent
 } from './chunker';
-import { buildPresetExamDocuments } from './presetExams';
 
 export const EXAM_DOCS_STORAGE_KEY = 'socraticcalc_rag_docs_v1';
 
@@ -162,41 +161,29 @@ export function saveExamDocuments(docs: ExamDocument[]): SaveExamDocsResult {
 }
 
 /**
- * 读取本地真题库；首次加载（或无缓存）自动初始化 2 份内置高数/线代样卷并持久化
+ * 读取本地真题库；无缓存或空库时直接返回空数组（v3 已移除内置预置样卷）
  */
 export function loadExamDocuments(): ExamDocument[] {
   if (typeof window === 'undefined') {
-    return buildPresetExamDocuments();
+    return [];
   }
 
   try {
     const raw = window.localStorage.getItem(EXAM_DOCS_STORAGE_KEY);
     if (!raw) {
-      const presets = buildPresetExamDocuments();
-      saveExamDocuments(presets);
-      return presets;
+      return [];
     }
 
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) {
-      throw new Error('Invalid exam documents payload');
+      return [];
     }
 
-    const normalized = parsed
+    return parsed
       .map(normalizeExamDocument)
       .filter((doc): doc is ExamDocument => doc !== null);
-
-    if (normalized.length === 0) {
-      const presets = buildPresetExamDocuments();
-      saveExamDocuments(presets);
-      return presets;
-    }
-
-    return normalized;
   } catch {
-    const presets = buildPresetExamDocuments();
-    saveExamDocuments(presets);
-    return presets;
+    return [];
   }
 }
 
@@ -307,37 +294,19 @@ export function toggleExamDocumentEnabled(
 }
 
 /**
- * 删除用户自传试卷（内置样卷受保护，允许停用或恢复默认）
+ * 删除指定试卷（v3 已解除旧版预置样卷禁删锁，所有文档均可自由管理）
  */
 export function deleteExamDocument(
   docs: ExamDocument[],
   docId: string
 ): ExamDocument[] {
   const target = docs.find((doc) => doc.id === docId);
-  if (!target || target.isPreset) {
+  if (!target) {
     return docs;
   }
 
   chunkCache.delete(docId);
   const nextDocs = docs.filter((doc) => doc.id !== docId);
-  saveExamDocuments(nextDocs);
-  return nextDocs;
-}
-
-/**
- * 恢复默认样卷：重置 2 份内置样卷为默认内容与启用状态，同时保留用户自传的 .md 真题卷
- */
-export function restorePresetExamDocuments(docs: ExamDocument[]): ExamDocument[] {
-  const presets = buildPresetExamDocuments();
-  const presetIdSet = new Set(presets.map((p) => p.id));
-  const customDocs = docs.filter((doc) => !doc.isPreset && !presetIdSet.has(doc.id));
-
-  for (const preset of presets) {
-    chunkCache.delete(preset.id);
-    getChunksForDocument(preset);
-  }
-
-  const nextDocs = [...customDocs, ...presets];
   saveExamDocuments(nextDocs);
   return nextDocs;
 }
@@ -387,11 +356,11 @@ export async function saveExamDocumentsAsync(
 }
 
 /**
- * 异步从 Dexie 读取真题库（等待迁移完成；仅当库中真正空表时初始化 2 份预置样卷）
+ * 异步从 Dexie 读取真题库（等待迁移完成；空库直接返回 []，不再自动注入内置样卷）
  */
 export async function loadExamDocumentsAsync(): Promise<ExamDocument[]> {
   if (typeof window === 'undefined') {
-    return buildPresetExamDocuments();
+    return [];
   }
 
   const ready = await ensureDexieReady();
@@ -401,21 +370,13 @@ export async function loadExamDocumentsAsync(): Promise<ExamDocument[]> {
 
   try {
     const records = await db.ragDocs.toArray();
-    const normalized = records
+    return records
       .map(normalizeExamDocument)
       .filter((doc): doc is ExamDocument => doc !== null)
       .sort(
         (a, b) =>
           new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime()
       );
-
-    if (normalized.length === 0) {
-      const presets = buildPresetExamDocuments();
-      await saveExamDocumentsAsync(presets);
-      return presets;
-    }
-
-    return normalized;
   } catch {
     return loadExamDocuments();
   }
@@ -520,29 +481,12 @@ export async function deleteExamDocumentAsync(
   docId: string
 ): Promise<ExamDocument[]> {
   const target = docs.find((doc) => doc.id === docId);
-  if (!target || target.isPreset) {
+  if (!target) {
     return docs;
   }
 
   chunkCache.delete(docId);
   const nextDocs = docs.filter((doc) => doc.id !== docId);
-  await saveExamDocumentsAsync(nextDocs);
-  return nextDocs;
-}
-
-export async function restorePresetExamDocumentsAsync(
-  docs: ExamDocument[]
-): Promise<ExamDocument[]> {
-  const presets = buildPresetExamDocuments();
-  const presetIdSet = new Set(presets.map((p) => p.id));
-  const customDocs = docs.filter((doc) => !doc.isPreset && !presetIdSet.has(doc.id));
-
-  for (const preset of presets) {
-    chunkCache.delete(preset.id);
-    getChunksForDocument(preset);
-  }
-
-  const nextDocs = [...customDocs, ...presets];
   await saveExamDocumentsAsync(nextDocs);
   return nextDocs;
 }

@@ -14,7 +14,6 @@ import {
   Library,
   Loader2,
   Plus,
-  RotateCcw,
   Search,
   Sparkles,
   Tag,
@@ -27,7 +26,6 @@ import { useAssetObjectUrl } from '../../lib/db/assets';
 import {
   deleteExamSet,
   deleteQuestion,
-  ensureDemoExamSet,
   listExamSetsWithStats,
   listQuestionsByExamSet,
   updateExamSet,
@@ -40,7 +38,6 @@ import {
   getChunksForDocument,
   importMarkdownExamAsync,
   loadExamDocumentsAsync,
-  restorePresetExamDocumentsAsync,
   toggleExamDocumentEnabledAsync,
   updateExamDocumentSubjectAsync,
   type StoredExamDocument
@@ -347,7 +344,6 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   const [isAiChunkingBusy, setIsAiChunkingBusy] = useState(false);
 
   const canUseAiChunking =
-    !modelConfig.demoMode &&
     modelConfig.apiKey.trim().length > 0 &&
     modelConfig.baseUrl.trim().length > 0 &&
     modelConfig.model.trim().length > 0;
@@ -355,26 +351,23 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const refreshExamSets = useCallback(async () => {
-    await ensureDemoExamSet(modelConfig.demoMode);
     const loaded = await listExamSetsWithStats();
     setExamSets(loaded);
     setExamSetsHydrated(true);
-  }, [modelConfig.demoMode]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
     setExamSetsHydrated(false);
-    void ensureDemoExamSet(modelConfig.demoMode)
-      .then(() => listExamSetsWithStats())
-      .then((loaded) => {
-        if (cancelled) return;
-        setExamSets(loaded);
-        setExamSetsHydrated(true);
-      });
+    void listExamSetsWithStats().then((loaded) => {
+      if (cancelled) return;
+      setExamSets(loaded);
+      setExamSetsHydrated(true);
+    });
     return () => {
       cancelled = true;
     };
-  }, [modelConfig.demoMode, storageRevision]);
+  }, [storageRevision]);
 
   useEffect(() => {
     if (!activeExamSetId) {
@@ -485,22 +478,12 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   };
 
   const handleDeleteDoc = async (doc: ExamDocument) => {
-    if (!isHydrated || doc.isPreset) return;
+    if (!isHydrated) return;
     const nextDocs = await deleteExamDocumentAsync(docs, doc.id);
     setDocs(nextDocs);
     setNotice({
       tone: 'amber',
-      text: `已删除自传真题卷「${doc.title}」。`
-    });
-  };
-
-  const handleRestorePresets = async () => {
-    if (!isHydrated) return;
-    const nextDocs = await restorePresetExamDocumentsAsync(docs);
-    setDocs(nextDocs);
-    setNotice({
-      tone: 'emerald',
-      text: '已恢复高数与线代 2 份默认期末样卷（您自传的真题卷已保留）。'
+      text: `已删除真题卷「${doc.title}」。`
     });
   };
 
@@ -799,12 +782,6 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                             {activeExamSet.year}
                           </span>
                         )}
-                        {activeExamSet.isDemo && (
-                          <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--success)]">
-                            <Sparkles className="h-2.5 w-2.5" />
-                            内置演示卷
-                          </span>
-                        )}
                       </div>
                       <h2 className="mt-1 break-words text-sm font-semibold text-ink sm:text-base">
                         {activeExamSet.title}
@@ -982,7 +959,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     暂无已导入试卷
                   </p>
                   <p className="mt-1 text-xs text-muted">
-                    点击上方「导入试卷 / 切题」导入期末 PDF 或照片，或开启「演示模式」体验内置示例卷。
+                    点击上方「导入试卷 / 切题」导入期末 PDF 或试卷照片开始框选刷题。
                   </p>
                 </div>
               ) : (
@@ -1037,12 +1014,6 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                               {setItem.year && (
                                 <span className="tabular-nums rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted">
                                   {setItem.year}
-                                </span>
-                              )}
-                              {setItem.isDemo && (
-                                <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--success-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--success)]">
-                                  <Sparkles className="h-2.5 w-2.5" />
-                                  内置演示卷
                                 </span>
                               )}
                             </div>
@@ -1192,7 +1163,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
               title={
                 canUseAiChunking
                   ? '开启后将按 3000 字分段调用模型拆题并自动打标知识点与难度（失败自动回退本地切分）'
-                  : '配置真实非空 API Key 并关闭演示模式后可用'
+                  : '在「设置」中配置模型 API Key 后可用'
               }
               className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                 canUseAiChunking && useAiChunking
@@ -1202,15 +1173,6 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
               <span>AI 智能拆题</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleRestorePresets()}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:border-accent/35 hover:bg-surface/70 hover:text-ink"
-            >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-              <span>恢复默认样卷</span>
             </button>
           </div>
 
@@ -1587,16 +1549,9 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                           ).then((nextDocs) => setDocs(nextDocs));
                         }}
                       />
-                      {doc.isPreset ? (
-                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                          <Sparkles className="h-2.5 w-2.5" />
-                          内置样卷
-                        </span>
-                      ) : (
-                        <span className="inline-flex shrink-0 items-center rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
-                          自传试卷
-                        </span>
-                      )}
+                      <span className="inline-flex shrink-0 items-center rounded-md bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                        已入库
+                      </span>
                       <span className="text-[11px] font-medium text-muted">
                         {doc.chunkCount} 题
                       </span>
@@ -1628,17 +1583,15 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     <span className="h-4 w-4 rounded-full bg-canvas shadow-sm" />
                   </button>
 
-                  {!doc.isPreset && (
-                    <button
-                      type="button"
-                      aria-label={`删除试卷 ${doc.title}`}
-                      onClick={() => void handleDeleteDoc(doc)}
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted/80 transition-colors hover:bg-rose-500/100/10 hover:text-rose-600 dark:text-rose-400"
-                      title="删除自传试卷"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    aria-label={`删除试卷 ${doc.title}`}
+                    onClick={() => void handleDeleteDoc(doc)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted/80 transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:text-rose-400"
+                    title="删除试卷"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
 
                   <button
                     type="button"

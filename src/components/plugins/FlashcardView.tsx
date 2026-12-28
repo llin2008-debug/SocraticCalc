@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import {
   deleteFlashcard,
-  ensureDemoFlashcards,
   exportDeckToMarkdown,
   listFlashcards,
   reviewFlashcard,
@@ -66,7 +65,6 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
   const loadAndInit = useCallback(async () => {
     setIsHydrated(false);
-    await ensureDemoFlashcards(modelConfig.demoMode);
     const loaded = await listFlashcards();
     setCards(loaded);
 
@@ -80,7 +78,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
     setReviewQueueIds(dueIds);
     setFlipState({ cardId: null, flipped: false, count: 0 });
     setIsHydrated(true);
-  }, [modelConfig.demoMode]);
+  }, []);
 
   useEffect(() => {
     void loadAndInit();

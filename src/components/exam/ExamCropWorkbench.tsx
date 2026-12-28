@@ -23,7 +23,6 @@ import { extractImageFileFromClipboard } from '../chat/imageUtils';
 import { blobToDataUrl, dataUrlToBlob } from '../../lib/db/assets';
 import {
   addQuestionsBatch,
-  createDemoFullExamPageBlob,
   createExamSet
 } from '../../lib/db/examSetRepo';
 import {
@@ -562,18 +561,6 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
     return () => window.removeEventListener('paste', handlePaste);
   }, [open, handleAppendImages]);
 
-  const handleLoadDemoPage = async () => {
-    try {
-      const demoFile = await createDemoFullExamPageBlob();
-      await handleAppendImages([demoFile], '已加载演示试卷页');
-      if (!examTitle.trim()) {
-        setExamTitle('2026 高数期末模拟切题卷（演示）');
-      }
-    } catch (err) {
-      setStatusError(err instanceof Error ? err.message : '加载演示卷页失败。');
-    }
-  };
-
   const handleChangePage = async (targetPage: number) => {
     if (targetPage < 1 || targetPage > totalPages || targetPage === currentPage) {
       return;
@@ -909,11 +896,7 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
       if (controller.signal.aborted) return;
       handleUpdateCropText(id, isStaged, res.text);
       setExpandedTextIds((prev) => ({ ...prev, [id]: true }));
-      setStatusTip(
-        res.isDemo
-          ? '演示模式已回显预置题干，可直接微调上下标后归档。'
-          : '已识别并回显题干文本，可按需手动微调上下标。'
-      );
+      setStatusTip('已识别并回显题干文本，可按需手动微调上下标。');
     } catch (err) {
       if (controller.signal.aborted) return;
       setStatusError(
@@ -1179,17 +1162,6 @@ export const ExamCropWorkbench: React.FC<ExamCropWorkbenchProps> = ({
                   追加到已有试卷
                 </button>
               </div>
-
-              {modelConfig.demoMode && sourceKind === 'none' && (
-                <button
-                  type="button"
-                  onClick={() => void handleLoadDemoPage()}
-                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 transition-colors hover:bg-emerald-100"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>加载演示试卷页</span>
-                </button>
-              )}
             </div>
 
             {targetMode === 'create' ? (

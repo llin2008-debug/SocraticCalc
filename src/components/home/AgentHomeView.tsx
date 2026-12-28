@@ -56,7 +56,6 @@ export interface AgentHomeViewProps {
   enabledGems: GemPlugin[];
   activeGemId: string;
   flashcardEnabled: boolean;
-  demoMode: boolean;
   storageRevision?: number;
   urgentDdlSummary?: {
     agentName: string;
@@ -120,8 +119,19 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
     maxHeight: number;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isComposingRef = useRef(false);
   const gemTriggerRef = useRef<HTMLButtonElement | null>(null);
   const gemMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = promptTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.max(72, Math.min(el.scrollHeight, 200));
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 200 ? 'auto' : 'hidden';
+  }, [promptDraft]);
 
   useEffect(() => {
     setSelectedGemId(activeGemId);
@@ -361,18 +371,26 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
         className="sc-composer-elevated rounded-2xl border border-border bg-canvas px-4 pb-3 pt-3.5 transition-all focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/10"
       >
         <textarea
+          ref={promptTextareaRef}
           data-home-prompt-input="true"
           rows={3}
           value={promptDraft}
           onChange={(e) => setPromptDraft(e.target.value)}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            isComposingRef.current = false;
+          }}
           onKeyDown={(e) => {
+            if (isComposingRef.current || e.nativeEvent.isComposing) return;
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               handleSubmit();
             }
           }}
           placeholder="输入一道高数 / 线代题目或概念，回车开始分步引导…"
-          className="w-full resize-none bg-transparent text-sm leading-relaxed text-ink placeholder:text-muted/65 focus:outline-none sm:text-[15px]"
+          className="min-h-[72px] max-h-[200px] w-full resize-none bg-transparent text-sm leading-relaxed text-ink placeholder:text-muted/65 focus:outline-none sm:text-[15px]"
         />
 
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 pt-1.5">

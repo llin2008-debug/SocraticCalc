@@ -1,27 +1,8 @@
 import { sendChatCompletion, type ChatMessage } from '../../services/llm';
 import type { ModelConfig } from '../../types/settings';
-import { DEMO_PRESET_OCR_TEXTS } from '../db/examSetRepo';
-
-function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('OCR aborted', 'AbortError'));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new DOMException('OCR aborted', 'AbortError'));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
 
 /**
- * 识别单道切题图片中的题干与 LaTeX 公式（demoMode 下不发外网直接回显预置题干）
+ * 识别单道切题图片中的题干与 LaTeX 公式（统一走已配置的视觉模型接口）
  */
 export async function extractQuestionTextFromImage(params: {
   modelConfig: ModelConfig;
@@ -29,16 +10,7 @@ export async function extractQuestionTextFromImage(params: {
   demoIndex?: number;
   signal?: AbortSignal;
 }): Promise<{ text: string; isDemo: boolean }> {
-  const { modelConfig, imageDataUrl, demoIndex = 0, signal } = params;
-
-  if (modelConfig.demoMode) {
-    await waitWithAbort(260, signal);
-    const idx = Math.abs(demoIndex) % DEMO_PRESET_OCR_TEXTS.length;
-    return {
-      text: DEMO_PRESET_OCR_TEXTS[idx],
-      isDemo: true
-    };
-  }
+  const { modelConfig, imageDataUrl, signal } = params;
 
   const messages: ChatMessage[] = [
     {

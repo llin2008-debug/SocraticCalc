@@ -13,7 +13,6 @@ import {
   Plus,
   RefreshCw,
   Settings,
-  Sparkles,
   Trash2,
   X
 } from 'lucide-react';
@@ -66,7 +65,6 @@ export interface AppSidebarProps {
   sendingSessionId: string | null;
   subjects: ReadonlyArray<SubjectDefinition>;
   examSets?: ExamSetWithStats[];
-  demoMode: boolean;
   personalizationOpen: boolean;
   personalAgentDrawerOpen?: boolean;
   personalAgentHasAlert?: boolean;
@@ -87,7 +85,6 @@ export interface AppSidebarProps {
   onDeleteSession: (sessionId: string) => void;
   onOpenNewSubject: () => void;
   onSelectExamSet?: (examSetId: string) => void;
-  onToggleDemoMode: () => void;
   onTogglePersonalization: () => void;
   onOpenSettings: () => void;
 }
@@ -124,7 +121,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   activeSessionId,
   sendingSessionId,
   subjects,
-  demoMode,
   personalizationOpen,
   personalAgentDrawerOpen = false,
   personalAgentHasAlert = false,
@@ -144,7 +140,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onToggleArchiveSession,
   onDeleteSession,
   onOpenNewSubject,
-  onToggleDemoMode,
   onTogglePersonalization,
   onOpenSettings
 }) => {
@@ -727,28 +722,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           <div className="flex flex-col items-center gap-1">
             <button
               type="button"
-              role="switch"
-              aria-checked={demoMode}
-              aria-label={demoMode ? '演示开（点击关闭）' : '演示关（点击开启）'}
-              title={demoMode ? '演示开（点击切换）' : '演示关（点击切换）'}
-              onClick={onToggleDemoMode}
-              className={`relative inline-flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
-                demoMode
-                  ? 'text-[var(--success)] hover:bg-canvas/70'
-                  : 'text-muted hover:bg-canvas/70 hover:text-ink'
-              }`}
-            >
-              <Sparkles className="h-4 w-4" />
-              {demoMode && (
-                <span
-                  aria-hidden="true"
-                  className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[var(--success)]"
-                />
-              )}
-            </button>
-
-            <button
-              type="button"
               data-personalization-trigger="true"
               aria-label="打开个性化"
               title="个性化主题与排版"
@@ -922,35 +895,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                 )}
               </div>
             )}
-
-            <button
-              type="button"
-              role="switch"
-              aria-checked={demoMode}
-              onClick={onToggleDemoMode}
-              className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink/80 transition-colors hover:bg-canvas/65 hover:text-ink"
-              title="切换免 API Key 演示模式"
-            >
-              <span className="inline-flex items-center gap-2">
-                <span
-                  aria-hidden="true"
-                  className={`h-2 w-2 rounded-full transition-colors ${
-                    demoMode ? 'bg-[var(--success)]' : 'bg-ink/20'
-                  }`}
-                />
-                <span>{demoMode ? '演示模式 · 开' : '演示模式 · 关'}</span>
-              </span>
-              <span
-                aria-hidden="true"
-                className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
-                  demoMode
-                    ? 'justify-end bg-[var(--success)]'
-                    : 'justify-start bg-ink/15'
-                }`}
-              >
-                <span className="h-3 w-3 rounded-full bg-white shadow-sm" />
-              </span>
-            </button>
 
             <div className="flex items-center gap-1">
               <button

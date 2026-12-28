@@ -33,6 +33,7 @@ import {
   sanitizeSettingsForBackup,
   type SanitizedBackupSettings
 } from '../db/backup';
+import { isLegacyDemoRecord } from '../db/legacyDemoCleanup';
 import {
   db,
   type DeclarativePluginRecord,
@@ -158,6 +159,7 @@ export function decomposeLocalBundleToSyncRecords(
   }
 
   for (const m of bundle.mistakes) {
+    if (isLegacyDemoRecord('mistake', m.id)) continue;
     push('mistake', m.id, m.createdAt, m);
   }
 
@@ -170,7 +172,7 @@ export function decomposeLocalBundleToSyncRecords(
   }
 
   for (const doc of bundle.ragDocs) {
-    if (doc.isPreset) continue;
+    if (doc.isPreset || isLegacyDemoRecord('rag_doc', doc.id)) continue;
     push('rag_doc', doc.id, doc.updatedAt || doc.uploadedAt, doc);
   }
 
@@ -207,6 +209,7 @@ export function decomposeLocalBundleToSyncRecords(
   }
 
   for (const meta of bundle.mistakeCoachMetas) {
+    if (isLegacyDemoRecord('mistake_meta', meta.mistakeId)) continue;
     push('mistake_meta', meta.mistakeId, meta.updatedAt, meta);
   }
 

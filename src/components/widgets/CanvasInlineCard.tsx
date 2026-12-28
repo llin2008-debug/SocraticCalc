@@ -8,7 +8,6 @@ import {
   Sparkles
 } from 'lucide-react';
 import {
-  isOfficialDemoCanvasId,
   loadCanvasArtifact,
   type StoredCanvasArtifactRecord
 } from '../../lib/widgets/canvasArtifactStorage';
@@ -35,28 +34,16 @@ export interface CanvasInlineCardProps {
 export const CanvasInlineCard: React.FC<CanvasInlineCardProps> = React.memo(
   ({
     artifact,
-    demoMode = false,
     isSplitOpenForThis = false,
     onOpenCanvas,
     onOpenCanvasFullscreen,
     onInsertLatex,
     onSendPrompt
   }) => {
-    const canAutoRunDemo = Boolean(
-      demoMode &&
-        artifact.isOfficialDemo &&
-        isOfficialDemoCanvasId(artifact.artifactId)
-    );
-    const [shouldLoad, setShouldLoad] = useState(canAutoRunDemo);
+    const [shouldLoad, setShouldLoad] = useState(false);
     const [record, setRecord] = useState<StoredCanvasArtifactRecord | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
-
-    useEffect(() => {
-      if (canAutoRunDemo) {
-        setShouldLoad(true);
-      }
-    }, [canAutoRunDemo]);
 
     useEffect(() => {
       if (!shouldLoad || isSplitOpenForThis) return;

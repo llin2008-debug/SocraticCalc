@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
@@ -89,6 +91,7 @@ import type {
   StudyPlanData
 } from '../../types/personalAgent';
 import type { AppSettings } from '../../types/settings';
+import { isModelConfigReady } from '../settings/settingsStorage';
 import { MathMarkdown } from '../common/MathMarkdown';
 
 export interface PersonalAgentPaneProps {
@@ -102,6 +105,7 @@ export interface PersonalAgentPaneProps {
   onProfileChange: (next: PersonalAgentProfile) => void;
   onBriefingRead?: () => void;
   onOpenPdfInCropWorkbench?: (pdfFile: File) => void;
+  onOpenSettings?: () => void;
   pendingDraft?: { text: string; nonce: number } | null;
   onConsumePendingDraft?: () => void;
   /** 可选指定默认打开轨道：general=日常管家；coach=本周教练 Wxx */
@@ -227,6 +231,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   onProfileChange,
   onBriefingRead,
   onOpenPdfInCropWorkbench,
+  onOpenSettings,
   pendingDraft,
   onConsumePendingDraft,
   requestedTrack,
@@ -281,9 +286,19 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [icsExportTip, setIcsExportTip] = useState('');
   const [handoffBanner, setHandoffBanner] = useState('');
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+
+  const modelReady = isModelConfigReady(settings.modelConfig);
 
   const abortRef = useRef<AbortController | null>(null);
+  const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const shouldAutoScrollRef = useRef(true);
+  const isProgrammaticScrollRef = useRef(false);
+  const programmaticScrollTimerRef = useRef<number | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const touchStartYRef = useRef<number | null>(null);
+  const isComposingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scannedPdfFilesRef = useRef<Map<string, File>>(new Map());
@@ -483,10 +498,137 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     };
   }, [open, planRevision]);
 
+  const scrollAgentToBottom = useCallback((behavior: ScrollBehavior) => {
+    const scroller = messagesScrollRef.current;
+    if (!scroller) return;
+    isProgrammaticScrollRef.current = true;
+    if (programmaticScrollTimerRef.current !== null) {
+      window.clearTimeout(programmaticScrollTimerRef.current);
+    }
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior });
+    programmaticScrollTimerRef.current = window.setTimeout(
+      () => {
+        isProgrammaticScrollRef.current = false;
+        programmaticScrollTimerRef.current = null;
+      },
+      behavior === 'smooth' ? 320 : 60
+    );
+  }, []);
+
+  // 监听消息滚动容器：只要用户上滑看历史即停止自动跟随，滚回底部 80px 内再恢复
   useEffect(() => {
-    if (!open) return;
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [displayedMessages.length, streamText, streamEvents.length, open]);
+    if (!open || settingsOpen) return;
+    const scroller = messagesScrollRef.current;
+    if (!scroller) return;
+
+    lastScrollTopRef.current = scroller.scrollTop;
+
+    const handleWheel = (event: WheelEvent) => {
+      if (event.deltaY < -2) {
+        shouldAutoScrollRef.current = false;
+      }
+    };
+    const handleTouchStart = (event: TouchEvent) => {
+      touchStartYRef.current = event.touches[0]?.clientY ?? null;
+    };
+    const handleTouchMove = (event: TouchEvent) => {
+      if (touchStartYRef.current === null) return;
+      const currentY = event.touches[0]?.clientY ?? touchStartYRef.current;
+      if (currentY - touchStartYRef.current > 8) {
+        shouldAutoScrollRef.current = false;
+      }
+    };
+    const handleTouchEnd = () => {
+      touchStartYRef.current = null;
+    };
+    const handleScroll = () => {
+      if (scroller.clientHeight === 0) return;
+      const currentTop = scroller.scrollTop;
+      const distFromBottom =
+        scroller.scrollHeight - (currentTop + scroller.clientHeight);
+      if (
+        !isProgrammaticScrollRef.current &&
+        currentTop < lastScrollTopRef.current - 6
+      ) {
+        shouldAutoScrollRef.current = false;
+      }
+      if (distFromBottom <= 80) {
+        shouldAutoScrollRef.current = true;
+        setShowScrollToBottom(false);
+      } else if (distFromBottom > 140) {
+        setShowScrollToBottom(true);
+      }
+      lastScrollTopRef.current = currentTop;
+    };
+
+    scroller.addEventListener('wheel', handleWheel, { passive: true });
+    scroller.addEventListener('touchstart', handleTouchStart, { passive: true });
+    scroller.addEventListener('touchmove', handleTouchMove, { passive: true });
+    scroller.addEventListener('touchend', handleTouchEnd, { passive: true });
+    scroller.addEventListener('scroll', handleScroll, { passive: true });
+
+    return () => {
+      scroller.removeEventListener('wheel', handleWheel);
+      scroller.removeEventListener('touchstart', handleTouchStart);
+      scroller.removeEventListener('touchmove', handleTouchMove);
+      scroller.removeEventListener('touchend', handleTouchEnd);
+      scroller.removeEventListener('scroll', handleScroll);
+    };
+  }, [open, settingsOpen, activeTrack, viewingArchiveWeek]);
+
+  // 切换轨道或打开抽屉时重置自动跟随并定位到底部
+  useEffect(() => {
+    if (!open || settingsOpen) return;
+    shouldAutoScrollRef.current = true;
+    setShowScrollToBottom(false);
+    const rafId = window.requestAnimationFrame(() => {
+      scrollAgentToBottom('auto');
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [open, settingsOpen, activeTrack, viewingArchiveWeek, scrollAgentToBottom]);
+
+  // 智能自动跟随：仅当用户位于底部附近时才跟随滚动，流式阶段走 auto 防止抢屏抖动
+  useEffect(() => {
+    if (!open || settingsOpen) return;
+    if (shouldAutoScrollRef.current) {
+      scrollAgentToBottom(isSending ? 'auto' : 'smooth');
+      return;
+    }
+    const scroller = messagesScrollRef.current;
+    if (!scroller) return;
+    const distFromBottom =
+      scroller.scrollHeight - (scroller.scrollTop + scroller.clientHeight);
+    if (distFromBottom > 140) {
+      setShowScrollToBottom(true);
+    }
+  }, [
+    displayedMessages.length,
+    streamText,
+    streamEvents.length,
+    isSending,
+    open,
+    settingsOpen,
+    scrollAgentToBottom
+  ]);
+
+  // 多行输入自动伸缩高度（单行起跳，平滑增高至 220px，未超限隐藏滚动条不裁切）
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.max(36, Math.min(el.scrollHeight, 220));
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 220 ? 'auto' : 'hidden';
+  }, [inputText, open, activeTrack, settingsOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (programmaticScrollTimerRef.current !== null) {
+        window.clearTimeout(programmaticScrollTimerRef.current);
+        programmaticScrollTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -835,6 +977,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       };
 
       const effectiveTrack = options?.trackOverride ?? activeTrack;
+      shouldAutoScrollRef.current = true;
+      setShowScrollToBottom(false);
       const baseHistory =
         effectiveTrack === 'coach'
           ? getLatestCoachMessages()
@@ -1353,8 +1497,35 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           onBackToChat={() => setSettingsOpen(false)}
         />
       ) : (
-        <>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4">
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div
+            ref={messagesScrollRef}
+            data-agent-scroll-container="true"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 space-y-4"
+          >
+            {!modelReady && (
+              <div
+                data-agent-unconfigured-key-banner="true"
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="leading-relaxed">
+                    尚未配置模型 API Key 或接口地址，请先在设置中配置后再发起指令。
+                  </span>
+                </div>
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-accent-hover"
+                  >
+                    去配置模型
+                  </button>
+                )}
+              </div>
+            )}
             {!threadHydrated ? (
               <div className="flex items-center gap-2 text-xs text-muted">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
@@ -1512,7 +1683,10 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                               })}
                             </div>
                           )}
-                          <div className="max-w-[85%] rounded-2xl bg-surface/90 px-3.5 py-2.5 text-xs leading-relaxed text-ink sm:text-[13px]">
+                          <div
+                            data-agent-user-bubble="true"
+                            className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-surface/90 px-3.5 py-2.5 text-xs leading-relaxed text-ink sm:text-[13px]"
+                          >
                             {msg.text}
                           </div>
                         </div>
@@ -1676,6 +1850,24 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
             )}
           </div>
 
+          {showScrollToBottom && (
+            <div className="pointer-events-none relative z-10 flex justify-center -mt-9 mb-1">
+              <button
+                type="button"
+                data-agent-scroll-bottom-btn="true"
+                onClick={() => {
+                  shouldAutoScrollRef.current = true;
+                  setShowScrollToBottom(false);
+                  scrollAgentToBottom('smooth');
+                }}
+                className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-ink/15 bg-canvas/95 px-3 py-1 text-[11px] font-medium text-ink shadow-md backdrop-blur-sm transition-colors hover:border-accent/40 hover:text-accent"
+              >
+                <ArrowDown className="h-3 w-3" />
+                <span>回到底部</span>
+              </button>
+            </div>
+          )}
+
           {/* 底部待确认操作栏（完全权限关闭且存在未处理 L3 项时固定展示在输入框正上方） */}
           {!fullAutoMode && (
             <AgentPendingConfirmBar
@@ -1821,22 +2013,11 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                 </div>
               )}
 
-            <div className="sc-composer-elevated flex items-end gap-2 rounded-2xl border border-border bg-canvas px-2.5 py-2 focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/10">
-              <button
-                type="button"
-                data-agent-attach-btn="true"
-                disabled={isSending || attachmentBusy || pendingAttachments.length >= MAX_AGENT_ATTACHMENTS}
-                onClick={() => fileInputRef.current?.click()}
-                title="上传附件（图片 / PDF / MD / TXT / LaTeX / ICS / CSV / HTML / JSON，也支持拖拽与粘贴截图）"
-                aria-label="上传附件"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-45"
-              >
-                {attachmentBusy ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                ) : (
-                  <Paperclip className="h-4 w-4" />
-                )}
-              </button>
+            {/* 上文下键两层全宽多行输入卡片（对齐解题页，彻底消除多行截断与左右挤压） */}
+            <div
+              data-personal-agent-composer="true"
+              className="sc-composer-elevated flex flex-col rounded-2xl border border-border bg-canvas transition-all focus-within:border-accent/55 focus-within:ring-2 focus-within:ring-accent/10"
+            >
               <textarea
                 ref={inputRef}
                 data-personal-agent-input="true"
@@ -1844,43 +2025,71 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
                 onPaste={handleComposerPaste}
+                onCompositionStart={() => {
+                  isComposingRef.current = true;
+                }}
+                onCompositionEnd={() => {
+                  isComposingRef.current = false;
+                }}
                 onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing) return;
+                  if (isComposingRef.current || e.nativeEvent.isComposing) return;
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     void handleSend();
                   }
                 }}
-                placeholder={`指挥${profile.name}排计划、传文件/截图或抽背抽认卡…`}
-                className="max-h-28 min-h-[28px] flex-1 resize-none bg-transparent py-1 text-xs leading-5 text-ink placeholder:text-muted/65 focus:outline-none sm:text-[13px]"
+                placeholder={`指挥${profile.name}排计划、写晚间汇报、传文件/截图或抽背抽认卡…`}
+                className="w-full min-h-[36px] max-h-[220px] resize-none bg-transparent px-3.5 pb-1 pt-2.5 text-[13px] leading-6 text-ink placeholder:text-muted/65 focus:outline-none sm:text-sm"
               />
-              {isSending ? (
-                <button
-                  type="button"
-                  aria-label="停止执行"
-                  onClick={() => abortRef.current?.abort()}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white hover:bg-rose-700"
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  data-personal-agent-send="true"
-                  disabled={
-                    (!inputText.trim() && pendingAttachments.length === 0) ||
-                    attachmentBusy
-                  }
-                  onClick={() => void handleSend()}
-                  aria-label="发送指令"
-                  className="sc-btn-primary inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl shadow-sm disabled:cursor-not-allowed"
-                >
-                  <ArrowUp className="h-4 w-4" />
-                </button>
-              )}
+              <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-0.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-agent-attach-btn="true"
+                    disabled={isSending || attachmentBusy || pendingAttachments.length >= MAX_AGENT_ATTACHMENTS}
+                    onClick={() => fileInputRef.current?.click()}
+                    title="上传附件（图片 / PDF / MD / TXT / LaTeX / ICS / CSV / HTML / JSON，也支持拖拽与粘贴截图）"
+                    aria-label="上传附件"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-45"
+                  >
+                    {attachmentBusy ? (
+                      <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                    ) : (
+                      <Paperclip className="h-4 w-4" />
+                    )}
+                  </button>
+                  <span className="hidden text-[11px] text-muted/60 sm:inline">
+                    Enter 发送 · Shift+Enter 换行
+                  </span>
+                </div>
+                {isSending ? (
+                  <button
+                    type="button"
+                    aria-label="停止执行"
+                    onClick={() => abortRef.current?.abort()}
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white hover:bg-rose-700"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-personal-agent-send="true"
+                    disabled={
+                      (!inputText.trim() && pendingAttachments.length === 0) ||
+                      attachmentBusy
+                    }
+                    onClick={() => void handleSend()}
+                    aria-label="发送指令"
+                    className="sc-btn-primary inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl shadow-sm disabled:cursor-not-allowed"
+                  >
+                    <ArrowUp className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );
@@ -1892,24 +2101,24 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       data-personal-agent-page-view={isPageView ? 'true' : 'false'}
       className="flex h-full min-h-0 flex-col bg-canvas text-ink"
     >
-      {/* 顶栏：全页模式对齐错题本无框编辑页头，抽屉模式保持紧凑 */}
+      {/* 顶栏：全页模式对齐错题本无框编辑页头，移动端收紧间距防标题挤压 */}
       <div
-        className={`flex shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-canvas ${
-          isPageView ? 'px-5 py-4 sm:px-6' : 'px-4 py-2.5'
+        className={`flex shrink-0 items-start justify-between gap-2 border-b border-border/80 bg-canvas sm:items-center ${
+          isPageView ? 'px-3.5 py-2.5 sm:px-6 sm:py-4' : 'px-3.5 py-2.5 sm:px-4'
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-start gap-2 sm:items-center sm:gap-2.5">
           {!isPageView && (
-            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-xs font-semibold text-accent">
+            <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-xs font-semibold text-accent sm:mt-0">
               {profile.badge}
             </span>
           )}
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1 space-y-1 sm:space-y-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               {isPageView ? (
                 <h1
                   data-personal-agent-title="true"
-                  className="truncate text-xl tracking-tight text-ink sm:text-2xl"
+                  className="max-w-full truncate text-base tracking-tight text-ink sm:text-2xl"
                   style={{ fontFamily: 'var(--font-display)', fontWeight: 600 }}
                 >
                   {profile.name}
@@ -1917,7 +2126,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               ) : (
                 <h2
                   data-personal-agent-title="true"
-                  className="truncate text-sm font-semibold text-ink"
+                  className="max-w-full truncate text-sm font-semibold text-ink"
                 >
                   {profile.name}
                 </h2>
@@ -1947,7 +2156,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                 role="tablist"
                 aria-label="Agent 工作轨道"
                 data-agent-track-switcher="true"
-                className="ml-1 inline-flex shrink-0 items-center rounded-xl bg-surface/85 p-0.5 text-[11px] ring-1 ring-ink/[0.06]"
+                className="inline-flex shrink-0 items-center rounded-xl bg-surface/85 p-0.5 text-[11px] ring-1 ring-ink/[0.06] sm:ml-1"
               >
                 <button
                   type="button"
@@ -1958,7 +2167,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                     setActiveTrack('general');
                     setViewingArchiveWeek(null);
                   }}
-                  className={`rounded-lg px-2 py-0.5 font-medium transition-colors ${
+                  className={`whitespace-nowrap rounded-lg px-2 py-0.5 font-medium transition-colors ${
                     activeTrack === 'general'
                       ? 'bg-canvas text-ink shadow-xs'
                       : 'text-muted hover:text-ink'
@@ -1975,7 +2184,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                     setActiveTrack('coach');
                     setViewingArchiveWeek(null);
                   }}
-                  className={`rounded-lg px-2 py-0.5 font-medium transition-colors ${
+                  className={`whitespace-nowrap rounded-lg px-2 py-0.5 font-medium transition-colors ${
                     activeTrack === 'coach'
                       ? 'bg-canvas text-accent shadow-xs'
                       : 'text-muted hover:text-ink'

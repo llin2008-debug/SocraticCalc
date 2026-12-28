@@ -303,7 +303,7 @@ function validateModelConfigForRemote(config: ModelConfig): {
   if (!trimmedBaseUrl || !trimmedModel) {
     throw new LlmServiceError(
       'INVALID_CONFIG',
-      '请先在设置中填写 Base URL 与 Model Name，或开启免 Key 演示模式。'
+      '请先在「设置」中配置模型的 Base URL、API Key 与 Model Name。'
     );
   }
 
@@ -663,7 +663,7 @@ export function formatLlmErrorMessage(
   }
 
   if (status === 402 || code === 'PAYMENT') {
-    return `模型账户余额不足（HTTP 402），请检查服务商额度或先切至左下角「演示开」。${detailSuffix}`;
+    return `模型账户余额不足（HTTP 402），请检查服务商额度或更换模型配置。${detailSuffix}`;
   }
 
   if (status === 404 || code === 'NOT_FOUND') {
@@ -684,7 +684,7 @@ export function formatLlmErrorMessage(
 
   if ((status !== undefined && status >= 500) || code === 'SERVER') {
     const statusLabel = status !== undefined ? `HTTP ${status}` : '服务异常';
-    return `模型服务暂时波动（${statusLabel}），建议稍后重试或一键切至左下角「演示开」离线体验。${detailSuffix}`;
+    return `模型服务暂时波动（${statusLabel}），请稍后重试或检查模型配置。${detailSuffix}`;
   }
 
   if (code === 'TIMEOUT') {
@@ -692,11 +692,11 @@ export function formatLlmErrorMessage(
       options.timeoutSeconds && options.timeoutSeconds > 0
         ? `超过 ${options.timeoutSeconds} 秒无响应`
         : '模型响应超时';
-    return `请求超时（${timeoutText}），模型服务暂时波动或网络不畅，建议重试或一键切至左下角「演示开」离线体验。${detailSuffix}`;
+    return `请求超时（${timeoutText}），模型服务暂时波动或网络不畅，请稍后重试。${detailSuffix}`;
   }
 
   if (code === 'NETWORK') {
-    return `网络连接中断或无法访问转发接口，模型服务暂时波动或网络中断，建议重试或一键切至左下角「演示开」离线体验。${detailSuffix}`;
+    return `网络连接中断或无法访问转发接口，请检查网络或代理配置后重试。${detailSuffix}`;
   }
 
   if (status !== undefined) {
@@ -708,8 +708,8 @@ export function formatLlmErrorMessage(
     options.apiKey
   );
   return fallbackText
-    ? `模型服务暂时波动或网络中断：${fallbackText}。建议重试或一键切至左下角「演示开」离线体验。`
-    : '模型服务暂时波动或网络中断，建议重试或一键切至左下角「演示开」离线体验。';
+    ? `模型服务暂时波动或网络中断：${fallbackText}。请稍后重试。`
+    : '模型服务暂时波动或网络中断，请稍后重试。';
 }
 
 function buildFriendlyHttpError(
@@ -765,16 +765,6 @@ export async function sendChatCompletion(
   messages: ChatMessage[],
   options: LlmRequestOptions = {}
 ): Promise<LlmResponse> {
-  if (config.demoMode) {
-    return {
-      content:
-        '【免 Key 演示模式】第 1 步已打通大模型统一服务层接口。后续接入苏格拉底提示词后，此处将分步引导你完成题目推理。',
-      model: config.model || 'demo-socratic-v1',
-      isDemo: true,
-      hasChoices: true
-    };
-  }
-
   const { trimmedBaseUrl, trimmedModel } = validateModelConfigForRemote(config);
 
   if (isCapacitorNative()) {
@@ -927,18 +917,6 @@ export async function sendChatCompletionStream(
   messages: ChatMessage[],
   options: LlmStreamRequestOptions = {}
 ): Promise<LlmResponse> {
-  if (config.demoMode) {
-    const demoText =
-      '【免 Key 演示模式】已启用统一流式服务层接口。';
-    options.onDelta?.(demoText, demoText);
-    return {
-      content: demoText,
-      model: config.model || 'demo-socratic-v1',
-      isDemo: true,
-      hasChoices: true
-    };
-  }
-
   const { trimmedBaseUrl, trimmedModel } = validateModelConfigForRemote(config);
 
   if (isCapacitorNative()) {

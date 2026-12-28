@@ -81,7 +81,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
     baseUrl: '',
     apiKey: '',
     model: '',
-    demoMode: true
+    demoMode: false
   },
   toneConfig: {
     preset: 'encouraging',
@@ -89,6 +89,24 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   },
   enableRag: true
 };
+
+/** 判断模型配置是否就绪（云端端点要求填写 API Key，本机 localhost 允许免 Key） */
+export function isModelConfigReady(config: ModelConfig): boolean {
+  const baseUrl = config.baseUrl.trim();
+  const model = config.model.trim();
+  if (!baseUrl || !model) return false;
+  if (config.apiKey.trim().length > 0) return true;
+  try {
+    const parsed = new URL(baseUrl);
+    return (
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === '::1'
+    );
+  } catch {
+    return false;
+  }
+}
 
 const VALID_TONE_PRESETS = new Set<TutorTonePreset>([
   'encouraging',
@@ -125,25 +143,13 @@ export function detectProviderPresetId(baseUrl: string): ProviderPresetId {
   return 'custom';
 }
 
-function readLegacyDemoMode(): boolean | undefined {
-  if (typeof window === 'undefined') return undefined;
-  try {
-    const legacy = window.localStorage.getItem(LEGACY_DEMO_MODE_KEY);
-    if (legacy === 'true') return true;
-    if (legacy === 'false') return false;
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
-
-function normalizeModelConfig(raw: unknown, fallbackDemoMode: boolean): ModelConfig {
+function normalizeModelConfig(raw: unknown): ModelConfig {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   return {
     baseUrl: typeof obj.baseUrl === 'string' ? obj.baseUrl : '',
     apiKey: typeof obj.apiKey === 'string' ? obj.apiKey : '',
     model: typeof obj.model === 'string' ? obj.model : '',
-    demoMode: typeof obj.demoMode === 'boolean' ? obj.demoMode : fallbackDemoMode
+    demoMode: false
   };
 }
 
@@ -163,16 +169,12 @@ function normalizeToneConfig(raw: unknown): TutorToneConfig {
 }
 
 /**
- * 从浏览器 localStorage 读取应用设置；支持旧版 demoMode 键平滑迁移与异常安全回退
+ * 从浏览器 localStorage 读取应用设置；v3 强制将历史 demoMode 归一为 false 并提供异常安全回退
  */
 export function loadAppSettings(): AppSettings {
-  const legacyDemo = readLegacyDemoMode();
-  const fallbackDemoMode =
-    legacyDemo ?? DEFAULT_APP_SETTINGS.modelConfig.demoMode;
-
   if (typeof window === 'undefined') {
     return {
-      modelConfig: { ...DEFAULT_APP_SETTINGS.modelConfig, demoMode: fallbackDemoMode },
+      modelConfig: { ...DEFAULT_APP_SETTINGS.modelConfig, demoMode: false },
       toneConfig: { ...DEFAULT_APP_SETTINGS.toneConfig },
       enableRag: DEFAULT_APP_SETTINGS.enableRag
     };
@@ -182,7 +184,7 @@ export function loadAppSettings(): AppSettings {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) {
       return {
-        modelConfig: { ...DEFAULT_APP_SETTINGS.modelConfig, demoMode: fallbackDemoMode },
+        modelConfig: { ...DEFAULT_APP_SETTINGS.modelConfig, demoMode: false },
         toneConfig: { ...DEFAULT_APP_SETTINGS.toneConfig },
         enableRag: DEFAULT_APP_SETTINGS.enableRag
       };
@@ -194,7 +196,7 @@ export function loadAppSettings(): AppSettings {
     }
 
     return {
-      modelConfig: normalizeModelConfig(parsed.modelConfig, fallbackDemoMode),
+      modelConfig: normalizeModelConfig(parsed.modelConfig),
       toneConfig: normalizeToneConfig(parsed.toneConfig),
       enableRag:
         typeof parsed.enableRag === 'boolean'
@@ -203,7 +205,7 @@ export function loadAppSettings(): AppSettings {
     };
   } catch {
     return {
-      modelConfig: { ...DEFAULT_APP_SETTINGS.modelConfig, demoMode: fallbackDemoMode },
+      modelConfig: { ...DEFAULT_APP_SETTINGS.modelConfig, demoMode: false },
       toneConfig: { ...DEFAULT_APP_SETTINGS.toneConfig },
       enableRag: DEFAULT_APP_SETTINGS.enableRag
     };
@@ -211,7 +213,7 @@ export function loadAppSettings(): AppSettings {
 }
 
 /**
- * 将应用设置持久化至浏览器 localStorage（异常静默兜底）
+ * 将应用设置持久化至浏览器 localStorage（v3 始终写入 demoMode: false，异常静默兜底）
  */
 export function saveAppSettings(settings: AppSettings): void {
   if (typeof window === 'undefined') return;
@@ -220,7 +222,7 @@ export function saveAppSettings(settings: AppSettings): void {
       baseUrl: settings.modelConfig.baseUrl,
       apiKey: settings.modelConfig.apiKey,
       model: settings.modelConfig.model,
-      demoMode: settings.modelConfig.demoMode
+      demoMode: false
     },
     toneConfig: {
       preset: settings.toneConfig.preset,
@@ -231,10 +233,7 @@ export function saveAppSettings(settings: AppSettings): void {
 
   try {
     window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
-    window.localStorage.setItem(
-      LEGACY_DEMO_MODE_KEY,
-      String(normalized.modelConfig.demoMode)
-    );
+    window.localStorage.setItem(LEGACY_DEMO_MODE_KEY, 'false');
   } catch {
     // 忽略隐私/无痕模式或存储空间满引起的写入异常
   }

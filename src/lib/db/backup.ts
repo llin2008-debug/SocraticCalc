@@ -157,7 +157,7 @@ export function sanitizeSettingsForBackup(
     modelConfig: {
       baseUrl: settings.modelConfig.baseUrl,
       model: settings.modelConfig.model,
-      demoMode: settings.modelConfig.demoMode
+      demoMode: false
     },
     toneConfig: {
       preset: settings.toneConfig.preset,
@@ -754,10 +754,7 @@ export async function restoreFromBackupPayload(
             typeof payload.settings.modelConfig?.model === 'string'
               ? payload.settings.modelConfig.model
               : currentSettings.modelConfig.model,
-          demoMode:
-            typeof payload.settings.modelConfig?.demoMode === 'boolean'
-              ? payload.settings.modelConfig.demoMode
-              : currentSettings.modelConfig.demoMode
+          demoMode: false
         },
         toneConfig: {
           preset:

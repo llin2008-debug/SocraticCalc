@@ -8,7 +8,6 @@ import {
   X
 } from 'lucide-react';
 import {
-  isOfficialDemoCanvasId,
   loadCanvasArtifact,
   type StoredCanvasArtifactRecord
 } from '../../lib/widgets/canvasArtifactStorage';
@@ -36,7 +35,6 @@ export interface CanvasSplitPaneProps {
 export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
   artifact,
   fullscreen,
-  demoMode = false,
   onToggleFullscreen,
   onClose,
   onInsertLatex,
@@ -115,12 +113,8 @@ export const CanvasSplitPane: React.FC<CanvasSplitPaneProps> = ({
 
   if (!artifact) return null;
 
-  const isOfficialDemo = Boolean(
-    artifact.isOfficialDemo || record?.isOfficialDemo
-  );
-  const canAutoRunDemoCanvas = Boolean(
-    demoMode && isOfficialDemo && isOfficialDemoCanvasId(artifact.artifactId)
-  );
+  const isOfficialDemo = false;
+  const canAutoRunDemoCanvas = false;
   const fromWebSearch = Boolean(
     artifact.fromWebSearch || record?.fromWebSearch
   );

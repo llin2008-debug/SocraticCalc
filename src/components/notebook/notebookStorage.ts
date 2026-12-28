@@ -7,7 +7,6 @@
  */
 import type { MistakeItem, MistakeSource } from '../../types/mistake';
 import type { SubjectType } from '../../types/rag';
-import { MOCK_MISTAKES } from '../../data/mockMistakes';
 import {
   MISTAKES_STORAGE_KEY,
   loadMistakes,
@@ -197,49 +196,6 @@ export function toggleMistakeMastered(id: string, existing: MistakeItem[] = load
   const next = existing.map((item) => (item.id === id ? { ...item, mastered: !item.mastered } : item));
   saveMistakes(next);
   return next;
-}
-
-function hasStoredRaw(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    const raw = window.localStorage.getItem(MISTAKES_STORAGE_KEY);
-    return raw !== null && raw.trim() !== '';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * 首次打开且本地键完全不存在时载入示例错题。
- * 若用户已经主动删空（存储为 `[]`）或已有真实错题，则绝不自动重新注入，避免覆盖/打扰。
- */
-export function seedMockMistakesIfEmpty(): MergeMistakesResult {
-  if (hasStoredRaw()) return { next: loadMistakes(), added: 0, skipped: 0, invalid: 0, total: 0 };
-  if (typeof window === 'undefined') return { next: [], added: 0, skipped: 0, invalid: 0, total: 0 };
-  // 直接写初始示例：此时已确认权威键不存在，不触碰任何真实收录。
-  const seeded = MOCK_MISTAKES.map((item) => ({ ...item, tags: [...item.tags] }));
-  saveMistakes(seeded);
-  return { next: seeded, added: seeded.length, skipped: 0, invalid: 0, total: MOCK_MISTAKES.length };
-}
-
-/** 用户主动点击「载入示例错题」：只补充缺失示例，不覆盖/删除真实错题。 */
-export function loadMockMistakeExamples(): MergeMistakesResult {
-  const existing = loadMistakes();
-  const seenIds = new Set(existing.map((item) => item.id));
-  const seenQuestions = new Set(existing.map((item) => `${item.subject}|${normalizeText(item.question)}`));
-  const candidates = MOCK_MISTAKES.map((item) => ({ ...item, tags: [...item.tags] }));
-  const accepted: MistakeItem[] = [];
-  let skipped = 0;
-  for (const item of candidates) {
-    const semantic = `${item.subject}|${normalizeText(item.question)}`;
-    if (seenIds.has(item.id) || seenQuestions.has(semantic)) { skipped += 1; continue; }
-    seenIds.add(item.id);
-    seenQuestions.add(semantic);
-    accepted.push(item);
-  }
-  const next = [...accepted, ...existing];
-  if (accepted.length > 0) saveMistakes(next);
-  return { next, added: accepted.length, skipped, invalid: 0, total: candidates.length };
 }
 
 /** 生成带元信息的 JSON 备份文本（不修改数据）。 */

@@ -34,22 +34,18 @@ import type {
 import type { SubjectType } from '../../types/rag';
 import type { ModelConfig } from '../../types/settings';
 import { MISTAKES_STORAGE_KEY, loadMistakes } from '../../services/mistakeStorage';
-import {
-  buildDemoStudyGuide,
-  generateStudyGuide
-} from '../../services/studyGuide';
+import { generateStudyGuide } from '../../services/studyGuide';
 import { exportStudyGuideHtml } from '../../services/exportHtml';
+import { isModelConfigReady } from '../settings/settingsStorage';
 import { MathMarkdown } from '../common/MathMarkdown';
 import {
   NOTEBOOK_IMPORT_MAX_BYTES,
   NotebookImportError,
   deleteMistakesByIds,
   downloadMistakesBackup,
-  loadMockMistakeExamples,
   mergeImportedMistakes,
   notifyMistakesChanged,
   parseMistakesImportText,
-  seedMockMistakesIfEmpty,
   serializeMistakesBackup,
   toggleMistakeMastered
 } from './notebookStorage';
@@ -66,11 +62,10 @@ export interface PendingStudyGuideLaunch {
   nonce: number;
 }
 
-/** 与成员 A 的挂载契约一致（src/App.tsx 的错题本标签直接传这四项，可选支持 Agent 确认卡触发学案生成）。 */
 export interface NotebookViewProps {
   modelConfig: ModelConfig;
-  demoMode: boolean;
   storageRevision: number;
+  onOpenSettings?: () => void;
   onMistakesMutated: () => void;
   pendingStudyGuideLaunch?: PendingStudyGuideLaunch | null;
   onConsumeStudyGuideLaunch?: () => void;
@@ -134,8 +129,8 @@ function feedbackClass(tone: Feedback['tone']): string {
 
 export function NotebookView({
   modelConfig,
-  demoMode,
   storageRevision,
+  onOpenSettings,
   onMistakesMutated,
   pendingStudyGuideLaunch = null,
   onConsumeStudyGuideLaunch
@@ -153,47 +148,30 @@ export function NotebookView({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
   const callbackRef = useRef(onMistakesMutated);
-  const initializedRef = useRef(false);
   const consumedGuideNonceRef = useRef<number | null>(null);
 
   const [guideSize, setGuideSize] = useState<StudyGuideSize>('standard');
-  const [guide, setGuide] = useState<StudyGuidePayload | null>(() => (
-    demoMode ? buildDemoStudyGuide(loadMistakes(), 'standard') : null
-  ));
-  const [previewHtml, setPreviewHtml] = useState(() => {
-    if (!demoMode) return '';
-    return renderStudyGuideHtml(buildDemoStudyGuide(loadMistakes(), 'standard'));
-  });
+  const [guide, setGuide] = useState<StudyGuidePayload | null>(null);
+  const [previewHtml, setPreviewHtml] = useState('');
   const [generating, setGenerating] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [guideError, setGuideError] = useState<string | null>(null);
   const [guideTipsOpen, setGuideTipsOpen] = useState(false);
   const [guideSourceNote, setGuideSourceNote] = useState(
-    demoMode ? '演示模式 · 内置示例数据' : '专属生成 · 仅使用你错题本中的题目'
+    '专属生成 · 仅使用你错题本中的题目'
   );
+  const modelReady = isModelConfigReady(modelConfig);
 
   useEffect(() => {
     callbackRef.current = onMistakesMutated;
   }, [onMistakesMutated]);
 
-  // storageRevision 由成员 A 递增（如解题页新收藏/导入恢复）；每次变化都从权威 localStorage 重读。
+  // storageRevision 递增（如解题页新收藏/导入恢复/同步落盘）；每次变化都从权威 localStorage 重读。
   useEffect(() => {
-    const seeded = seedMockMistakesIfEmpty();
-    const next = seeded.added > 0 ? seeded.next : loadMistakes();
-    setMistakes(next);
+    setMistakes(loadMistakes());
     setSelectedIds(new Set());
     setPendingDeleteId(null);
     setConfirmBulkDelete(false);
-    if (!initializedRef.current) {
-      initializedRef.current = true;
-      if (seeded.added > 0) {
-        setFeedback({
-          tone: 'info',
-          text: `已放入 ${seeded.added} 道示例错题，方便直接体验。你在解题对话里真实收录的错题不会被示例覆盖。`
-        });
-      }
-    }
-    if (seeded.added > 0) void notifyMistakesChanged(callbackRef.current);
   }, [storageRevision]);
 
   // 跨标签页同步：另一个标签页修改同一个权威键时刷新本页视图。
@@ -236,22 +214,6 @@ export function NotebookView({
     setGuideError(null);
     onConsumeStudyGuideLaunch?.();
   }, [onConsumeStudyGuideLaunch, pendingStudyGuideLaunch]);
-
-  // 演示开关切换：重新打开演示时立即回到零 Key 示例；关闭时等待用户主动生成专属学案。
-  useEffect(() => {
-    if (demoMode) {
-      // v2-next 已内置统一的演示学案分支：直接用真实服务/错题生成，避免维护两套示例载荷。
-      const payload = buildDemoStudyGuide(loadMistakes(), guideSize);
-      setGuide(payload);
-      setPreviewHtml(renderStudyGuideHtml(payload));
-      setGuideSourceNote('演示模式 · 统一服务内置示例');
-    } else {
-      setGuide(null);
-      setPreviewHtml('');
-      setGuideSourceNote('专属生成 · 仅使用你错题本中的题目');
-    }
-    setGuideError(null);
-  }, [demoMode]);
 
   const subjectCounts = useMemo(() => ({
     all: mistakes.length,
@@ -346,15 +308,6 @@ export function NotebookView({
     });
   }
 
-  function handleLoadMock(): void {
-    setBusyAction('load-mock');
-    const result = loadMockMistakeExamples();
-    const message = result.added > 0
-      ? `已补充 ${result.added} 道示例错题${result.skipped ? `，${result.skipped} 道已存在自动跳过` : ''}；你的真实错题保持不动。`
-      : '示例错题已经在错题本里了，无需重复载入。';
-    void commitNext(result.next, message, 'load-mock', () => setSelectedIds(new Set()));
-  }
-
   function toggleVisibleSelection(): void {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -425,26 +378,19 @@ export function NotebookView({
     setGenerating(true);
     setGuideError(null);
     try {
-      let payload: StudyGuidePayload;
-      // 优先使用勾选错题；未勾选时用当前筛选结果，再退回全部。
       const chosen = selectedIds.size > 0
         ? mistakes.filter((item) => selectedIds.has(item.id))
         : filteredMistakes.length > 0 ? filteredMistakes : mistakes;
-      if (demoMode) {
-        // 零 Key 演示：与真实模式共用统一服务，由真实 v2-next 的 demo 分支生成。
-        payload = await generateStudyGuide(chosen, guideSize, modelConfig, true);
-      } else {
-        if (chosen.length === 0) {
-          throw new Error('错题本里还没有可用的错题。请先收录至少一道错题，或打开演示模式体验示例学案。');
-        }
-        payload = await generateStudyGuide(chosen, guideSize, modelConfig, false);
+      if (chosen.length === 0) {
+        throw new Error('错题本里还没有可用的错题，请先在解题对话收藏或导入错题后再生成专属学案。');
       }
+      const payload = await generateStudyGuide(chosen, guideSize, modelConfig, false);
       if (!payload || !Array.isArray(payload.practiceProblems) || !Array.isArray(payload.mistakeReviews) || !Array.isArray(payload.knowledgePoints)) {
         throw new Error('返回的学案数据结构不完整，请点击重试。');
       }
-      setGuideSourceNote(demoMode
-        ? `演示模式 · ${STUDY_GUIDE_SUBJECT_LABELS[payload.subject]}内置示例`
-        : `专属生成 · 使用 ${chosen.length} 道${selectedIds.size > 0 ? '已勾选' : '当前'}错题`);
+      setGuideSourceNote(
+        `专属生成 · 使用 ${chosen.length} 道${selectedIds.size > 0 ? '已勾选' : '当前'}错题`
+      );
       const html = renderStudyGuideHtml(payload);
       setGuide(payload);
       setPreviewHtml(html);
@@ -637,11 +583,7 @@ export function NotebookView({
                 <div className="rounded-2xl border border-dashed border-border bg-surface/55 px-5 py-10 text-center">
                   <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-accent-soft text-accent"><BookOpen className="h-7 w-7" aria-hidden="true" /></span>
                   <h2 className="mt-3.5 text-lg font-bold text-ink">错题本还是空的</h2>
-                  <p className="mx-auto mt-1.5 max-w-md text-sm leading-6 text-muted">在「解题对话」里答错变式题会被自动收录，手动收藏的题也会出现在这里。也可以先载入示例错题，看看复盘卡片和打印学案长什么样。</p>
-                  <div className="mt-4 flex flex-wrap justify-center gap-2.5">
-                    <button type="button" className={PRIMARY_BUTTON} disabled={activeBusy} onClick={handleLoadMock}><RefreshCw className={`h-4 w-4 ${busyAction === 'load-mock' ? 'animate-spin' : ''}`} aria-hidden="true" />载入示例错题</button>
-                    <button type="button" className={SECONDARY_BUTTON} onClick={() => setViewMode('guide')}><FileText className="h-4 w-4" aria-hidden="true" />看看示例学案</button>
-                  </div>
+                  <p className="mx-auto mt-1.5 max-w-md text-sm leading-6 text-muted">在「解题对话」里答错变式题、手动收藏题目，或在个人管家的教练工具箱导入 Markdown 错题后，它们都会出现在这里。</p>
                 </div>
               ) : filteredMistakes.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-border bg-surface/55 px-5 py-9 text-center">
@@ -733,9 +675,6 @@ export function NotebookView({
                   })}
                   <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 text-xs text-muted">
                     <span>当前显示 {filteredMistakes.length} / {mistakes.length} 道错题</span>
-                    <button type="button" className="inline-flex min-h-[32px] items-center gap-1 rounded-lg px-2 font-semibold text-accent transition hover:bg-accent-soft disabled:opacity-50" disabled={activeBusy} onClick={handleLoadMock}>
-                      <RefreshCw className={`h-3.5 w-3.5 ${busyAction === 'load-mock' ? 'animate-spin' : ''}`} aria-hidden="true" />补充示例错题（不覆盖真实收录）
-                    </button>
                   </div>
                 </div>
               )}
@@ -769,10 +708,25 @@ export function NotebookView({
               </div>
 
               <p className="rounded-xl bg-surface/55 px-3 py-2 text-xs leading-5 text-muted">
-                <span className="font-medium text-ink">{demoMode ? '演示依据：' : '生成范围：'}</span>
+                <span className="font-medium text-ink">生成范围：</span>
                 {selectedIds.size > 0 ? `已勾选 ${nonDemoScopeCount} 道错题` : `当前筛选 ${nonDemoScopeCount} 道错题`}。
-                {demoMode ? '采用内置演示分支，不消耗 API 额度。' : modelConfig.model ? `模型：${modelConfig.model}` : '使用当前模型配置。'}
+                {modelConfig.model ? `模型：${modelConfig.model}` : '请先在设置中配置模型接口。'}
               </p>
+
+              {!modelReady && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+                  <span>尚未配置模型 API Key，暂时无法生成专属学案。</span>
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-medium text-white hover:bg-accent-hover"
+                    >
+                      去设置
+                    </button>
+                  )}
+                </div>
+              )}
 
               {guideError && (
                 <div role="alert" className="sc-popover-enter rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-xs leading-5 text-rose-700 dark:text-rose-200">

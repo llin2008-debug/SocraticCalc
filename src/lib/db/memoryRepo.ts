@@ -327,50 +327,6 @@ export async function deleteMemory(id: string): Promise<boolean> {
   return true;
 }
 
-const DEMO_SAMPLE_MEMORIES: ReadonlyArray<CreateMemoryInput> = [
-  {
-    kind: 'preference',
-    topic: '讲解节奏偏好',
-    insight:
-      '希望先点出几何直观或矩阵特殊结构，再引导代数变形；每步收尾提醒检查边界与符号。',
-    tags: ['分步引导', '结构直观'],
-    enabled: true
-  },
-  {
-    kind: 'weakness',
-    topic: '等价无穷小加减项陷阱',
-    insight:
-      '求 $\\lim_{x\\to 0}\\frac{x-\\sin x}{x^3}$ 等加减相消极限时容易误用等价无穷小，需优先考虑泰勒展开至与分母同阶。',
-    tags: ['极限', '等价无穷小', '泰勒展开'],
-    enabled: true
-  }
-];
-
-let demoMemorySeedPromise: Promise<boolean> | null = null;
-
-/**
- * demoMode: true 且记忆库为空时，预置 2 条示例记忆（preference + weakness）
- */
-export async function ensureDemoMemories(demoMode: boolean): Promise<boolean> {
-  if (!demoMode || typeof window === 'undefined') return false;
-  if (demoMemorySeedPromise) return demoMemorySeedPromise;
-
-  demoMemorySeedPromise = (async () => {
-    try {
-      const existing = await listMemories();
-      if (existing.length > 0) return false;
-      for (const seed of DEMO_SAMPLE_MEMORIES) {
-        await createMemory(seed);
-      }
-      return true;
-    } finally {
-      demoMemorySeedPromise = null;
-    }
-  })();
-
-  return demoMemorySeedPromise;
-}
-
 function scoreMemoryRelevance(
   memory: LearnerMemoryItem,
   queryTokens: Set<string>,

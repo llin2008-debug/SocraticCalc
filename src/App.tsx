@@ -44,10 +44,7 @@ import { NewSubjectModal } from './components/subjects/NewSubjectModal';
 import { useChatSessions } from './hooks/useChatSessions';
 import { useMobileBackGuard } from './hooks/useMobileBackGuard';
 import { blurActiveElement } from './lib/ui/mobileFocusGuard';
-import {
-  ensureDemoExamSet,
-  listExamSetsWithStats
-} from './lib/db/examSetRepo';
+import { listExamSetsWithStats } from './lib/db/examSetRepo';
 import {
   ensureDailyBriefingIfEnabled,
   getLocalDateKey,
@@ -62,8 +59,7 @@ import {
   PERSONAL_AGENT_PROFILE_CHANGE_EVENT
 } from './lib/agent/personalAgentProfile';
 import type { PersonalAgentHostBridge } from './lib/agent/personalAgentTools';
-import { ensureDemoFlashcards, listDueFlashcards } from './lib/plugins/flashcardService';
-import { ensureDemoMemories } from './lib/db/memoryRepo';
+import { listDueFlashcards } from './lib/plugins/flashcardService';
 import { loadMistakesWithSync } from './services/mistakeStorage';
 import { resolveSubjectMeta } from './lib/subjects/subjectStorage';
 import {
@@ -529,8 +525,36 @@ export default function App() {
     dismissStorageWarning
   } = useChatSessions(storageRevision);
 
-  const demoMode = settings.modelConfig.demoMode;
   const sidebarCollapsed = Boolean(appearance.sidebarCollapsed);
+
+  // v3 一次性精确 ID 清理：仅移除历史版本自动注入的预置样卷、演示卷与 mock-m-1/2/3（并写入 sync tombstone 防复活）
+  useEffect(() => {
+    if (!isHydrated) return;
+    let cancelled = false;
+    void import('./lib/db/legacyDemoCleanup')
+      .then((mod) => mod.runLegacyDemoDataCleanupOnce())
+      .then((res) => {
+        if (cancelled) return;
+        const removedAny =
+          res.removedRagDocIds.length > 0 ||
+          res.removedExamSetIds.length > 0 ||
+          res.removedMistakeIds.length > 0;
+        if (removedAny) {
+          setAuxDataRevision((prev) => prev + 1);
+          setExamSetsRevision((prev) => prev + 1);
+          setExternalMistakeRevision((prev) => prev + 1);
+          if (syncStatus !== 'disabled') {
+            syncControllerRef.current?.scheduleDebouncedPush();
+          }
+        }
+      })
+      .catch(() => {
+        // 清理失败不影响主应用运行
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isHydrated]);
 
   useEffect(() => {
     saveAppSettings(settings);
@@ -561,25 +585,15 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    void ensureDemoExamSet(demoMode)
-      .then(() => listExamSetsWithStats())
-      .then((loaded) => {
-        if (!cancelled) {
-          setExamSets(loaded);
-        }
-      });
+    void listExamSetsWithStats().then((loaded) => {
+      if (!cancelled) {
+        setExamSets(loaded);
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [demoMode, storageRevision, examSetsRevision]);
-
-  useEffect(() => {
-    if (demoMode && appearance.flashcardPluginEnabled && storageRevision === 0) {
-      void ensureDemoFlashcards(true).then(() => {
-        setAuxDataRevision((prev) => prev + 1);
-      });
-    }
-  }, [demoMode, appearance.flashcardPluginEnabled, storageRevision]);
+  }, [storageRevision, examSetsRevision]);
 
   useEffect(() => {
     if (!appearance.flashcardPluginEnabled) {
@@ -616,12 +630,6 @@ export default function App() {
     pendingExamQuestion,
     sessions.length
   ]);
-
-  useEffect(() => {
-    if (demoMode && storageRevision === 0) {
-      void ensureDemoMemories(true);
-    }
-  }, [demoMode, storageRevision]);
 
   // 本地任意业务数据变化后自动 2.5s 防抖推送（跳过首次挂载与刚拉回远端触发的刷新，避免空回推）
   useEffect(() => {
@@ -745,16 +753,6 @@ export default function App() {
       return tab;
     });
   }, [agentNavLabel, appearance.flashcardPluginEnabled, dueFlashcardCount]);
-
-  const toggleDemoMode = () => {
-    setSettings((prev) => ({
-      ...prev,
-      modelConfig: {
-        ...prev.modelConfig,
-        demoMode: !prev.modelConfig.demoMode
-      }
-    }));
-  };
 
   const handleToggleEnableRag = (next: boolean) => {
     setSettings((prev) => ({
@@ -947,16 +945,13 @@ export default function App() {
     };
   }, [combinedAuxRevision]);
 
-  // 每日首次打开应用静默推送 0-Token 学习简报（直接读取实时到期卡与错题，避免演示初始化竞态）
+  // 每日首次打开应用静默推送 0-Token 学习简报
   useEffect(() => {
     if (!isHydrated || !studyAssetsHydrated || dailyBriefingCheckedRef.current) {
       return;
     }
     dailyBriefingCheckedRef.current = true;
     void (async () => {
-      if (demoMode && appearance.flashcardPluginEnabled) {
-        await ensureDemoFlashcards(true);
-      }
       const [dueCards, mistakes] = await Promise.all([
         appearance.flashcardPluginEnabled
           ? listDueFlashcards()
@@ -977,7 +972,6 @@ export default function App() {
   }, [
     activeTab,
     appearance.flashcardPluginEnabled,
-    demoMode,
     isHydrated,
     personalAgentDrawerOpen,
     personalAgentProfile,
@@ -1076,7 +1070,6 @@ export default function App() {
     activeGem,
     dueFlashcardCount,
     pendingMistakeCount,
-    demoMode,
     syncSummary
   });
   agentBridgeStateRef.current = {
@@ -1089,7 +1082,6 @@ export default function App() {
     activeGem,
     dueFlashcardCount,
     pendingMistakeCount,
-    demoMode,
     syncSummary
   };
 
@@ -1122,7 +1114,7 @@ export default function App() {
           archivedSessionCount: s.sessions.filter((x) => x.archived).length,
           dueFlashcardCount: s.dueFlashcardCount,
           pendingMistakeCount: s.pendingMistakeCount,
-          demoMode: s.demoMode,
+          demoMode: false,
           syncSummary: s.syncSummary
         };
       },
@@ -1361,7 +1353,6 @@ export default function App() {
               sendingSessionId={sendingSessionId}
               subjects={subjects}
               examSets={examSets}
-              demoMode={demoMode}
               personalizationOpen={personalizationOpen}
               personalAgentDrawerOpen={personalAgentDrawerOpen}
               personalAgentHasAlert={personalAgentHasAlert}
@@ -1392,7 +1383,6 @@ export default function App() {
                 setNewSubjectOpen(true);
               }}
               onSelectExamSet={handleBackToExamSet}
-              onToggleDemoMode={toggleDemoMode}
               onTogglePersonalization={() => {
                 setMobileSidebarOpen(false);
                 setPersonalizationOpen((prev) => !prev);
@@ -1423,7 +1413,6 @@ export default function App() {
           sendingSessionId={sendingSessionId}
           subjects={subjects}
           examSets={examSets}
-          demoMode={demoMode}
           personalizationOpen={personalizationOpen}
           personalAgentDrawerOpen={personalAgentDrawerOpen}
           personalAgentHasAlert={personalAgentHasAlert}
@@ -1446,7 +1435,6 @@ export default function App() {
           onDeleteSession={handleDeleteSession}
           onOpenNewSubject={() => setNewSubjectOpen(true)}
           onSelectExamSet={handleBackToExamSet}
-          onToggleDemoMode={toggleDemoMode}
           onTogglePersonalization={() => setPersonalizationOpen((prev) => !prev)}
           onOpenSettings={() => setSettingsOpen(true)}
         />
@@ -1554,6 +1542,7 @@ export default function App() {
                 onProfileChange={setPersonalAgentProfile}
                 onBriefingRead={handlePersonalAgentBriefingRead}
                 onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
+                onOpenSettings={() => setSettingsOpen(true)}
                 pendingDraft={pendingAgentDraft}
                 onConsumePendingDraft={handleConsumePendingAgentDraft}
                 requestedTrack={requestedAgentTrack}
@@ -1596,7 +1585,6 @@ export default function App() {
                   enabledGems={enabledGems}
                   activeGemId={activeGem?.id ?? appearance.activeGemId}
                   flashcardEnabled={appearance.flashcardPluginEnabled}
-                  demoMode={demoMode}
                   storageRevision={combinedAuxRevision}
                   urgentDdlSummary={urgentDdlInfo.homeSummary}
                   onOpenPersonalAgent={(track) => {
@@ -1668,8 +1656,8 @@ export default function App() {
                 >
                   <LazyNotebookView
                     modelConfig={settings.modelConfig}
-                    demoMode={demoMode}
                     storageRevision={storageRevision + externalMistakeRevision}
+                    onOpenSettings={() => setSettingsOpen(true)}
                     onMistakesMutated={handleMistakesMutated}
                     pendingStudyGuideLaunch={pendingStudyGuideLaunch}
                     onConsumeStudyGuideLaunch={() =>
@@ -1754,7 +1742,6 @@ export default function App() {
                   }
                 >
                   <LazyMemoryPanelView
-                    demoMode={demoMode}
                     quotaTier={searchConfig.quotaTier}
                     memoryInjectionEnabled={appearance.memoryInjectionEnabled}
                     subjects={subjects}
@@ -1835,6 +1822,7 @@ export default function App() {
                 onProfileChange={setPersonalAgentProfile}
                 onBriefingRead={handlePersonalAgentBriefingRead}
                 onOpenPdfInCropWorkbench={handleOpenPdfInCropWorkbench}
+                onOpenSettings={() => setSettingsOpen(true)}
                 pendingDraft={pendingAgentDraft}
                 onConsumePendingDraft={handleConsumePendingAgentDraft}
                 requestedTrack={requestedAgentTrack}

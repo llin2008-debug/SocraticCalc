@@ -13,7 +13,6 @@ import {
   PlugZap,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   Upload,
   X
 } from 'lucide-react';
@@ -99,7 +98,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
-  const [autoDisabledDemo, setAutoDisabledDemo] = useState(false);
   const [proxyBaseUrlDraft, setProxyBaseUrlDraft] = useState(() =>
     getConfiguredApiBaseUrl()
   );
@@ -156,7 +154,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setShowApiKey(false);
     setShowSearchKeys(false);
     setTestResult(null);
-    setAutoDisabledDemo(false);
     setPendingRestore(null);
     setBackupNotice(null);
     setProxyBaseSavedTip(null);
@@ -215,13 +212,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const updateModelConfig = (patch: Partial<ModelConfig>, clearProbe = true) => {
     if (clearProbe) {
       setTestResult(null);
-      setAutoDisabledDemo(false);
     }
     onChange({
       ...settings,
       modelConfig: {
         ...settings.modelConfig,
-        ...patch
+        ...patch,
+        demoMode: false
       }
     });
   };
@@ -229,7 +226,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSelectProviderPreset = (presetId: ProviderPresetId) => {
     setSelectedPreset(presetId);
     setTestResult(null);
-    setAutoDisabledDemo(false);
 
     if (presetId === 'custom') {
       return;
@@ -254,7 +250,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     setTesting(true);
     setTestResult(null);
-    setAutoDisabledDemo(false);
 
     try {
       const result = await testModelConnection(settings.modelConfig, {
@@ -262,21 +257,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
       if (!controller.signal.aborted) {
         setTestResult(result);
-        const latest = settingsRef.current;
-        if (
-          result.ok &&
-          latest.modelConfig.apiKey.trim().length > 0 &&
-          latest.modelConfig.demoMode
-        ) {
-          onChange({
-            ...latest,
-            modelConfig: {
-              ...latest.modelConfig,
-              demoMode: false
-            }
-          });
-          setAutoDisabledDemo(true);
-        }
       }
     } finally {
       if (probeAbortRef.current === controller) {
@@ -664,33 +644,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="min-w-0 flex-1">
                       <p className="font-medium break-words">{testResult.message}</p>
 
-                      {testResult.ok && autoDisabledDemo && (
-                        <p
-                          data-auto-disabled-demo="true"
-                          className="mt-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-200"
-                        >
-                          连接成功，已自动关闭「免 Key 演示模式」，可直接开始真实对话
-                        </p>
-                      )}
-
-                      {testResult.ok && !autoDisabledDemo && settings.modelConfig.demoMode && (
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-500/20 pt-2">
-                          <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
-                            当前仍处于免 Key 演示模式，可直接切换：
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => updateModelConfig({ demoMode: false }, false)}
-                            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700"
-                          >
-                            切换为真实模型
-                          </button>
-                        </div>
-                      )}
-
-                      {testResult.ok && !autoDisabledDemo && !settings.modelConfig.demoMode && (
+                      {testResult.ok && (
                         <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-300">
-                          已启用真实模型接口，可直接开始苏格拉底对话。
+                          模型接口连通正常，可直接开始解题与个人管家对话。
                         </p>
                       )}
                     </div>
@@ -707,39 +663,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {/* 区块 3：运行与检索偏好 */}
           <section className="divide-y divide-ink/10 rounded-2xl border border-ink/10 bg-canvas px-4 py-1 shadow-sm">
-            <div className="flex items-center justify-between gap-3 py-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  <p className="text-xs font-semibold text-ink">
-                    免 Key 演示模式
-                  </p>
-                </div>
-                <p className="mt-0.5 text-[11px] text-muted">
-                  与顶栏开关实时同步，开启后无需填 Key 即可演练全部流程
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.modelConfig.demoMode}
-                aria-label="切换免 Key 演示模式"
-                onClick={() =>
-                  updateModelConfig(
-                    { demoMode: !settings.modelConfig.demoMode },
-                    false
-                  )
-                }
-                className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                  settings.modelConfig.demoMode
-                    ? 'justify-end bg-emerald-500'
-                    : 'justify-start bg-ink/25'
-                }`}
-              >
-                <span className="h-5 w-5 rounded-full bg-white shadow-sm" />
-              </button>
-            </div>
-
             <div className="flex items-center justify-between gap-3 py-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">

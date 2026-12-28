@@ -17,9 +17,20 @@ import {
 import { retrieveExamChunks } from '../src/lib/rag/retriever.ts';
 import { chunkExamMarkdown } from '../src/lib/rag/chunker.ts';
 import {
-  buildDemoStudyGuide,
-  parseStudyGuideJson
+  parseStudyGuideJson,
+  STUDY_GUIDE_PROBLEM_COUNTS
 } from '../src/services/studyGuide.ts';
+import {
+  DEFAULT_APP_SETTINGS,
+  isModelConfigReady,
+  loadAppSettings,
+  SETTINGS_STORAGE_KEY
+} from '../src/components/settings/settingsStorage.ts';
+import {
+  deleteExamDocument,
+  EXAM_DOCS_STORAGE_KEY,
+  loadExamDocuments
+} from '../src/lib/rag/examStorage.ts';
 import {
   renderRichText,
   renderStudyGuideHtml
@@ -151,8 +162,49 @@ import {
   loadMistakesWithSync,
   replaceAllMistakesFromBackup
 } from '../src/services/mistakeStorage.ts';
-import type { MistakeItem } from '../src/types/mistake';
+import type {
+  MistakeItem,
+  StudyGuidePayload,
+  StudyGuideSize
+} from '../src/types/mistake';
 import type { PersonalAgentMessage } from '../src/types/personalAgent';
+
+function makeFixtureStudyGuide(
+  size: StudyGuideSize = 'compact',
+  subject: 'calculus' | 'linalg' | 'mixed' = 'calculus'
+): StudyGuidePayload {
+  const count = STUDY_GUIDE_PROBLEM_COUNTS[size];
+  return {
+    title: `测试复盘学案（${size}）`,
+    subject,
+    size,
+    generatedAt: '2026-12-28T00:00:00.000Z',
+    summary: '用于离线渲染与学案仓储单测的结构化复盘学案。',
+    knowledgePoints: ['泰勒展开', '等价无穷小'],
+    formulaCheatSheet: [
+      {
+        name: '麦克劳林展开',
+        expression: '$$\\sin x = x - \\frac{x^3}{6} + o(x^3)$$',
+        usageTip: '加减相消结构必须展开至上下同阶，切勿直接等价替换。'
+      }
+    ],
+    mistakeReviews: [
+      {
+        originalQuestion: '求极限 $\\lim_{x\\to 0}\\frac{x-\\sin x}{x^3}$。',
+        errorDiagnosis: '分子加减相消误用等价无穷小。',
+        keyMethod: '将 $\\sin x$ 展开至三阶后比阶，留意 $|x|$ 边界。',
+        checkpointTip: '检查分子分母阶数与符号。'
+      }
+    ],
+    practiceProblems: Array.from({ length: count }, (_, idx) => ({
+      id: `p-${idx + 1}`,
+      difficulty: idx === 0 ? '基础' : idx === count - 1 ? '拔高' : '中等',
+      question: `巩固题 ${idx + 1}：求 $\\lim_{x\\to 0}\\frac{\\tan x - \\sin x}{x^3}$`,
+      hint: '先提取公因式或展开至 $x^3$ 阶。',
+      solution: '展开得 $\\frac{1}{2}$。'
+    }))
+  };
+}
 
 describe('chunker subject guards and operator extraction', () => {
   it('guards probability/statistics terms from misclassifying as calculus', () => {
@@ -269,7 +321,7 @@ describe('gfmTable repair and parser', () => {
   });
 });
 
-describe('studyGuide parsing and demo sizes', () => {
+describe('studyGuide parsing and v3 non-demo defaults', () => {
   const buildValidGuideJsonText = (opts?: { singleBackslash?: boolean }) => {
     const expr = opts?.singleBackslash
       ? '$$\\frac{1}{2} + \\sin x$$'
@@ -326,36 +378,85 @@ ${buildValidGuideJsonText()}
     assert.ok(res.data.mistakeReviews[0].originalQuestion.includes('\\\\'));
   });
 
-  it('generates exact demo problem counts for compact=2, standard=3, intensive=5', () => {
-    const calcMistake: MistakeItem = {
-      id: 'm1',
-      subject: 'calculus',
-      topic: '泰勒展开',
-      question: '求极限 $\\lim_{x\\to 0}\\frac{x-\\sin x}{x^3}$',
-      wrongAttempt: '把 sin x 直接换成 x',
-      correctIdea: '展开到三阶再比阶',
-      tags: ['泰勒展开'],
-      source: 'variant-wrong',
-      createdAt: '2026-12-20T00:00:00.000Z',
-      mastered: false
-    };
-    const linalgMistake: MistakeItem = {
-      id: 'm2',
-      subject: 'linalg',
-      topic: '特征值',
-      question: '求矩阵特征值',
-      correctIdea: '迹与行列式双验算',
-      tags: ['特征值'],
-      source: 'manual',
-      createdAt: '2026-12-20T00:00:00.000Z',
-      mastered: false
-    };
+  it('enforces exact problem count mapping compact=2, standard=3, intensive=5 and disables demoMode by default', () => {
+    assert.equal(STUDY_GUIDE_PROBLEM_COUNTS.compact, 2);
+    assert.equal(STUDY_GUIDE_PROBLEM_COUNTS.standard, 3);
+    assert.equal(STUDY_GUIDE_PROBLEM_COUNTS.intensive, 5);
+    assert.equal(DEFAULT_APP_SETTINGS.modelConfig.demoMode, false);
 
-    const sets: MistakeItem[][] = [[calcMistake], [linalgMistake], [calcMistake, linalgMistake]];
-    for (const mistakes of sets) {
-      assert.equal(buildDemoStudyGuide(mistakes, 'compact').practiceProblems.length, 2);
-      assert.equal(buildDemoStudyGuide(mistakes, 'standard').practiceProblems.length, 3);
-      assert.equal(buildDemoStudyGuide(mistakes, 'intensive').practiceProblems.length, 5);
+    // isModelConfigReady: cloud endpoints require non-empty apiKey; localhost allows empty key
+    assert.equal(
+      isModelConfigReady({ baseUrl: '', apiKey: '', model: '', demoMode: false }),
+      false
+    );
+    assert.equal(
+      isModelConfigReady({
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: '',
+        model: 'deepseek-flash',
+        demoMode: false
+      }),
+      false
+    );
+    assert.equal(
+      isModelConfigReady({
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-test-valid',
+        model: 'deepseek-flash',
+        demoMode: false
+      }),
+      true
+    );
+    assert.equal(
+      isModelConfigReady({
+        baseUrl: 'http://localhost:11434/v1',
+        apiKey: '',
+        model: 'qwen2.5:14b',
+        demoMode: false
+      }),
+      true
+    );
+
+    const store = new Map<string, string>();
+    store.set(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({
+        modelConfig: { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-4o', demoMode: true },
+        toneConfig: { preset: 'encouraging', customNote: '' },
+        enableRag: true
+      })
+    );
+    const prevWin = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, String(v)),
+        removeItem: (k: string) => store.delete(k)
+      }
+    };
+    try {
+      const loaded = loadAppSettings();
+      assert.equal(loaded.modelConfig.demoMode, false);
+      // Empty RAG exam storage returns [] without auto-seeding presets
+      assert.deepEqual(loadExamDocuments(), []);
+      // Legacy isPreset docs are deletable
+      const legacyDocs = [
+        {
+          id: 'legacy-1',
+          fileName: 'legacy.md',
+          title: '旧样卷',
+          subject: 'calculus' as const,
+          enabled: true,
+          rawContent: '# 旧样卷\n## 1\n内容',
+          chunkCount: 1,
+          isPreset: true,
+          uploadedAt: '2026-12-01T00:00:00.000Z'
+        }
+      ];
+      store.set(EXAM_DOCS_STORAGE_KEY, JSON.stringify(legacyDocs));
+      assert.equal(deleteExamDocument(legacyDocs, 'legacy-1').length, 0);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWin;
     }
   });
 });
@@ -367,7 +468,7 @@ describe('formatLlmErrorMessage', () => {
     assert.match(formatLlmErrorMessage(403), /无模型权限/);
 
     assert.match(formatLlmErrorMessage(402), /余额不足/);
-    assert.match(formatLlmErrorMessage(402), /演示开/);
+    assert.doesNotMatch(formatLlmErrorMessage(402), /演示开/);
 
     assert.match(formatLlmErrorMessage(404), /Base URL/);
     assert.match(formatLlmErrorMessage(404), /模型 ID/);
@@ -376,13 +477,13 @@ describe('formatLlmErrorMessage', () => {
     assert.match(formatLlmErrorMessage(429), /重新生成/);
 
     assert.match(formatLlmErrorMessage(504), /暂时波动/);
-    assert.match(formatLlmErrorMessage(504), /演示开/);
+    assert.doesNotMatch(formatLlmErrorMessage(504), /演示开/);
   });
 
   it('maps network disconnects and timeouts, and scrubs secret keys from detail text', () => {
     const netMsg = formatLlmErrorMessage(new TypeError('Failed to fetch'));
     assert.match(netMsg, /网络/);
-    assert.match(netMsg, /演示开/);
+    assert.doesNotMatch(netMsg, /演示开/);
 
     const timeoutMsg = formatLlmErrorMessage(
       new LlmServiceError('TIMEOUT', 'request timed out'),
@@ -675,7 +776,7 @@ describe('studyGuide responsive tables, pipe guard and offline safety (Batch 3)'
       mastered: false
     };
 
-    const html = renderStudyGuideHtml(buildDemoStudyGuide([sampleMistake], 'standard'));
+    const html = renderStudyGuideHtml(makeFixtureStudyGuide('standard', 'calculus'));
 
     assert.ok(html.includes('<div class="tbl-wrap'), 'Expected .tbl-wrap wrapper');
     assert.ok(html.includes('class="formula-table rtable"'), 'Expected rtable class on formula table');
@@ -1975,7 +2076,7 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
       assert.equal((await loadMistakesWithSync())[0].topic, '泰勒展开极限');
 
       // 3. Save & read study guide content (list_study_guides + read_study_guide)
-      const demoGuide = buildDemoStudyGuide(await loadMistakesWithSync(), 'compact');
+      const demoGuide = makeFixtureStudyGuide('compact', 'calculus');
       const savedGuide = await saveGeneratedStudyGuide(demoGuide);
       const listGuides = await executePersonalAgentTool(
         'manage_mistakes_and_guide',
@@ -2332,7 +2433,7 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
       assert.equal(readAfterUndo.toolMessageContent.includes('洛必达使用前提检查'), false);
 
       // 4. Study guide anti-spoiler archive to RAG + HTML/MD export + L3 delete
-      const customGuide = buildDemoStudyGuide([], 'compact');
+      const customGuide = makeFixtureStudyGuide('compact', 'calculus');
       customGuide.practiceProblems[0].solution = 'UNIQUE_SECRET_FINAL_SOLUTION_424242';
       const savedGuide = await saveGeneratedStudyGuide(customGuide);
 
@@ -2835,7 +2936,7 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
         {
           pluginId: STUDY_GUIDE_PLUGIN_ID,
           key: STUDY_GUIDE_HISTORY_KEY,
-          value: [{ id: 'restored_sg', generatedAt: '2026-12-20T00:00:00Z', payload: buildDemoStudyGuide([], 'compact') }],
+          value: [{ id: 'restored_sg', generatedAt: '2026-12-20T00:00:00Z', payload: makeFixtureStudyGuide('compact', 'calculus') }],
           updatedAt: '2026-12-20T00:00:00Z'
         }
       ]);
