@@ -71,8 +71,8 @@ import {
 } from '../../lib/subjects/subjectStorage';
 import {
   buildStage2SessionMetaMessages,
-  parseStage2SessionMetaResponse,
-  resolvePostReplySubjectFallback,
+  isGenericFillerPrompt,
+  resolveStage2SessionMeta,
   sanitizeRefinedSessionTitle
 } from '../../lib/session/sessionNaming';
 import { saveDataUrlAsAsset } from '../../lib/db/assets';
@@ -1599,48 +1599,50 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           replySnippet,
           subjects,
           shouldRefineTitle: namingCtx.shouldRefineTitle,
-          canAutoClassify: namingCtx.canAutoClassify
+          canAutoClassify: namingCtx.canAutoClassify,
+          hasImage: namingCtx.hasImage
         });
 
         const response = await sendChatCompletion(
           settings.modelConfig,
           messages,
           {
-            maxTokens: 120,
+            maxTokens: 2048,
             temperature: 0.2,
-            reasoningEffort: null,
-            timeoutMs: 15_000,
+            reasoningEffort: 'low',
+            timeoutMs: 25_000,
             signal: ctrl.signal
           }
         );
 
         if (ctrl.signal.aborted) return;
-        const parsed = parseStage2SessionMetaResponse(
-          response.content,
+        const resolved = resolveStage2SessionMeta({
+          rawResponseText: response.content,
+          finishReason: response.finishReason,
+          firstUserText: namingCtx.firstUserText,
+          assistantReplyText: replySnippet,
+          stage1Title: namingCtx.stage1Title,
+          hasImage: namingCtx.hasImage,
+          shouldRefineTitle: namingCtx.shouldRefineTitle,
+          canAutoClassify: namingCtx.canAutoClassify,
           subjects
-        );
+        });
 
-        const resolvedSubject =
-          namingCtx.canAutoClassify && parsed.subjectId && parsed.baseSubject
-            ? { subjectId: parsed.subjectId, subject: parsed.baseSubject }
-            : namingCtx.canAutoClassify
-              ? resolvePostReplySubjectFallback({
-                  firstUserText: namingCtx.firstUserText,
-                  assistantReplyText: replySnippet,
-                  subjects
-                })
-              : null;
-
-        applySessionMetaPatch(parsed.title, resolvedSubject);
+        applySessionMetaPatch(resolved.title, resolved.subject);
       } catch {
-        // 阶段二 LLM 失败或超时时静默保留阶段一标题，但仍尝试基于首轮回复为未分类会话兜底归类
-        if (!ctrl.signal.aborted && namingCtx.canAutoClassify) {
-          const fallbackSubject = resolvePostReplySubjectFallback({
+        // 阶段二 LLM 失败或超时时，仍基于首轮回复为泛指/截图标题及未分类学科做确定性兜底
+        if (!ctrl.signal.aborted) {
+          const resolved = resolveStage2SessionMeta({
+            requestFailed: true,
             firstUserText: namingCtx.firstUserText,
             assistantReplyText: replySnippet,
+            stage1Title: namingCtx.stage1Title,
+            hasImage: namingCtx.hasImage,
+            shouldRefineTitle: namingCtx.shouldRefineTitle,
+            canAutoClassify: namingCtx.canAutoClassify,
             subjects
           });
-          applySessionMetaPatch(null, fallbackSubject);
+          applySessionMetaPatch(resolved.title, resolved.subject);
         }
       } finally {
         titleNamingControllersRef.current.delete(ctrl);
@@ -2946,8 +2948,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       targetSession.messages.length === 0 &&
       isDefaultPlaceholderTitle(targetSession.title, targetSession.subject);
 
+    const hasImageAttachment = Boolean(assetId || fallbackImageDataUrl);
+    const useImageStage1Placeholder =
+      hasImageAttachment && (!trimmedText || isGenericFillerPrompt(trimmedText));
+
     const nextTitle = shouldAutoName
-      ? trimmedText
+      ? trimmedText && !useImageStage1Placeholder
         ? buildAutoSessionTitle(trimmedText, targetSession.title, AUTO_TITLE_MAX_CHARS)
         : targetSession.subjectId === UNCLASSIFIED_SUBJECT_ID
           ? '截图题引导'

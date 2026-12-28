@@ -44,8 +44,11 @@ import {
 } from '../src/lib/session/emptySession.ts';
 import {
   buildStage2SessionMetaMessages,
+  isGenericFillerPrompt,
   parseStage2SessionMetaResponse,
-  resolvePostReplySubjectFallback
+  resolvePostReplySubjectFallback,
+  resolvePostReplyTitleFallback,
+  resolveStage2SessionMeta
 } from '../src/lib/session/sessionNaming.ts';
 import { BUILTIN_SUBJECTS } from '../src/lib/subjects/subjectStorage.ts';
 import { migrateLegacyThemeId } from '../src/lib/theme/appearanceStorage.ts';
@@ -3402,5 +3405,117 @@ describe('Gemini / OpenAI-compat tool_calls streaming, thought_signature, schema
       formatted,
       '高数·§3.4 分部递推 + §3.6 双奇点判敛与 Γ 函数（E021-E026 清账）'
     );
+  });
+
+  it('detects generic filler prompts and recovers titles on blank, timeout, and finish_reason=length truncated stage-2 responses', () => {
+    // 1) 泛指口语词识别
+    assert.equal(isGenericFillerPrompt('讲讲'), true);
+    assert.equal(isGenericFillerPrompt('这题'), true);
+    assert.equal(isGenericFillerPrompt('帮我看看这道题怎么做？'), true);
+    assert.equal(isGenericFillerPrompt(''), true);
+    assert.equal(isGenericFillerPrompt('写出下列二次型的矩阵'), false);
+    assert.equal(isGenericFillerPrompt('反常积分敛散性判别'), false);
+
+    // 2) 带图/极简提示词在阶段二明确引导模型优先依据助手回复提炼标题
+    const msgs = buildStage2SessionMetaMessages({
+      userSummary: '讲讲',
+      replySnippet: '这是一道非常经典的《线性代数》基础题，核心考查二次型的矩阵定义与唯一性。',
+      subjects: BUILTIN_SUBJECTS,
+      shouldRefineTitle: true,
+      canAutoClassify: true,
+      hasImage: true
+    });
+    assert.ok(String(msgs[1].content).includes('优先依据') || String(msgs[1].content).includes('重点依据'));
+
+    const sampleReply =
+      '这是一道非常经典的《线性代数》基础题，核心考查二次型的矩阵定义与唯一性。\n① 思路切入点（核心规则）\n在 $f(x_1, x_2, x_3) = x^T A x$ 中，题目所说的“二次型的矩阵 A”默认且唯一地指对称矩阵。';
+
+    // 3) 空白响应（模拟 Gemini 思考 token 耗尽 max_tokens 后返回 content: "" + finish_reason: "length"）
+    const blankRes = resolveStage2SessionMeta({
+      rawResponseText: '',
+      finishReason: 'length',
+      firstUserText: '讲讲',
+      assistantReplyText: sampleReply,
+      stage1Title: '截图题引导',
+      hasImage: true,
+      shouldRefineTitle: true,
+      canAutoClassify: true,
+      subjects: BUILTIN_SUBJECTS
+    });
+    assert.equal(blankRes.title, '二次型的矩阵定义与唯一性');
+    assert.equal(blankRes.usedTitleFallback, true);
+    assert.equal(blankRes.subject?.subjectId, 'linalg');
+    assert.equal(blankRes.usedSubjectFallback, true);
+
+    // 4) 超长截断（finish_reason: "length" + 残缺 JSON 或半截纯文本）
+    const truncatedJsonRes = resolveStage2SessionMeta({
+      rawResponseText: '{"title": "二次型的矩',
+      finishReason: 'length',
+      firstUserText: '讲讲',
+      assistantReplyText: sampleReply,
+      stage1Title: '讲讲',
+      hasImage: true,
+      shouldRefineTitle: true,
+      canAutoClassify: true,
+      subjects: BUILTIN_SUBJECTS
+    });
+    assert.equal(truncatedJsonRes.title, '二次型的矩阵定义与唯一性');
+    assert.equal(truncatedJsonRes.usedTitleFallback, true);
+
+    const truncatedPlainRes = resolveStage2SessionMeta({
+      rawResponseText: '二次',
+      finishReason: 'length',
+      firstUserText: '这题',
+      assistantReplyText: sampleReply,
+      stage1Title: '这题',
+      hasImage: true,
+      shouldRefineTitle: true,
+      canAutoClassify: false,
+      subjects: BUILTIN_SUBJECTS
+    });
+    assert.equal(truncatedPlainRes.title, '二次型的矩阵定义与唯一性');
+    assert.equal(truncatedPlainRes.usedTitleFallback, true);
+
+    // 5) 请求超时 / 异常（requestFailed: true）
+    const timeoutRes = resolveStage2SessionMeta({
+      requestFailed: true,
+      firstUserText: '这题',
+      assistantReplyText:
+        '这道高数题需要判别反常积分 $\\int_1^{+\\infty} \\frac{\\ln(1+x^2)}{x^p} dx$ 的敛散性。',
+      stage1Title: '截图题引导',
+      hasImage: true,
+      shouldRefineTitle: true,
+      canAutoClassify: true,
+      subjects: BUILTIN_SUBJECTS
+    });
+    assert.ok(timeoutRes.title && timeoutRes.title.includes('判别反常积分'));
+    assert.equal(timeoutRes.usedTitleFallback, true);
+    assert.equal(timeoutRes.subject?.subjectId, 'calculus');
+
+    // 6) 模型直接复读泛指词 {"title":"讲讲"} 时同样触发兜底，不留「讲讲」
+    const fillerEchoRes = resolveStage2SessionMeta({
+      rawResponseText: '{"title": "讲讲", "subjectId": "linalg"}',
+      finishReason: 'stop',
+      firstUserText: '讲讲',
+      assistantReplyText: sampleReply,
+      stage1Title: '截图题引导',
+      hasImage: true,
+      shouldRefineTitle: true,
+      canAutoClassify: true,
+      subjects: BUILTIN_SUBJECTS
+    });
+    assert.equal(fillerEchoRes.title, '二次型的矩阵定义与唯一性');
+    assert.equal(fillerEchoRes.usedTitleFallback, true);
+    assert.equal(fillerEchoRes.subject?.subjectId, 'linalg');
+    assert.equal(fillerEchoRes.usedSubjectFallback, false);
+
+    // 7) 若阶段一已有明确具体标题（非泛指词），阶段二失败时绝不误覆盖阶段一标题
+    const keepStage1 = resolvePostReplyTitleFallback({
+      firstUserText: '请利用泰勒展开求 x 趋于 0 时的极限',
+      assistantReplyText: sampleReply,
+      stage1Title: '泰勒展开求极限',
+      hasImage: false
+    });
+    assert.equal(keepStage1, null);
   });
 });

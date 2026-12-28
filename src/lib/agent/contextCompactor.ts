@@ -397,8 +397,9 @@ function defaultSummarizeViaLlm(
     ],
     {
       temperature: 0.2,
-      maxTokens: 360,
-      timeoutMs: 12_000,
+      maxTokens: 2048,
+      reasoningEffort: 'low',
+      timeoutMs: 20_000,
       signal: req.signal
     }
   ).then((res) => res.content.trim());
