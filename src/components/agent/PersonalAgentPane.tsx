@@ -14,8 +14,8 @@ import {
   Minimize2,
   Paperclip,
   RefreshCw,
-  RotateCcw,
   ShieldAlert,
+  Shrink,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -44,7 +44,10 @@ import { CoachDiagnosticCard } from './CoachDiagnosticCard';
 import { CoachReviewModal } from './CoachReviewModal';
 import { CoachSeuImportModal } from './CoachSeuImportModal';
 import { useCoachTrack } from './useCoachTrack';
-import { preparePersonalAgentContext } from '../../lib/agent/personalAgentContext';
+import {
+  PERSONAL_AGENT_WINDOW_SIZE,
+  preparePersonalAgentContext
+} from '../../lib/agent/personalAgentContext';
 import {
   buildPendingActionsSummary,
   collectPendingConfirmActions,
@@ -2270,21 +2273,27 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </button>
 
-          {messages.length > 0 && !settingsOpen && (
+          {!settingsOpen && (
             <button
               type="button"
-              data-personal-agent-clear-btn="true"
-              title="开启新一天（仅清空对话，保留 DDL、待办、人格与长期记忆）"
-              aria-label="开启新一天（清空对话）"
-              aria-expanded={clearConfirmOpen}
-              onClick={() => setClearConfirmOpen((prev) => !prev)}
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
-                clearConfirmOpen
-                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                  : 'text-muted hover:bg-surface hover:text-ink'
-              }`}
+              data-personal-agent-compact-btn="true"
+              title={
+                activeTrack === 'coach'
+                  ? '本周教练轨暂不支持手动压缩（请切回日常轨使用）'
+                  : messages.length <= PERSONAL_AGENT_WINDOW_SIZE
+                    ? `立即压缩早期记录（当前 ${messages.length}/${PERSONAL_AGENT_WINDOW_SIZE} 条，超出窗口后可用）`
+                    : '立即压缩早期记录（保留最近 10 条瘦身对话，较早记录归并为备忘摘要）'
+              }
+              aria-label="立即压缩早期记录"
+              disabled={
+                isSending ||
+                activeTrack === 'coach' ||
+                messages.length <= PERSONAL_AGENT_WINDOW_SIZE
+              }
+              onClick={() => void handleCompactNow()}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <Shrink className="h-3.5 w-3.5" />
             </button>
           )}
 
@@ -2318,7 +2327,18 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         </div>
       </div>
 
-      {/* 点击顶栏清空对话（开启新一天）时的轻量二次确认条，防止误点清空 */}
+      {compactTip && !settingsOpen && (
+        <div
+          data-agent-compact-tip="true"
+          role="status"
+          aria-live="polite"
+          className="shrink-0 border-b border-border/70 bg-surface/60 px-3.5 py-1.5 text-[11px] font-medium text-[var(--success)] sm:px-5"
+        >
+          {compactTip}
+        </div>
+      )}
+
+      {/* 点击清空对话（开启新一天）时的轻量二次确认条，防止误点清空 */}
       {clearConfirmOpen && !settingsOpen && (
         <div
           data-agent-clear-confirm="true"
