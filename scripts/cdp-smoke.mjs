@@ -480,6 +480,79 @@ async function run() {
     );
     checks.push('mobile:notebook-compact-filters-and-deduped-cta');
 
+    // 巡检 375px 下 rag / flashcards / memory / studio 零横向溢出、文案口径与折叠筛选
+    const visitMobileTab = async (tabId, waitExpr, label) => {
+      await cdp.eval(`document.querySelector('[data-mobile-menu-trigger="true"]').click()`);
+      await cdp.waitFor(`document.querySelector('[data-mobile-drawer="true"][data-open="true"]')`, `打开抽屉切往 ${tabId}`);
+      await cdp.eval(`document.querySelector('[data-mobile-drawer="true"] [data-nav-tab="${tabId}"]').click()`);
+      await cdp.waitFor(waitExpr, label);
+      await sleep(180);
+      const overflow = await cdp.eval(`document.documentElement.scrollWidth`);
+      assert(overflow <= 376, `移动端 ${tabId} 存在横向溢出: ${overflow}`);
+      return overflow;
+    };
+
+    const ragOverflow = await visitMobileTab(
+      'rag',
+      `Array.from(document.querySelectorAll('h1')).some(el => el.textContent?.includes('真题库与整卷刷题'))`,
+      '移动端真题库挂载'
+    );
+    const ragCopyCheck = await cdp.eval(`(() => {
+      const text = document.body.innerText || '';
+      return { hasPreferred: text.includes('本地优先存储'), hasLegacy: text.includes('本地离线存储') };
+    })()`);
+    assert(ragCopyCheck.hasPreferred && !ragCopyCheck.hasLegacy, `真题库文案未统一为「本地优先存储」: ${JSON.stringify(ragCopyCheck)}`);
+    checks.push(`mobile:rag-copy-and-no-overflow(${ragOverflow}px)`);
+
+    const hasFlashcardsNav = await cdp.eval(`Boolean(document.querySelector('[data-mobile-drawer="true"] [data-nav-tab="flashcards"]'))`);
+    if (hasFlashcardsNav) {
+      const fcOverflow = await visitMobileTab(
+        'flashcards',
+        `Array.from(document.querySelectorAll('h1')).some(el => el.textContent?.includes('数理抽认卡'))`,
+        '移动端抽认卡挂载'
+      );
+      checks.push(`mobile:flashcards-no-overflow(${fcOverflow}px)`);
+    }
+
+    const memOverflow = await visitMobileTab(
+      'memory',
+      `document.querySelector('[data-memory-panel="true"]') && document.querySelector('[data-memory-filter-toggle="true"]')`,
+      '移动端长期记忆挂载'
+    );
+    const memInitialOpen = await cdp.eval(
+      `document.querySelector('[data-memory-mobile-filters="true"]')?.getAttribute('data-open')`
+    );
+    assert(memInitialOpen === 'false', `移动端长期记忆筛选面板初始应折叠，实测 ${memInitialOpen}`);
+    await cdp.eval(`document.querySelector('[data-memory-filter-toggle="true"]').click()`);
+    await cdp.waitFor(
+      `document.querySelector('[data-memory-mobile-filters="true"]')?.getAttribute('data-open') === 'true'`,
+      '移动端长期记忆筛选面板展开'
+    );
+    checks.push(`mobile:memory-collapsible-filters-no-overflow(${memOverflow}px)`);
+
+    const studioOverflow = await visitMobileTab(
+      'studio',
+      `document.querySelector('[data-creator-studio-view="true"]')`,
+      '移动端创造工坊挂载'
+    );
+    checks.push(`mobile:studio-no-overflow(${studioOverflow}px)`);
+
+    // 校验外观弹层包含自定义字体作用范围三段开关
+    await cdp.eval(`document.querySelector('[data-personalization-trigger="true"]').click()`);
+    await cdp.waitFor(
+      `document.querySelector('[data-custom-font-scope-group="true"]')`,
+      '外观弹层自定义字体作用域开关挂载'
+    );
+    const scopeBtns = await cdp.eval(
+      `Array.from(document.querySelectorAll('[data-custom-font-scope]')).map(el => el.getAttribute('data-custom-font-scope'))`
+    );
+    assert(
+      scopeBtns.includes('reading') && scopeBtns.includes('reading-display') && scopeBtns.includes('global'),
+      `自定义字体作用域选项不完整: ${JSON.stringify(scopeBtns)}`
+    );
+    await cdp.eval(`document.querySelector('[data-personalization-trigger="true"]').click()`);
+    checks.push('mobile:personalization-font-scope-switch');
+
     // 注入宽矩阵长对话会话至 IndexedDB (Dexie) 与 localStorage 镜像，验证 375px 下 .katex-display 横向滚动 & 回底按钮不遮挡公式
     const demoSessions = buildDemoWideMatrixSession();
     await cdp.eval(`(async () => {

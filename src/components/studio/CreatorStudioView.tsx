@@ -489,12 +489,14 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
               </h1>
               <p className="tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
                 <span>{quotaLimits.label}</span>
-                <span aria-hidden="true" className="opacity-45">·</span>
-                <span>插件 ≤ {maxPluginJsonKb} KB</span>
-                <span aria-hidden="true" className="opacity-45">·</span>
-                <span>组件 ≤ {maxWidgetJsonKb} KB</span>
-                <span aria-hidden="true" className="opacity-45">·</span>
-                <span>AI 生成/Canvas ≤ {maxAiWidgetJsonKb} KB</span>
+                <span className="hidden sm:inline-flex sm:items-center sm:gap-2">
+                  <span aria-hidden="true" className="opacity-45">·</span>
+                  <span>插件 ≤ {maxPluginJsonKb} KB</span>
+                  <span aria-hidden="true" className="opacity-45">·</span>
+                  <span>组件 ≤ {maxWidgetJsonKb} KB</span>
+                  <span aria-hidden="true" className="opacity-45">·</span>
+                  <span>AI 生成/Canvas ≤ {maxAiWidgetJsonKb} KB</span>
+                </span>
               </p>
             </div>
 
@@ -514,7 +516,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
                     data-studio-tab={tab.id}
                     aria-selected={active}
                     onClick={() => setSubTab(tab.id)}
-                    className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
+                    className={`sc-pressable inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
                       active
                         ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                         : 'text-muted hover:text-ink'
@@ -550,7 +552,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenNewSubject}
-                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70"
+                className="sc-pressable inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70"
               >
                 <FolderPlus className="h-3.5 w-3.5 text-accent" />
                 <span>新增学习方向</span>
@@ -606,7 +608,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
           {notice && (
             <div
               role="status"
-              className={`flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+              className={`sc-popover-enter flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                 notice.tone === 'emerald'
                   ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
                   : notice.tone === 'rose'

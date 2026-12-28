@@ -701,7 +701,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 <span aria-hidden="true" className="opacity-45">·</span>
                 <span>可检索 {stats.enabledChunks} 题</span>
                 <span aria-hidden="true" className="opacity-45">·</span>
-                <span>本地离线存储</span>
+                <span>本地优先存储</span>
               </p>
             </div>
 
@@ -715,7 +715,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 role="tab"
                 aria-selected={subTab === 'exam-sets'}
                 onClick={() => setSubTab('exam-sets')}
-                className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
+                className={`sc-pressable inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
                   subTab === 'exam-sets'
                     ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                     : 'text-muted hover:text-ink'
@@ -730,7 +730,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                 role="tab"
                 aria-selected={subTab === 'rag-docs'}
                 onClick={() => setSubTab('rag-docs')}
-                className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
+                className={`sc-pressable inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
                   subTab === 'rag-docs'
                     ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                     : 'text-muted hover:text-ink'
@@ -765,7 +765,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                         setActiveExamSetId(null);
                         setQuestionFilter('all');
                       }}
-                      className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-border bg-surface/60 text-muted transition-colors hover:bg-surface hover:text-ink"
+                      className="sc-pressable mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-border bg-surface/60 text-muted transition-colors hover:bg-surface hover:text-ink"
                       title="返回我的试卷列表"
                     >
                       <ArrowLeft className="h-4 w-4" />
@@ -800,7 +800,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleOpenWorkbench(activeExamSet.id)}
-                    className="sc-btn-primary inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm"
+                    className="sc-btn-primary sc-pressable inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>追加切题</span>

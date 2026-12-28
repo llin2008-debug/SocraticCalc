@@ -15,6 +15,7 @@ import {
 import {
   BUILTIN_THEME_PRESETS,
   DEFAULT_APPEARANCE_CONFIG,
+  normalizeCustomFontScope,
   resolveAppearanceTheme
 } from '../../lib/theme/appearanceStorage';
 import {
@@ -24,10 +25,20 @@ import {
 } from '../../lib/theme/customFontLoader';
 import type {
   AppearanceConfig,
+  CustomFontScope,
   CustomThemeColors,
   ProseFontWeight,
   ThemePresetDefinition
 } from '../../types/personalization';
+
+const CUSTOM_FONT_SCOPE_OPTIONS: ReadonlyArray<{
+  id: CustomFontScope;
+  label: string;
+}> = [
+  { id: 'reading', label: '仅正文' },
+  { id: 'reading-display', label: '正文+标题' },
+  { id: 'global', label: '全局界面' }
+];
 
 export interface PersonalizationPopoverProps {
   open: boolean;
@@ -593,6 +604,54 @@ export const PersonalizationPopover: React.FC<PersonalizationPopoverProps> = ({
                   {fontError}
                 </p>
               )}
+
+              <div className="space-y-1.5 border-t border-ink/10 pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-medium text-muted">
+                    作用范围
+                  </span>
+                  <span className="text-[10px] text-muted/80">
+                    {!hasCustomFont
+                      ? '设置上方字体后生效'
+                      : normalizeCustomFontScope(appearance.customFontScope) === 'global'
+                        ? '公式与代码字体保持独立'
+                        : '实时应用并保存'}
+                  </span>
+                </div>
+                <div
+                  role="group"
+                  aria-label="自定义字体作用范围"
+                  data-custom-font-scope-group="true"
+                  className="grid grid-cols-3 gap-1 rounded-lg bg-canvas/80 p-0.5 ring-1 ring-inset ring-ink/10"
+                >
+                  {CUSTOM_FONT_SCOPE_OPTIONS.map((item) => {
+                    const active =
+                      normalizeCustomFontScope(appearance.customFontScope) ===
+                      item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        data-custom-font-scope={item.id}
+                        aria-pressed={active}
+                        onClick={() =>
+                          onChange((prev) => ({
+                            ...prev,
+                            customFontScope: item.id
+                          }))
+                        }
+                        className={`sc-pressable min-h-[26px] rounded-md px-1.5 py-1 text-[10px] font-medium transition-colors ${
+                          active
+                            ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
+                            : 'text-muted hover:text-ink'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </section>
 

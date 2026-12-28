@@ -51,7 +51,14 @@ import {
   resolveStage2SessionMeta
 } from '../src/lib/session/sessionNaming.ts';
 import { BUILTIN_SUBJECTS } from '../src/lib/subjects/subjectStorage.ts';
-import { migrateLegacyThemeId } from '../src/lib/theme/appearanceStorage.ts';
+import {
+  APPEARANCE_STORAGE_KEY,
+  applyAppearanceToDocument,
+  DEFAULT_APPEARANCE_CONFIG,
+  loadAppearanceConfig,
+  migrateLegacyThemeId,
+  normalizeCustomFontScope
+} from '../src/lib/theme/appearanceStorage.ts';
 import { normalizeMathQuerySynonyms } from '../src/lib/search/cnMathTerms.ts';
 import { splitThinkBlocks } from '../src/lib/llm/reasoning.ts';
 import { verifyMathNumerically } from '../src/lib/agent/mathVerifier.ts';
@@ -3745,5 +3752,147 @@ describe('Gemini / OpenAI-compat tool_calls streaming, thought_signature, schema
     err.name = 'ChunkLoadError';
     assert.equal(isChunkLoadError(err), true);
     assert.equal(isChunkLoadError(new Error('普通网络错误')), false);
+  });
+});
+
+describe('appearanceStorage customFontScope', () => {
+  const createStyleStub = () => {
+    const props = new Map<string, string>();
+    return {
+      colorScheme: '',
+      props,
+      setProperty(name: string, value: string) {
+        props.set(name, value);
+      },
+      removeProperty(name: string) {
+        props.delete(name);
+      }
+    };
+  };
+
+  const withDomStub = (fn: (ctx: {
+    storage: Map<string, string>;
+    style: ReturnType<typeof createStyleStub>;
+  }) => void) => {
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const origDocument = (globalThis as Record<string, unknown>).document;
+    const storage = new Map<string, string>();
+    const style = createStyleStub();
+    const attrs = new Map<string, string>();
+    const classes = new Set<string>();
+
+    (globalThis as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (k: string) => storage.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          storage.set(k, v);
+        },
+        removeItem: (k: string) => {
+          storage.delete(k);
+        }
+      },
+      dispatchEvent: () => true
+    };
+    (globalThis as Record<string, unknown>).document = {
+      documentElement: {
+        style,
+        setAttribute: (k: string, v: string) => attrs.set(k, v),
+        classList: {
+          toggle: (name: string, force?: boolean) => {
+            if (force) classes.add(name);
+            else classes.delete(name);
+          }
+        }
+      },
+      querySelector: () => null
+    };
+
+    try {
+      fn({ storage, style });
+    } finally {
+      if (origWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = origWindow;
+      }
+      if (origDocument === undefined) {
+        delete (globalThis as Record<string, unknown>).document;
+      } else {
+        (globalThis as Record<string, unknown>).document = origDocument;
+      }
+    }
+  };
+
+  it('normalizes and falls back invalid customFontScope in loadAppearanceConfig', () => {
+    assert.equal(normalizeCustomFontScope(undefined), 'reading');
+    assert.equal(normalizeCustomFontScope('invalid'), 'reading');
+    assert.equal(normalizeCustomFontScope('reading-display'), 'reading-display');
+    assert.equal(normalizeCustomFontScope('global'), 'global');
+
+    withDomStub(({ storage }) => {
+      storage.set(
+        APPEARANCE_STORAGE_KEY,
+        JSON.stringify({ themeId: 'parchment-light', customFontScope: 'bogus' })
+      );
+      assert.equal(loadAppearanceConfig().customFontScope, 'reading');
+
+      for (const scope of ['reading', 'reading-display', 'global'] as const) {
+        storage.set(
+          APPEARANCE_STORAGE_KEY,
+          JSON.stringify({ themeId: 'parchment-light', customFontScope: scope })
+        );
+        assert.equal(loadAppearanceConfig().customFontScope, scope);
+      }
+    });
+  });
+
+  it('applies --font-reading, --font-display, and --font-ui according to customFontScope', () => {
+    withDomStub(({ style }) => {
+      // 1. reading：仅写入 --font-reading，清理 --font-display / --font-ui
+      style.setProperty('--font-display', 'stale-display');
+      style.setProperty('--font-ui', 'stale-ui');
+      applyAppearanceToDocument({
+        ...DEFAULT_APPEARANCE_CONFIG,
+        customFontFamily: 'LXGW WenKai',
+        customFontScope: 'reading'
+      });
+      assert.ok(style.props.get('--font-reading')?.includes("'LXGW WenKai'"));
+      assert.equal(style.props.has('--font-display'), false);
+      assert.equal(style.props.has('--font-ui'), false);
+
+      // 2. reading-display：同时写入 --font-reading 与 --font-display，清理 --font-ui
+      style.setProperty('--font-ui', 'stale-ui');
+      applyAppearanceToDocument({
+        ...DEFAULT_APPEARANCE_CONFIG,
+        customFontFamily: 'LXGW WenKai',
+        customFontScope: 'reading-display'
+      });
+      assert.ok(style.props.get('--font-reading')?.includes("'LXGW WenKai'"));
+      assert.ok(style.props.get('--font-display')?.includes("'LXGW WenKai'"));
+      assert.equal(style.props.has('--font-ui'), false);
+
+      // 3. global：三者全部写入且含上传字体名
+      applyAppearanceToDocument({
+        ...DEFAULT_APPEARANCE_CONFIG,
+        customFontAssetId: 'font-asset-1',
+        customFontFamily: 'Georgia',
+        customFontScope: 'global'
+      });
+      assert.ok(style.props.get('--font-reading')?.includes('SocraticCustomFont'));
+      assert.ok(style.props.get('--font-display')?.includes('SocraticCustomFont'));
+      assert.ok(style.props.get('--font-ui')?.includes('SocraticCustomFont'));
+      assert.ok(style.props.get('--font-ui')?.includes("'Georgia'"));
+
+      // 4. 清除自定义字体后，即使 customFontScope 仍为 global，也必须移除 --font-display 与 --font-ui
+      applyAppearanceToDocument({
+        ...DEFAULT_APPEARANCE_CONFIG,
+        customFontFamily: undefined,
+        customFontAssetId: undefined,
+        customFontScope: 'global'
+      });
+      assert.equal(style.props.has('--font-display'), false);
+      assert.equal(style.props.has('--font-ui'), false);
+      assert.ok(!style.props.get('--font-reading')?.includes('SocraticCustomFont'));
+    });
   });
 });

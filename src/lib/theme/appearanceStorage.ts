@@ -1,5 +1,6 @@
 import type {
   AppearanceConfig,
+  CustomFontScope,
   CustomThemeColors,
   ProseFontWeight,
   ReadingFontStyle,
@@ -160,6 +161,42 @@ export const READING_FONT_STACKS: Record<ReadingFontStyle, string> = {
   sans: "'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif"
 };
 
+export const DEFAULT_CUSTOM_FONT_SCOPE: CustomFontScope = 'reading';
+
+const UI_FONT_FALLBACK_STACK =
+  "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif";
+
+export function normalizeCustomFontScope(raw: unknown): CustomFontScope {
+  if (raw === 'reading-display' || raw === 'global') {
+    return raw;
+  }
+  return DEFAULT_CUSTOM_FONT_SCOPE;
+}
+
+export function hasCustomFontConfigured(
+  config: Pick<AppearanceConfig, 'customFontFamily' | 'customFontAssetId'>
+): boolean {
+  return Boolean(
+    config.customFontAssetId?.trim() ||
+      sanitizeCustomFontFamily(config.customFontFamily)
+  );
+}
+
+export function buildCustomUiFontStack(
+  config: Pick<AppearanceConfig, 'customFontFamily' | 'customFontAssetId'>
+): string {
+  const parts: string[] = [];
+  if (config.customFontAssetId?.trim()) {
+    parts.push(`'${CUSTOM_FONT_FACE_NAME}'`);
+  }
+  const safeLocal = sanitizeCustomFontFamily(config.customFontFamily);
+  if (safeLocal) {
+    parts.push(`'${safeLocal}'`);
+  }
+  parts.push(UI_FONT_FALLBACK_STACK);
+  return parts.join(', ');
+}
+
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   themeId: 'parchment-light',
   customColors: {},
@@ -167,6 +204,7 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   fontWeight: 400,
   katexScale: 1.0,
   fontStyle: 'serif',
+  customFontScope: DEFAULT_CUSTOM_FONT_SCOPE,
   activeGemId: DEFAULT_ACTIVE_GEM_ID,
   flashcardPluginEnabled: true,
   memoryInjectionEnabled: true,
@@ -464,10 +502,24 @@ export function applyAppearanceToDocument(
     '--katex-scale',
     String(clampKatexScale(config.katexScale))
   );
-  root.style.setProperty(
-    '--font-reading',
-    buildReadingFontStack(config)
-  );
+  const readingFontStack = buildReadingFontStack(config);
+  root.style.setProperty('--font-reading', readingFontStack);
+
+  const hasCustomFont = hasCustomFontConfigured(config);
+  const customFontScope = normalizeCustomFontScope(config.customFontScope);
+  if (
+    hasCustomFont &&
+    (customFontScope === 'reading-display' || customFontScope === 'global')
+  ) {
+    root.style.setProperty('--font-display', readingFontStack);
+  } else {
+    root.style.removeProperty('--font-display');
+  }
+  if (hasCustomFont && customFontScope === 'global') {
+    root.style.setProperty('--font-ui', buildCustomUiFontStack(config));
+  } else {
+    root.style.removeProperty('--font-ui');
+  }
 
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
@@ -536,6 +588,7 @@ export function loadAppearanceConfig(): AppearanceConfig {
       customFontFamily: safeCustomFont || undefined,
       customFontAssetId,
       customFontName: customFontAssetId ? customFontName : undefined,
+      customFontScope: normalizeCustomFontScope(parsed.customFontScope),
       sidebarCollapsed: Boolean(parsed.sidebarCollapsed)
     };
   } catch {
@@ -573,6 +626,7 @@ export function saveAppearanceConfig(
             : {})
         }
       : {}),
+    customFontScope: normalizeCustomFontScope(config.customFontScope),
     sidebarCollapsed: Boolean(config.sidebarCollapsed),
     resolvedThemeCache: {
       mode: resolved.mode,

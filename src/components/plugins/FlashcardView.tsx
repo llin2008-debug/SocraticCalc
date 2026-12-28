@@ -222,8 +222,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 <span>共 {cards.length} 张</span>
                 <span aria-hidden="true" className="opacity-45">·</span>
                 <span>SM-2 间隔重复</span>
-                <span aria-hidden="true" className="opacity-45">·</span>
-                <span>轻点卡片翻转</span>
+                <span aria-hidden="true" className="hidden opacity-45 sm:inline">·</span>
+                <span className="hidden sm:inline">轻点卡片翻转</span>
               </p>
             </div>
 
@@ -236,7 +236,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 type="button"
                 aria-pressed={viewMode === 'review'}
                 onClick={() => setViewMode('review')}
-                className={`inline-flex min-h-[32px] flex-1 items-center justify-center rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
+                className={`sc-pressable inline-flex min-h-[32px] flex-1 items-center justify-center rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
                   viewMode === 'review'
                     ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                     : 'text-muted hover:text-ink'
@@ -248,7 +248,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 type="button"
                 aria-pressed={viewMode === 'all'}
                 onClick={() => setViewMode('all')}
-                className={`tabular-nums inline-flex min-h-[32px] flex-1 items-center justify-center rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
+                className={`tabular-nums sc-pressable inline-flex min-h-[32px] flex-1 items-center justify-center rounded-lg px-3 py-1 text-xs font-medium transition-all sm:flex-none ${
                   viewMode === 'all'
                     ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                     : 'text-muted hover:text-ink'
@@ -262,11 +262,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
         {/* 无框平铺筛选与操作工具条 */}
         <section className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
-          <div className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-xl bg-surface/80 p-0.5">
+          <div className="flex w-full max-w-full flex-nowrap items-center gap-0.5 overflow-x-auto rounded-xl bg-surface/80 p-0.5 sm:inline-flex sm:w-auto sm:flex-wrap sm:overflow-visible">
             <button
               type="button"
               onClick={() => setSelectedDeck('all')}
-              className={`tabular-nums min-h-[28px] whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-all ${
+              className={`tabular-nums sc-pressable min-h-[28px] shrink-0 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-all ${
                 selectedDeck === 'all'
                   ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                   : 'text-muted hover:text-ink'
@@ -279,7 +279,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 key={d}
                 type="button"
                 onClick={() => setSelectedDeck(d)}
-                className={`min-h-[28px] whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-all ${
+                className={`sc-pressable min-h-[28px] shrink-0 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-all ${
                   selectedDeck === d
                     ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
                     : 'text-muted hover:text-ink'
@@ -303,7 +303,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
               type="button"
               onClick={() => void handleExportMd()}
               disabled={filteredAllCards.length === 0}
-              className="inline-flex min-h-[36px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70 disabled:cursor-not-allowed disabled:opacity-45 sm:text-[13px]"
+              className="sc-pressable inline-flex min-h-[36px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70 disabled:cursor-not-allowed disabled:opacity-45 sm:text-[13px]"
             >
               <Download className="h-3.5 w-3.5" />
               <span>导出 .md</span>
@@ -311,7 +311,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
             <button
               type="button"
               onClick={() => setCreateOpen(true)}
-              className="sc-btn-primary inline-flex min-h-[36px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm sm:text-[13px]"
+              className="sc-btn-primary sc-pressable inline-flex min-h-[36px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm sm:text-[13px]"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>新建卡片</span>

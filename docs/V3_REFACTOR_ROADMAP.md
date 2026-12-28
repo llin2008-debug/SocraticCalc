@@ -89,3 +89,16 @@
 - [x] **P2 卡片排版呼吸感**
   - `NotebookView.tsx` 错题长标题调整为 `leading-snug`，标签行增加 `mt-2` 呼吸间距。
 - **验收标准**：`typecheck`、`npm test`、`npm run build` 及更新后的 `scripts/cdp-smoke.mjs`（含常驻抽屉开合、顶栏极简、agent 单入口切换、错题本折叠筛选与去重 CTA）全部 0 报错通过。
+
+## Phase 4.6：自定义字体作用域与其余核心页 375px 巡检精修
+
+- [x] **自定义字体作用域开关（向后兼容，不动 `SCHEMA_VERSION`）**
+  - `src/types/personalization.ts` 与 `src/lib/theme/appearanceStorage.ts`：新增可选字段 `customFontScope?: 'reading' | 'reading-display' | 'global'`（默认 `'reading'`）及 `normalizeCustomFontScope` 白名单校验回退；`applyAppearanceToDocument` 仅在配置了本机或上传自定义字体时按作用域写入 `--font-reading` / `--font-display` / `--font-ui`，未配置或清除自定义字体时立即移除 `--font-display` 与 `--font-ui` 行内覆盖。
+  - `src/index.css`：`body` 改用 `var(--font-ui, ...)`，保持 KaTeX 数学公式与代码块独立字体不受影响。
+  - `PersonalizationPopover.tsx`：自定义字体区新增紧凑三段切换（`仅正文` | `正文+标题` | `全局界面`，带 `.sc-pressable`），并补齐 `tests/corePureLogic.test.ts` 单元测试覆盖三种作用域、非法值回退与清除重置。
+- [x] **其余 4 个核心页面 375px 移动端首屏瘦身与交互统一**
+  - **真题库（`ExamBankView.tsx`）**：页头 `本地离线存储` 统一为 `本地优先存储`；分段切换、返回列表与 `追加切题` 补齐 `.sc-pressable`。
+  - **抽认卡（`FlashcardView.tsx`）**：移动端卡组切换条改为单行横向轻滑（`flex-nowrap overflow-x-auto sm:inline-flex sm:flex-wrap`），隐藏页头冗余 `轻点卡片翻转` 提示，主要按钮统一补 `.sc-pressable`。
+  - **长期记忆（`MemoryPanelView.tsx`）**：移动端精简配额括号说明与 `安全边界` 段落；搜索框与学科筛选收入 `.sc-collapse` 折叠面板（带激活计数角标），保留类型 Tab 与 `新增记忆` 直达；开关/按钮补 `.sc-pressable`，提示条补 `.sc-popover-enter`。
+  - **创造工坊（`CreatorStudioView.tsx`）**：移动端隐藏副标题冗长的三段 KB 配额参数（桌面保留完整显示），分区 Tab 与 `新增学习方向` 补 `.sc-pressable`，提示条补 `.sc-popover-enter`。
+- **验收标准**：`npm run typecheck`、`npm test`、`npm run build` 与扩展后的 `node scripts/cdp-smoke.mjs`（含 375px 下 `rag`、`flashcards`、`memory`、`studio` 零横向溢出、长期记忆折叠筛选及外观弹层作用域三段开关）全部 0 报错通过。

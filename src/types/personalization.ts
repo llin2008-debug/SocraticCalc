@@ -16,6 +16,8 @@ export type ReadingFontStyle = 'serif' | 'sans';
 
 export type ProseFontWeight = 400 | 500 | 600;
 
+export type CustomFontScope = 'reading' | 'reading-display' | 'global';
+
 export interface ThemeColorTokens {
   frame: string;
   canvas: string;
@@ -68,6 +70,7 @@ export interface AppearanceConfig {
   customFontFamily?: string;
   customFontAssetId?: string;
   customFontName?: string;
+  customFontScope?: CustomFontScope;
   sidebarCollapsed?: boolean;
   resolvedThemeCache?: ResolvedThemeCache;
 }

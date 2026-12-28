@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   Clock,
   Pencil,
   Plus,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X
@@ -96,7 +98,10 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
   const [filterKind, setFilterKind] = useState<'all' | MemoryKind>('all');
   const [subjectFilterId, setSubjectFilterId] = useState<string>('all');
   const [searchText, setSearchText] = useState('');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const activeMobileFilterCount =
+    (searchText.trim() ? 1 : 0) + (subjectFilterId !== 'all' ? 1 : 0);
   const [notice, setNotice] = useState<{
     tone: 'emerald' | 'amber' | 'rose';
     text: string;
@@ -247,7 +252,12 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
               <p className="tabular-nums flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
                 <span>已启用 {enabledCount}/{memories.length} 条</span>
                 <span aria-hidden="true" className="opacity-45">·</span>
-                <span>{limits.label}：每轮最多注入 {limits.maxMemoryInjectCount} 条（偏好保底 {limits.minPreferenceMemoryCount} 条）</span>
+                <span>
+                  {limits.label}：每轮最多注入 {limits.maxMemoryInjectCount} 条
+                  <span className="hidden sm:inline">
+                    （偏好保底 {limits.minPreferenceMemoryCount} 条）
+                  </span>
+                </span>
               </p>
             </div>
 
@@ -257,7 +267,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
               data-memory-injection-switch="true"
               aria-checked={memoryInjectionEnabled}
               onClick={() => onToggleMemoryInjection(!memoryInjectionEnabled)}
-              className={`inline-flex min-h-[36px] shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`sc-pressable inline-flex min-h-[36px] shrink-0 items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${
                 memoryInjectionEnabled
                   ? 'border-border bg-canvas text-ink hover:border-accent/35'
                   : 'border-border bg-surface/50 text-muted hover:text-ink'
@@ -278,42 +288,114 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
           </div>
         </header>
 
-        {/* 降噪单行边界说明（去橙色外框盒中盒） */}
-        <p className="mt-3.5 border-l-2 border-accent/35 pl-3 text-xs leading-relaxed text-muted">
+        {/* 降噪单行边界说明（桌面保留，375px 移动端隐藏以释放首屏） */}
+        <p className="mt-3.5 hidden border-l-2 border-accent/35 pl-3 text-xs leading-relaxed text-muted sm:block">
           安全边界：长期记忆仅作讲解节奏与薄弱点背景参考，绝不可覆盖防剧透铁律，也不得作为直接给出最终答案的依据。
         </p>
 
-        {/* 无框平铺筛选、搜索与新增工具栏 */}
+        {/* 无框平铺筛选、搜索与新增工具栏（移动端搜索与学科筛选收入 .sc-collapse） */}
         <div
           data-memory-toolbar="true"
-          className="mt-4 flex flex-wrap items-center justify-between gap-2.5"
+          className="mt-3.5 flex flex-col gap-2 sm:mt-4 md:flex-row md:flex-wrap md:items-center md:justify-between md:gap-2.5"
         >
-          <div className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-xl bg-surface/80 p-0.5 text-xs">
-            {(
-              [
-                { id: 'all', label: `全部 (${memories.length})` },
-                { id: 'preference', label: '偏好' },
-                { id: 'weakness', label: '薄弱点' },
-                { id: 'milestone', label: '里程碑' }
-              ] as const
-            ).map((tab) => (
+          <div className="flex flex-wrap items-center justify-between gap-2 md:contents">
+            <div className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-0.5 rounded-xl bg-surface/80 p-0.5 text-xs">
+              {(
+                [
+                  { id: 'all', label: `全部 (${memories.length})` },
+                  { id: 'preference', label: '偏好' },
+                  { id: 'weakness', label: '薄弱点' },
+                  { id: 'milestone', label: '里程碑' }
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilterKind(tab.id)}
+                  className={`tabular-nums sc-pressable min-h-[28px] whitespace-nowrap rounded-lg px-2.5 font-medium transition-all ${
+                    filterKind === tab.id
+                      ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
+                      : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 md:hidden">
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => setFilterKind(tab.id)}
-                className={`tabular-nums min-h-[28px] whitespace-nowrap rounded-lg px-2.5 font-medium transition-all ${
-                  filterKind === tab.id
-                    ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]'
-                    : 'text-muted hover:text-ink'
+                data-memory-filter-toggle="true"
+                aria-expanded={mobileFiltersOpen}
+                onClick={() => setMobileFiltersOpen((prev) => !prev)}
+                className={`sc-pressable inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  mobileFiltersOpen || activeMobileFilterCount > 0
+                    ? 'border-accent/40 bg-accent-soft/60 text-accent'
+                    : 'border-border bg-canvas text-ink hover:bg-surface/70'
                 }`}
               >
-                {tab.label}
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                <span>筛选</span>
+                {activeMobileFilterCount > 0 && (
+                  <span className="tabular-nums inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white">
+                    {activeMobileFilterCount}
+                  </span>
+                )}
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                    mobileFiltersOpen ? 'rotate-180' : ''
+                  }`}
+                />
               </button>
-            ))}
+              <button
+                type="button"
+                data-memory-add-btn="true"
+                onClick={() => setCreateOpen((prev) => !prev)}
+                className="sc-btn-primary sc-pressable inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1 text-xs font-medium shadow-sm"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>新增记忆</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap">
-            <div className="relative min-w-[116px] flex-1 sm:w-52 sm:flex-initial">
+          {/* 移动端可折叠搜索与学科筛选区 */}
+          <div
+            className="sc-collapse md:hidden"
+            data-open={mobileFiltersOpen ? 'true' : 'false'}
+            data-memory-mobile-filters="true"
+            aria-hidden={!mobileFiltersOpen}
+          >
+            <div className="sc-collapse-inner">
+              <div className="flex items-center gap-2 pt-1.5">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted" />
+                  <input
+                    type="text"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    placeholder="搜索记忆或标签…"
+                    aria-label="搜索长期记忆"
+                    tabIndex={mobileFiltersOpen ? 0 : -1}
+                    className="min-h-[36px] w-full rounded-xl border border-border bg-surface/40 py-1.5 pr-3 pl-9 text-xs text-ink placeholder:text-muted/65 focus:border-accent/55 focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/10"
+                  />
+                </div>
+                <FilterSortPopover
+                  subjects={subjects}
+                  selectedSubjectId={subjectFilterId}
+                  onChangeSelectedSubjectId={setSubjectFilterId}
+                  buttonLabel="学科"
+                  compact={false}
+                  testId="memory-mobile"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 桌面端平铺搜索、学科筛选与新增按钮 */}
+          <div className="hidden min-w-0 items-center gap-2 md:flex">
+            <div className="relative w-52 shrink-0">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted" />
               <input
                 type="text"
@@ -321,7 +403,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder="搜索记忆或标签…"
                 aria-label="搜索长期记忆"
-                className="min-h-[36px] w-full rounded-xl border border-border bg-surface/40 py-1.5 pr-3 pl-9 text-xs text-ink placeholder:text-muted/65 focus:border-accent/55 focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/10 sm:text-sm"
+                className="min-h-[36px] w-full rounded-xl border border-border bg-surface/40 py-1.5 pr-3 pl-9 text-sm text-ink placeholder:text-muted/65 focus:border-accent/55 focus:bg-canvas focus:outline-none focus:ring-2 focus:ring-accent/10"
               />
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -337,7 +419,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
                 type="button"
                 data-memory-add-btn="true"
                 onClick={() => setCreateOpen((prev) => !prev)}
-                className="sc-btn-primary inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm sm:text-[13px]"
+                className="sc-btn-primary sc-pressable inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-[13px] font-medium shadow-sm"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>新增记忆</span>
@@ -349,7 +431,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
         {notice && (
           <div
             role="status"
-            className={`mt-4 flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+            className={`sc-popover-enter mt-4 flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
               notice.tone === 'emerald'
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
                 : notice.tone === 'rose'
@@ -597,7 +679,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
                             aria-checked={item.enabled}
                             aria-label={`${item.enabled ? '停用' : '启用'}记忆 ${item.topic}`}
                             onClick={() => void handleToggle(item)}
-                            className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${
+                            className={`sc-pressable inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${
                               item.enabled
                                 ? 'justify-end bg-[var(--success)]'
                                 : 'justify-start bg-ink/20'
@@ -609,7 +691,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
                             type="button"
                             aria-label={`编辑记忆 ${item.topic}`}
                             onClick={() => handleStartEdit(item)}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink"
+                            className="sc-pressable inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-ink"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
@@ -617,7 +699,7 @@ export const MemoryPanelView: React.FC<MemoryPanelViewProps> = ({
                             type="button"
                             aria-label={`删除记忆 ${item.topic}`}
                             onClick={() => void handleDelete(item)}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                            className="sc-pressable inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
