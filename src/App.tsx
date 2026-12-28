@@ -14,8 +14,10 @@ import {
   Wand2,
   X
 } from 'lucide-react';
+import { ChunkErrorBoundary } from './components/common/ChunkErrorBoundary';
 import type { ChatWorkspaceControlHandle } from './components/chat/ChatWorkspace';
 import { AgentHomeView } from './components/home/AgentHomeView';
+import { OFFLINE_CHUNK_ERROR_EVENT } from './lib/pwa/preloadGuard';
 import {
   applyPwaUpdate,
   dismissPwaUpdateBanner,
@@ -210,6 +212,7 @@ export default function App() {
   const [pwaUpdate, setPwaUpdate] = useState<PwaUpdateSnapshot>(() =>
     getPwaUpdateSnapshot()
   );
+  const [offlineChunkNotice, setOfflineChunkNotice] = useState<string>('');
   const [pendingAgentDraft, setPendingAgentDraft] = useState<{
     text: string;
     nonce: number;
@@ -497,6 +500,20 @@ export default function App() {
   useEffect(() => {
     initPwaUpdater();
     return subscribePwaUpdate(setPwaUpdate);
+  }, []);
+
+  // 订阅离线未缓存懒包错误事件，给出轻量提示条
+  useEffect(() => {
+    const onOfflineChunkError = (event: Event) => {
+      const detail = (event as CustomEvent<{ message?: string }>).detail;
+      setOfflineChunkNotice(
+        detail?.message ||
+          '当前处于离线状态，该按需重型模块尚未缓存。请联网访问一次后再离线使用。'
+      );
+    };
+    window.addEventListener(OFFLINE_CHUNK_ERROR_EVENT, onOfflineChunkError);
+    return () =>
+      window.removeEventListener(OFFLINE_CHUNK_ERROR_EVENT, onOfflineChunkError);
   }, []);
 
   const handleHandOffToAgent = useCallback(
@@ -1547,6 +1564,10 @@ export default function App() {
             )}
           </div>
           {activeTab === 'agent' && (
+            <ChunkErrorBoundary
+              resetKey="agent"
+              onReturnHome={() => setActiveTab('home')}
+            >
             <React.Suspense
               fallback={
                 <div className="flex h-full min-h-0 flex-1 items-center justify-center gap-2 bg-canvas text-xs text-muted">
@@ -1593,6 +1614,7 @@ export default function App() {
                 }}
               />
             </React.Suspense>
+            </ChunkErrorBoundary>
           )}
           {activeTab !== 'chat' && activeTab !== 'agent' && (
             <div
@@ -1606,6 +1628,10 @@ export default function App() {
                   : 'w-full min-w-0'
               }
             >
+              <ChunkErrorBoundary
+                resetKey={activeTab}
+                onReturnHome={() => setActiveTab('home')}
+              >
               {activeTab === 'home' && (
                 <AgentHomeView
                   sessions={sessions}
@@ -1825,6 +1851,7 @@ export default function App() {
                   />
                 </React.Suspense>
               )}
+              </ChunkErrorBoundary>
             </main>
             </div>
           )}
@@ -1942,6 +1969,26 @@ export default function App() {
             }}
           />
         </React.Suspense>
+      )}
+      {offlineChunkNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-offline-chunk-banner="true"
+          className="sc-popover-enter safe-bottom fixed bottom-4 right-4 left-4 z-[66] mx-auto flex max-w-md items-center justify-between gap-2.5 rounded-2xl border border-amber-500/35 bg-canvas/95 px-3.5 py-2.5 text-xs text-ink shadow-xl backdrop-blur-md sm:left-auto"
+        >
+          <p className="min-w-0 flex-1 leading-relaxed text-amber-900 dark:text-amber-200">
+            {offlineChunkNotice}
+          </p>
+          <button
+            type="button"
+            aria-label="关闭离线提示"
+            onClick={() => setOfflineChunkNotice('')}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-ink"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       )}
       {pwaUpdate.needRefresh && !pwaUpdate.dismissed && (
         <div

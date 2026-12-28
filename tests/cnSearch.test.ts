@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { reconstructOpenAlexAbstract } from '../api/search.ts';
+import { reconstructOpenAlexAbstract } from '../functions/api/search.ts';
 import {
   lookupLocalMathTheorems,
   MATH_THEOREMS

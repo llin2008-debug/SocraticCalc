@@ -5,7 +5,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { executeSearchRequest } from './api/search';
+import {
+  handleChatProxyPost,
+  onRequestOptions as chatOptions
+} from './functions/api/chat';
+import {
+  onRequestOptions as searchOptions,
+  onRequestPost as searchPost
+} from './functions/api/search';
 import {
   onRequestOptions as syncPushOptions,
   onRequestPost as syncPushPost
@@ -25,7 +32,6 @@ import {
 } from './src/lib/sync/mockSyncD1';
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
-const ALLOWED_ROLES = new Set(['system', 'user', 'assistant', 'tool']);
 
 class PayloadTooLargeError extends Error {
   constructor() {
@@ -38,118 +44,6 @@ function sendJson(res: ServerResponse, statusCode: number, data: unknown): void 
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(data));
-}
-
-function isValidContentPart(part: unknown): boolean {
-  if (!part || typeof part !== 'object') return false;
-  const candidate = part as Record<string, unknown>;
-  if (candidate.type === 'text') {
-    return typeof candidate.text === 'string';
-  }
-  if (candidate.type === 'image_url') {
-    if (!candidate.image_url || typeof candidate.image_url !== 'object') return false;
-    const img = candidate.image_url as Record<string, unknown>;
-    if (typeof img.url !== 'string' || img.url.trim().length === 0) return false;
-    if (
-      img.detail !== undefined &&
-      img.detail !== 'auto' &&
-      img.detail !== 'low' &&
-      img.detail !== 'high'
-    ) {
-      return false;
-    }
-    return true;
-  }
-  return false;
-}
-
-function isValidToolCall(tc: unknown): boolean {
-  if (!tc || typeof tc !== 'object') return false;
-  const candidate = tc as Record<string, unknown>;
-  if (candidate.id !== undefined && typeof candidate.id !== 'string') {
-    return false;
-  }
-  if (candidate.type !== undefined && typeof candidate.type !== 'string') {
-    return false;
-  }
-  if (!candidate.function || typeof candidate.function !== 'object') {
-    return false;
-  }
-  const fn = candidate.function as Record<string, unknown>;
-  if (typeof fn.name !== 'string' || fn.name.trim().length === 0) {
-    return false;
-  }
-  if (fn.arguments !== undefined && typeof fn.arguments !== 'string') {
-    return false;
-  }
-  return true;
-}
-
-function isValidMessage(item: unknown): boolean {
-  if (!item || typeof item !== 'object') return false;
-  const msg = item as Record<string, unknown>;
-  if (typeof msg.role !== 'string' || !ALLOWED_ROLES.has(msg.role)) {
-    return false;
-  }
-  if (msg.role === 'tool') {
-    if (
-      typeof msg.tool_call_id !== 'string' ||
-      msg.tool_call_id.trim().length === 0
-    ) {
-      return false;
-    }
-    if (msg.name !== undefined && typeof msg.name !== 'string') {
-      return false;
-    }
-    return typeof msg.content === 'string';
-  }
-  if (msg.role === 'assistant') {
-    const hasToolCalls = Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0;
-    if (hasToolCalls) {
-      if (!(msg.tool_calls as unknown[]).every(isValidToolCall)) {
-        return false;
-      }
-      if (
-        msg.content === null ||
-        msg.content === undefined ||
-        typeof msg.content === 'string'
-      ) {
-        return true;
-      }
-      if (Array.isArray(msg.content) && msg.content.length > 0) {
-        return msg.content.every(isValidContentPart);
-      }
-      return false;
-    }
-    if (msg.tool_calls !== undefined && !Array.isArray(msg.tool_calls)) {
-      return false;
-    }
-  }
-  if (typeof msg.content === 'string') {
-    return true;
-  }
-  if (Array.isArray(msg.content) && msg.content.length > 0) {
-    return msg.content.every(isValidContentPart);
-  }
-  return false;
-}
-
-function normalizeChatCompletionsUrl(rawBaseUrl: string): string | null {
-  const trimmed = rawBaseUrl.trim().replace(/\/+$/, '');
-  if (!trimmed) return null;
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return null;
-  }
-
-  return trimmed.endsWith('/chat/completions') ? trimmed : `${trimmed}/chat/completions`;
 }
 
 function readRawBodyWithLimit(req: IncomingMessage): Promise<string> {
@@ -186,255 +80,162 @@ function readRawBodyWithLimit(req: IncomingMessage): Promise<string> {
 }
 
 /**
- * 本地开发专用 OpenAI 兼容转发中间件（与根目录 api/chat.ts 保持完全一致行为）
+ * 将 Web Standard Response 流式桥接至 Node ServerResponse
+ * - SSE 场景逐块 write + flush()，严禁缓冲整包 webResponse.text()
+ */
+async function pipeWebResponseToNode(
+  res: ServerResponse,
+  webResponse: Response
+): Promise<void> {
+  if (res.writableEnded) return;
+  const contentType = webResponse.headers.get('content-type') || '';
+  const isSse = contentType.toLowerCase().includes('text/event-stream');
+  const flushableRes = res as ServerResponse & { flush?: () => void };
+
+  res.statusCode = webResponse.status;
+  webResponse.headers.forEach((value, key) => {
+    const lower = key.toLowerCase();
+    if (isSse && (lower === 'content-length' || lower === 'transfer-encoding')) {
+      return;
+    }
+    res.setHeader(key, value);
+  });
+
+  if (isSse) {
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+  }
+
+  if (!webResponse.body) {
+    if (!res.writableEnded) {
+      res.end();
+    }
+    return;
+  }
+
+  const reader = webResponse.body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done || res.writableEnded) break;
+      if (value && value.byteLength > 0) {
+        res.write(Buffer.from(value));
+        if (isSse) {
+          flushableRes.flush?.();
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
+}
+
+/**
+ * 本地开发专用 /api/chat 与 /api/search 中间件：
+ * - 统一复用 Cloudflare Pages Functions（functions/api/{chat,search}.ts）单一真源
+ * - /api/chat 显式启用 dev-only allowPrivateUpstream 放行本地 Ollama 与局域网模型（线上严格拦截）
+ * - 使用 pipeWebResponseToNode 实现 SSE 真流式与断连中止
  */
 function socraticChatProxyPlugin(): Plugin {
   return {
     name: 'socratic-chat-proxy',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
-        const pathname = (req.url || '').split('?')[0];
-        if (pathname === '/api/search') {
-          if (req.method === 'OPTIONS') {
-            res.statusCode = 204;
-            res.end();
-            return;
-          }
-          if (req.method !== 'POST') {
-            sendJson(res, 405, {
-              error: 'Method Not Allowed. Use POST /api/search.'
-            });
-            return;
-          }
-          let searchBody: Record<string, unknown>;
-          try {
-            const raw = await readRawBodyWithLimit(req);
-            searchBody = raw.trim()
-              ? (JSON.parse(raw) as Record<string, unknown>)
-              : {};
-          } catch (err) {
-            if (err instanceof PayloadTooLargeError) {
-              sendJson(res, 413, { error: err.message });
-              return;
-            }
-            sendJson(res, 400, { error: 'Invalid JSON request body.' });
-            return;
-          }
-          if (
-            typeof searchBody.query !== 'string' ||
-            searchBody.query.trim().length === 0
-          ) {
-            sendJson(res, 400, { error: 'Missing required field: query.' });
-            return;
-          }
-          try {
-            const result = await executeSearchRequest(searchBody);
-            sendJson(res, 200, result);
-          } catch {
-            sendJson(res, 200, {
-              provider: 'none',
-              results: [],
-              fallback: 'local_only',
-              warning: '联网搜索暂不可用，已降级为仅本地定理库与真题库模式。'
-            });
-          }
-          return;
-        }
-
-        if (pathname !== '/api/chat') {
+        const rawUrl = req.url || '';
+        const pathname = rawUrl.split('?')[0];
+        if (pathname !== '/api/chat' && pathname !== '/api/search') {
           next();
           return;
         }
 
-        if (req.method === 'OPTIONS') {
-          res.statusCode = 204;
-          res.end();
+        const method = (req.method || 'GET').toUpperCase();
+        if (method === 'OPTIONS') {
+          const optRes = pathname === '/api/chat' ? chatOptions() : searchOptions();
+          await pipeWebResponseToNode(res, optRes);
           return;
         }
 
-        if (req.method !== 'POST') {
-          sendJson(res, 405, { error: 'Method Not Allowed. Use POST /api/chat.' });
+        if (method !== 'POST') {
+          sendJson(res, 405, {
+            error: `Method Not Allowed. Use POST ${pathname}.`
+          });
           return;
         }
 
-        let body: Record<string, unknown>;
+        let bodyText: string;
         try {
-          const raw = await readRawBodyWithLimit(req);
-          body = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
+          bodyText = await readRawBodyWithLimit(req);
         } catch (err) {
           if (err instanceof PayloadTooLargeError) {
             sendJson(res, 413, { error: err.message });
             return;
           }
-          sendJson(res, 400, { error: 'Invalid JSON request body.' });
+          sendJson(res, 400, { error: 'Invalid request body.' });
           return;
         }
 
-        if (typeof body.baseUrl !== 'string') {
-          sendJson(res, 400, { error: 'Missing required field: baseUrl.' });
-          return;
-        }
-
-        const targetUrl = normalizeChatCompletionsUrl(body.baseUrl);
-        if (!targetUrl) {
-          sendJson(res, 400, { error: 'Invalid baseUrl. Must be an http or https URL.' });
-          return;
-        }
-
-        if (typeof body.model !== 'string' || body.model.trim().length === 0) {
-          sendJson(res, 400, { error: 'Missing required field: model.' });
-          return;
-        }
-
-        if (!Array.isArray(body.messages) || body.messages.length === 0) {
-          sendJson(res, 400, { error: 'Field messages must be a non-empty array.' });
-          return;
-        }
-
-        if (!body.messages.every(isValidMessage)) {
-          sendJson(res, 400, {
-            error:
-              'Each message must include a valid role and string or multimodal content array.'
-          });
-          return;
-        }
-
-        const upstreamPayload: Record<string, unknown> = {
-          model: body.model.trim(),
-          messages: body.messages
-        };
-
-        if (typeof body.temperature === 'number') {
-          upstreamPayload.temperature = body.temperature;
-        }
-        if (typeof body.max_tokens === 'number') {
-          upstreamPayload.max_tokens = body.max_tokens;
-        }
-        if (typeof body.top_p === 'number') upstreamPayload.top_p = body.top_p;
-        if (typeof body.stream === 'boolean') upstreamPayload.stream = body.stream;
-        if (body.response_format !== undefined) {
-          upstreamPayload.response_format = body.response_format;
-        }
-        if (Array.isArray(body.tools) && body.tools.length > 0) {
-          upstreamPayload.tools = body.tools;
-        }
-        if (body.tool_choice !== undefined) {
-          upstreamPayload.tool_choice = body.tool_choice;
-        }
-        if (
-          body.reasoning_effort === 'low' ||
-          body.reasoning_effort === 'medium' ||
-          body.reasoning_effort === 'high'
-        ) {
-          upstreamPayload.reasoning_effort = body.reasoning_effort;
-        }
-
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json'
-        };
-        if (body.stream === true) {
-          headers.Accept = 'text/event-stream, application/json';
-        }
-        if (typeof body.apiKey === 'string' && body.apiKey.trim().length > 0) {
-          headers.Authorization = `Bearer ${body.apiKey.trim()}`;
-        }
-
-        const upstreamAbort = new AbortController();
+        const abortController = new AbortController();
         const onClientClose = () => {
           if (!res.writableEnded) {
-            upstreamAbort.abort();
+            abortController.abort();
           }
         };
         req.on('close', onClientClose);
+        res.on('close', onClientClose);
 
         try {
-          const upstreamResponse = await fetch(targetUrl, {
+          const host = req.headers.host || 'localhost:5173';
+          const fullUrl = `http://${host}${rawUrl}`;
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(req.headers)) {
+            const lower = k.toLowerCase();
+            if (lower === 'content-length' || lower === 'host') continue;
+            if (typeof v === 'string') headers.set(k, v);
+            else if (Array.isArray(v)) headers.set(k, v.join(', '));
+          }
+
+          const webRequest = new Request(fullUrl, {
             method: 'POST',
             headers,
-            body: JSON.stringify(upstreamPayload),
-            signal: upstreamAbort.signal
+            body: bodyText,
+            signal: abortController.signal
           });
 
-          const rawContentType = upstreamResponse.headers.get('content-type') || '';
-          const isSseResponse =
-            upstreamResponse.ok &&
-            rawContentType.toLowerCase().includes('text/event-stream');
-          const flushableRes = res as ServerResponse & { flush?: () => void };
+          const webResponse =
+            pathname === '/api/chat'
+              ? await handleChatProxyPost(webRequest, {
+                  allowPrivateUpstream: true
+                })
+              : await searchPost({ request: webRequest });
 
-          if (isSseResponse) {
-            res.statusCode = upstreamResponse.status;
-            res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-            res.setHeader('Cache-Control', 'no-cache, no-transform');
-            res.setHeader('Connection', 'keep-alive');
-            res.setHeader('X-Accel-Buffering', 'no');
-            res.flushHeaders();
-
-            if (upstreamResponse.body) {
-              const reader = upstreamResponse.body.getReader();
-              try {
-                while (true) {
-                  const { done, value } = await reader.read();
-                  if (done) break;
-                  if (value && value.byteLength > 0) {
-                    res.write(Buffer.from(value));
-                    flushableRes.flush?.();
-                  }
-                }
-              } finally {
-                reader.releaseLock();
-              }
-              if (!res.writableEnded) {
-                res.end();
-              }
-              return;
-            }
-
-            const fallbackSse = await upstreamResponse.text();
-            if (!res.writableEnded) {
-              res.end(fallbackSse);
-            }
-            return;
-          }
-
-          // 非 2xx 错误状态码，或上游忽略 stream: true 返回普通 JSON：原样透传状态码、Content-Type 与正文
-          const contentType = rawContentType || 'application/json; charset=utf-8';
-          res.statusCode = upstreamResponse.status;
-          res.setHeader('Content-Type', contentType);
-          res.setHeader('Cache-Control', 'no-store');
-
-          if (upstreamResponse.body) {
-            const reader = upstreamResponse.body.getReader();
-            try {
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (value && value.byteLength > 0) {
-                  res.write(Buffer.from(value));
-                }
-              }
-            } finally {
-              reader.releaseLock();
-            }
-            if (!res.writableEnded) {
-              res.end();
-            }
-            return;
-          }
-
-          const fallbackText = await upstreamResponse.text();
-          res.end(fallbackText);
+          await pipeWebResponseToNode(res, webResponse);
         } catch (error) {
-          if (upstreamAbort.signal.aborted || res.headersSent) {
+          if (abortController.signal.aborted || res.headersSent) {
             if (!res.writableEnded) {
               res.end();
             }
             return;
           }
           const message =
-            error instanceof Error ? error.message : 'Upstream network request failed.';
-          sendJson(res, 502, { error: `上游模型接口转发失败：${message}` });
+            error instanceof Error ? error.message : 'Local API proxy failed.';
+          if (pathname === '/api/search') {
+            sendJson(res, 200, {
+              provider: 'none',
+              results: [],
+              fallback: 'local_only',
+              warning: '联网搜索暂不可用，已降级为仅本地定理库与真题库模式。'
+            });
+          } else {
+            sendJson(res, 502, { error: `上游模型接口转发失败：${message}` });
+          }
         } finally {
           req.off('close', onClientClose);
+          res.off('close', onClientClose);
         }
       });
     }
@@ -694,9 +495,46 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff2}'],
-        globIgnores: ['**/*.{ttf,otf,woff,wav,mp3,ogg}'],
+        globIgnores: [
+          '**/*.{ttf,otf,woff,wav,mp3,ogg}',
+          '**/pdf.worker*.mjs',
+          '**/mathlive-fonts/**',
+          '**/vendor-mathlive-*.js',
+          '**/vendor-pdfjs-*.js',
+          '**/renderStudyGuide-*.js'
+        ],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        navigateFallbackDenylist: [/^\/api\//]
+        navigateFallbackDenylist: [/^\/api\//],
+        runtimeCaching: [
+          {
+            urlPattern: /\/mathlive-fonts\/.+\.woff2$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'socratic-mathlive-fonts-v1',
+              expiration: {
+                maxEntries: 40,
+                maxAgeSeconds: 60 * 60 * 24 * 90
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
+          },
+          {
+            urlPattern: /\/assets\/(?:pdf\.worker.*|vendor-mathlive-.*|vendor-pdfjs-.*|renderStudyGuide-.*)\.(?:js|mjs)$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'socratic-heavy-chunks-v1',
+              expiration: {
+                maxEntries: 16,
+                maxAgeSeconds: 60 * 60 * 24 * 30
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
+          }
+        ]
       }
     })
   ],

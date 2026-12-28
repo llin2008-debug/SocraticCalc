@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, ChevronDown, Download, RotateCw } from 'lucide-react';
+import { isChunkLoadError } from '../../lib/pwa/preloadGuard';
 import { sanitizeErrorText } from '../../services/llm';
 import { BrandLogo } from '../BrandLogo';
 
@@ -109,10 +110,14 @@ export class AppErrorBoundary extends React.Component<
             </div>
             <div className="min-w-0 flex-1">
               <h1 className="text-lg font-semibold leading-snug text-ink sm:text-xl">
-                页面遇到了一点小故障
+                {isChunkLoadError(errorMessage)
+                  ? '离线暂未缓存该模块或版本已更新'
+                  : '页面遇到了一点小故障'}
               </h1>
               <p className="mt-1.5 text-sm leading-relaxed text-muted">
-                本地对话、错题本与抽认卡数据仍安全保存在浏览器中。你可以先导出脱敏 JSON 备份，再重新加载页面恢复使用。
+                {isChunkLoadError(errorMessage)
+                  ? '当前按需模块尚未在本地缓存，或应用刚发布新版本。请联网后点击重新加载即可恢复；本地学习数据不受影响。'
+                  : '本地对话、错题本与抽认卡数据仍安全保存在浏览器中。你可以先导出脱敏 JSON 备份，再重新加载页面恢复使用。'}
               </p>
             </div>
           </div>

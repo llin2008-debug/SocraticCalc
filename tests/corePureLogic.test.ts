@@ -114,6 +114,7 @@ import {
   confirmPendingActionEntries,
   dismissPendingActionEntries
 } from '../src/lib/agent/personalAgentPendingActions.ts';
+import { isChunkLoadError } from '../src/lib/pwa/preloadGuard.ts';
 import {
   buildCompactToolDigest,
   PERSONAL_AGENT_WINDOW_SIZE,
@@ -3729,5 +3730,20 @@ describe('Gemini / OpenAI-compat tool_calls streaming, thought_signature, schema
         `Found truncated summary block: ${part}`
       );
     }
+  });
+
+  it('detects dynamic import and offline chunk load errors safely', () => {
+    assert.equal(
+      isChunkLoadError(new Error('Failed to fetch dynamically imported module: /assets/vendor-pdfjs-abc.js')),
+      true
+    );
+    assert.equal(
+      isChunkLoadError({ name: 'ChunkLoadError', message: 'Loading chunk 12 failed' } as unknown as Error),
+      false
+    );
+    const err = new Error('Loading chunk 12 failed');
+    err.name = 'ChunkLoadError';
+    assert.equal(isChunkLoadError(err), true);
+    assert.equal(isChunkLoadError(new Error('普通网络错误')), false);
   });
 });

@@ -2,6 +2,11 @@ export interface CfPagesContext {
   request: Request;
 }
 
+export interface ChatProxyHandlerOptions {
+  /** 仅限本地 Vite dev 中间件显式开启：放行 localhost / 127.0.0.1 / 局域网模型（如 Ollama） */
+  allowPrivateUpstream?: boolean;
+}
+
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const ALLOWED_ROLES = new Set(['system', 'user', 'assistant', 'tool']);
 
@@ -253,7 +258,10 @@ function isBlockedHostname(rawHostname: string): boolean {
   return false;
 }
 
-function normalizeChatCompletionsUrl(rawBaseUrl: string): string | null {
+function normalizeChatCompletionsUrl(
+  rawBaseUrl: string,
+  allowPrivateUpstream = false
+): string | null {
   const trimmed = rawBaseUrl.trim().replace(/\/+$/, '');
   if (!trimmed) return null;
 
@@ -272,7 +280,7 @@ function normalizeChatCompletionsUrl(rawBaseUrl: string): string | null {
     return null;
   }
 
-  if (isBlockedHostname(parsed.hostname)) {
+  if (!allowPrivateUpstream && isBlockedHostname(parsed.hostname)) {
     return null;
   }
 
@@ -337,8 +345,11 @@ export function onRequestOptions(): Response {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
 
-export async function onRequestPost(context: CfPagesContext): Promise<Response> {
-  const { request } = context;
+export async function handleChatProxyPost(
+  request: Request,
+  options: ChatProxyHandlerOptions = {}
+): Promise<Response> {
+  const allowPrivateUpstream = options.allowPrivateUpstream === true;
 
   let body: ChatProxyRequestBody;
   try {
@@ -354,7 +365,10 @@ export async function onRequestPost(context: CfPagesContext): Promise<Response> 
     return jsonResponse({ error: 'Missing required field: baseUrl.' }, 400);
   }
 
-  const targetUrl = normalizeChatCompletionsUrl(body.baseUrl);
+  const targetUrl = normalizeChatCompletionsUrl(
+    body.baseUrl,
+    allowPrivateUpstream
+  );
   if (!targetUrl) {
     return jsonResponse(
       { error: 'Invalid or blocked baseUrl. Must be a public http or https URL.' },
@@ -452,8 +466,15 @@ export async function onRequestPost(context: CfPagesContext): Promise<Response> 
       }
     });
   } catch (error) {
+    if (request.signal.aborted) {
+      return new Response(null, { status: 499, headers: CORS_HEADERS });
+    }
     const message =
       error instanceof Error ? error.message : 'Upstream network request failed.';
     return jsonResponse({ error: `上游模型接口转发失败：${message}` }, 502);
   }
+}
+
+export async function onRequestPost(context: CfPagesContext): Promise<Response> {
+  return handleChatProxyPost(context.request, { allowPrivateUpstream: false });
 }

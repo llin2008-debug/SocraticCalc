@@ -54,24 +54,24 @@
 
 ## Phase 4：大文件拆分、代码去重与性能 / 测试加固
 
-- [ ] **先记录构建基线（统一口径为 Vite 十进制 `kB` / `gzip`）**：动手前运行 `npm run build`，记录入口 JS、`PersonalAgentPane`、`AgentPlanPage`、`ChatWorkspace`、`vendor-mathlive`、`vendor-pdfjs`、`pdf.worker.min`、`renderStudyGuide` 与 PWA precache 体积及日期。
+- [x] **先记录构建基线（统一口径为 Vite 十进制 `kB` / `gzip`）**：Phase 3 构建基线已记录（`index`: `328.72 kB / 106.79 kB gzip`、`PersonalAgentPane`: `237.45 kB / 76.05 kB gzip`、`AgentPlanPage`: `26.05 kB / 7.39 kB gzip`、`ChatWorkspace`: `162.11 kB / 47.52 kB gzip`、PWA precache: `117 entries / 5555.67 KiB`）。
 - [ ] **工具层与超大单文件拆分**
   - 将 `personalAgentTools.ts` 按 12 个工具域拆分为独立 handler 模块（对外受控工具入口保持 12 个不变）；抽离与 `toolRegistry.ts` 共享的底层逻辑消除双份 Schema 漂移。
   - 抽离 `ChatWorkspace.tsx` 的流式发送状态机、附件处理与画布联动子模块。
   - 对 `PersonalAgentPane.tsx` 内的重型子弹窗/视图做 `React.lazy` 二次拆包。
-- [ ] **合并 `/api/*` 与 `functions/api/*`（先适配再删旧）**
-  - 先对比 `api/` 与 `functions/api/` 差异行为；在 `vite.config.ts` 中编写 Node `IncomingMessage` ↔ Web `Request`/`Response` 适配层，**注意 3 个避坑点**：
-    1. 保留 **dev-only Ollama / 私有网段放行开关**（`functions/api/chat.ts` 默认拦截 `localhost`/`127.0.0.1`/私网，云端保持严格拦截）。
-    2. `/api/chat` 适配器必须流式读取 `webResponse.body.getReader()` + `res.write`/`flush()` 并挂接 `req.on('close')` 中止，**严禁复用 `webResponse.text()` 缓冲整包**。
-    3. 删除旧 `api/` 前先将 `tests/cnSearch.test.ts:3` 的导入迁移至 `../functions/api/search.ts`。
-- [ ] **PWA 预缓存瘦身（兼顾 Local-First 离线承诺）**（`vite.config.ts`）
-  - 除 `vendor-mathlive`、`vendor-pdfjs`、`renderStudyGuide` 外，**必须一并将体积最大的 `**/pdf.worker*.mjs`（实测 1,242 kB）与 `mathlive-fonts/**`（20 个 `.woff2`）加入 `globIgnores`**，避免留下孤立预缓存。
-  - 配置 Workbox `runtimeCaching`（`CacheFirst` + `expiration.maxEntries` 防止旧哈希大文件长期堆积）。
-  - 离线降级除了 UI 提示外，同步监听 `vite:preloadError` 或在 `React.lazy` 外包可恢复 ErrorBoundary，防止未缓存懒包离线打开白屏。
-- [ ] **补齐 375px 移动端 UI 防线（零新增依赖，暂不引入 Playwright）**
-  - 新增 `scripts/cdp-smoke.mjs`（无头 Chrome/Edge + Node 内置 WebSocket，支持 `CHROME_PATH` 与 Windows 常见路径探测），覆盖宽矩阵横向滚动、回底按钮不遮挡公式。
+- [x] **合并 `/api/*` 与 `functions/api/*`（先适配再删旧）**
+  - 已合并至 `functions/api/{chat,search}.ts` 并删除旧 `api/` 目录与 `tsconfig.json` 引用；`vite.config.ts` 中间件直接复用 `handleChatProxyPost` 与 `searchPost`：
+    1. 保留 **dev-only Ollama / 私有网段放行开关**（`allowPrivateUpstream: true` 仅限 Vite dev，Cloudflare Pages `onRequestPost` 固定 `false`）。
+    2. `/api/chat` 适配器通过 `pipeWebResponseToNode` 流式读取 `webResponse.body.getReader()` + `res.write`/`flush()` 并挂接 `req.on('close')`/`res.on('close')` 中止，零整包缓冲。
+    3. 已将 `tests/cnSearch.test.ts:3` 迁移至 `../functions/api/search.ts` 并补齐 `allowPrivateUpstream` 单测。
+- [x] **PWA 预缓存瘦身（兼顾 Local-First 离线承诺）**（`vite.config.ts`）
+  - 已将 `**/pdf.worker*.mjs`、`**/mathlive-fonts/**`、`**/vendor-mathlive-*.js`、`**/vendor-pdfjs-*.js`、`**/renderStudyGuide-*.js` 加入 `globIgnores`，precache 降至 `93 entries (2367.36 KiB)`（**-57.4%**）。
+  - 已配置 Workbox `runtimeCaching`（`CacheFirst` + `expiration.maxEntries`）。
+  - 已新增 `src/lib/pwa/preloadGuard.ts`（监听 `vite:preloadError`）与 `src/components/common/ChunkErrorBoundary.tsx`（离线未缓存可恢复兜底提示）。
+- [x] **补齐 375px 移动端 UI 防线（零新增依赖，暂不引入 Playwright）**
+  - 已新增 `scripts/cdp-smoke.mjs`（无头 Chrome/Edge + Node 内置 WebSocket，支持 `CHROME_PATH` 与 Windows 常见路径探测），实测 9/9 通过（桌面 1440×900 + 移动 375×812 宽矩阵横向滚动、回底按钮不遮挡公式）。
   - 静态规则已在 Phase 1 并入 `npm test`（`tests/securityAndLearning.test.ts`）。
 - [ ] **开源前卫生收口（若未来计划公开仓库）**
   - 泛化 `SEU` / `D:\seu` 命中（保持导入格式向后兼容；`katexStyles.generated.ts` 只改生成源）。
   - 复核并更新 `docs/screenshots/01.png`～`06.png`；公开前使用 `git-filter-repo --mailmap` 清洗历史提交邮箱。
-- **验收标准**：`PersonalAgentPane` 主 chunk 体积严格低于基线；入口 JS 维持在 `110 kB gzip` 以内；PWA precache 显著低于基线且首次使用重型模块后断网可复开；`scripts/cdp-smoke.mjs` 375px 烟测与静态规则检查全部通过。
+- **验收标准**：`PersonalAgentPane` 主 chunk 体积严格低于基线；入口 JS 维持在 `110 kB gzip` 以内（实测 `108.54 kB gzip`）；PWA precache 显著低于基线（`5555.67 KiB -> 2367.36 KiB`）且首次使用重型模块后断网可复开；`scripts/cdp-smoke.mjs` 375px 烟测与静态规则检查全部通过。

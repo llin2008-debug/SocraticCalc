@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  handleChatProxyPost,
   onRequestOptions as chatOptions,
   onRequestPost as chatPost
 } from '../functions/api/chat';
@@ -91,6 +92,54 @@ test('chat onRequestPost blocks non-http protocols and private/loopback SSRF bas
       })
     });
     assert.equal(res.status, 400, `Expected 400 for blocked baseUrl: ${baseUrl}`);
+  }
+});
+
+test('handleChatProxyPost allows local Ollama only when dev-only allowPrivateUpstream is true', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedUrl = '';
+  try {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      capturedUrl = String(input);
+      return new Response(
+        JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'ollama-ok' } }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const okRes = await handleChatProxyPost(
+      makeJsonRequest('http://localhost:5173/api/chat', {
+        baseUrl: 'http://localhost:11434/v1',
+        model: 'qwen2.5:7b',
+        messages: [{ role: 'user', content: 'hi' }]
+      }),
+      { allowPrivateUpstream: true }
+    );
+    assert.equal(okRes.status, 200);
+    assert.equal(capturedUrl, 'http://localhost:11434/v1/chat/completions');
+
+    // 即使开启 dev-only，仍拦截非 http/https 与含凭证 URL
+    const badProto = await handleChatProxyPost(
+      makeJsonRequest('http://localhost:5173/api/chat', {
+        baseUrl: 'ftp://localhost:21/v1',
+        model: 'qwen2.5:7b',
+        messages: [{ role: 'user', content: 'hi' }]
+      }),
+      { allowPrivateUpstream: true }
+    );
+    assert.equal(badProto.status, 400);
+
+    const badCred = await handleChatProxyPost(
+      makeJsonRequest('http://localhost:5173/api/chat', {
+        baseUrl: 'http://user:pass@localhost:11434/v1',
+        model: 'qwen2.5:7b',
+        messages: [{ role: 'user', content: 'hi' }]
+      }),
+      { allowPrivateUpstream: true }
+    );
+    assert.equal(badCred.status, 400);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
