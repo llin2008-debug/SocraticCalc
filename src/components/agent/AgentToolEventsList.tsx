@@ -237,13 +237,22 @@ export const AgentToolEventsList: React.FC<AgentToolEventsListProps> = ({
                     ))}
                   </ul>
                 )}
-                <div className="flex flex-wrap items-center gap-2 pt-1.5">
+                <div className="grid grid-cols-2 gap-2 pt-2 sm:flex sm:items-center">
+                  <button
+                    type="button"
+                    data-agent-confirm-dismiss="true"
+                    disabled={busyPendingAction}
+                    onClick={() => onDismissConfirm(msgId, ev)}
+                    className="sc-pressable inline-flex min-h-[34px] items-center justify-center rounded-lg border border-border bg-canvas px-3 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50 sm:min-h-[30px]"
+                  >
+                    取消
+                  </button>
                   <button
                     type="button"
                     data-agent-confirm-accept="true"
                     disabled={busyPendingAction}
                     onClick={() => onConfirmEvent(msgId, ev)}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-white shadow-sm transition-colors disabled:opacity-50 ${
+                    className={`sc-pressable inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg px-3 py-1 text-[11px] font-medium text-white shadow-sm transition-colors disabled:opacity-50 sm:min-h-[30px] ${
                       isPositiveAction
                         ? 'sc-btn-primary'
                         : 'bg-rose-600 hover:bg-rose-700'
@@ -251,15 +260,6 @@ export const AgentToolEventsList: React.FC<AgentToolEventsListProps> = ({
                   >
                     <Check className="h-3 w-3" />
                     <span>{acceptLabel}</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-agent-confirm-dismiss="true"
-                    disabled={busyPendingAction}
-                    onClick={() => onDismissConfirm(msgId, ev)}
-                    className="rounded-lg px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
-                  >
-                    取消
                   </button>
                 </div>
               </div>

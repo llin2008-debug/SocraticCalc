@@ -397,18 +397,38 @@ async function run() {
     assert(mobileHomeOverflow <= 376, `移动端首页存在横向溢出: ${mobileHomeOverflow}`);
     checks.push(`mobile:home-no-overflow(${mobileHomeOverflow}px)`);
 
-    // 打开移动抽屉验证无独立 plan 入口并进入 agent
+    // 校验 home 顶栏无重复小字且新建按钮为主色
+    const mobileHomeTopbar = await cdp.eval(`(() => {
+      const hasTitle = Boolean(document.querySelector('[data-mobile-topbar-title="true"]'));
+      const newBtnVariant = document.querySelector('[data-mobile-new-chat-btn="true"]')?.getAttribute('data-mobile-new-chat-variant');
+      return { hasTitle, newBtnVariant };
+    })()`);
+    assert(!mobileHomeTopbar.hasTitle, '移动端 home 顶栏不应渲染重复小字标题');
+    assert(mobileHomeTopbar.newBtnVariant === 'primary', `home 顶栏新建按钮应为 primary，实测 ${mobileHomeTopbar.newBtnVariant}`);
+
+    // 打开移动抽屉（常驻挂载 + transform 退场过渡）验证无独立 plan 入口并进入 agent
     await cdp.eval(`document.querySelector('[data-mobile-menu-trigger="true"]').click()`);
-    await cdp.waitFor(`document.querySelector('[data-mobile-drawer="true"]')`, '移动端抽屉打开');
+    await cdp.waitFor(`document.querySelector('[data-mobile-drawer="true"][data-open="true"]')`, '移动端抽屉打开');
     const drawerHasPlan = await cdp.eval(
       `Boolean(document.querySelector('[data-mobile-drawer="true"] [data-nav-tab="plan"]'))`
     );
     assert(!drawerHasPlan, '移动端抽屉不应包含独立 plan 入口');
     await cdp.eval(`document.querySelector('[data-mobile-drawer="true"] [data-nav-tab="agent"]').click()`);
     await cdp.waitFor(
-      `document.querySelector('[data-personal-agent-pane="true"]') && document.querySelector('[data-agent-mobile-view-switcher="true"]')`,
-      '移动端 Agent 视图挂载'
+      `document.querySelector('[data-mobile-drawer="true"][data-open="false"]') && document.querySelector('[data-personal-agent-pane="true"]')`,
+      '移动端抽屉平滑收起并挂载 Agent'
     );
+
+    const mobileAgentTopCheck = await cdp.eval(`(() => {
+      const hasTitle = Boolean(document.querySelector('[data-mobile-topbar-title="true"]'));
+      const newBtnVariant = document.querySelector('[data-mobile-new-chat-btn="true"]')?.getAttribute('data-mobile-new-chat-variant');
+      const hasOldSwitcher = Boolean(document.querySelector('[data-agent-mobile-view-switcher="true"]'));
+      return { hasTitle, newBtnVariant, hasOldSwitcher };
+    })()`);
+    assert(!mobileAgentTopCheck.hasTitle, '移动端 agent 顶栏不应渲染重复小字标题');
+    assert(mobileAgentTopCheck.newBtnVariant === 'icon', `agent 顶栏新建按钮应降级为 icon，实测 ${mobileAgentTopCheck.newBtnVariant}`);
+    assert(!mobileAgentTopCheck.hasOldSwitcher, '移动端 agent 不应再显示冗余「对话 | 今日计划」切换气泡');
+    checks.push('mobile:topbar-minimal-and-drawer-motion');
 
     const desktopSideHidden = await cdp.eval(`(() => {
       const el = document.querySelector('[data-agent-desktop-plan-sidebar="true"]');
@@ -417,10 +437,10 @@ async function run() {
     })()`);
     assert(desktopSideHidden, '375px 移动端不应显示桌面右侧计划栏');
 
-    // 切入移动全屏计划视图并校验无溢出
-    await cdp.eval(`document.querySelector('[data-agent-mobile-tab-plan="true"]').click()`);
+    // 通过单一紧凑状态栏「今日计划 →」切入移动全屏计划视图，并验证顶栏切换为「← 返回对话」
+    await cdp.eval(`document.querySelector('[data-agent-goto-plan-btn="true"]').click()`);
     await cdp.waitFor(
-      `document.querySelector('[data-agent-mobile-plan-view="true"]') && document.querySelector('[data-coach-quick-report-btn="true"]')`,
+      `document.querySelector('[data-agent-mobile-plan-view="true"]') && document.querySelector('[data-agent-mobile-back-chat="true"]') && document.querySelector('[data-coach-quick-report-btn="true"]')`,
       '移动端全屏计划视图挂载'
     );
     const mobilePlanOverflow = await cdp.eval(`document.documentElement.scrollWidth`);
@@ -433,6 +453,32 @@ async function run() {
       '晚间汇报自动切回对话并带入草稿'
     );
     checks.push('mobile:agent-plan-switch-and-report-handoff');
+
+    // 切入移动端错题本验证：顶栏无标题且新建为 icon、默认折叠筛选面板、无重复「去生成学案」按钮
+    await cdp.eval(`document.querySelector('[data-mobile-menu-trigger="true"]').click()`);
+    await cdp.waitFor(`document.querySelector('[data-mobile-drawer="true"][data-open="true"]')`, '打开抽屉切往错题本');
+    await cdp.eval(`document.querySelector('[data-mobile-drawer="true"] [data-nav-tab="notebook"]').click()`);
+    await cdp.waitFor(
+      `document.querySelector('[data-notebook-view="true"]') && document.querySelector('[data-notebook-filter-toggle="true"]')`,
+      '移动端错题本挂载'
+    );
+    const notebookCheck = await cdp.eval(`(() => {
+      const hasTitle = Boolean(document.querySelector('[data-mobile-topbar-title="true"]'));
+      const newBtnVariant = document.querySelector('[data-mobile-new-chat-btn="true"]')?.getAttribute('data-mobile-new-chat-variant');
+      const initialOpen = document.querySelector('[data-notebook-mobile-filters="true"]')?.getAttribute('data-open');
+      const hasDupGuideBtn = Array.from(document.querySelectorAll('button')).some(b => (b.textContent || '').trim() === '去生成学案');
+      return { hasTitle, newBtnVariant, initialOpen, hasDupGuideBtn };
+    })()`);
+    assert(!notebookCheck.hasTitle, '移动端错题本顶栏不应渲染重复小字标题');
+    assert(notebookCheck.newBtnVariant === 'icon', `错题本顶栏新建按钮应降级为 icon，实测 ${notebookCheck.newBtnVariant}`);
+    assert(notebookCheck.initialOpen === 'false', `移动端错题本筛选面板初始应折叠，实测 ${notebookCheck.initialOpen}`);
+    assert(!notebookCheck.hasDupGuideBtn, '错题本列表工具栏不应再保留重复的「去生成学案」按钮');
+    await cdp.eval(`document.querySelector('[data-notebook-filter-toggle="true"]').click()`);
+    await cdp.waitFor(
+      `document.querySelector('[data-notebook-mobile-filters="true"]')?.getAttribute('data-open') === 'true'`,
+      '移动端错题本筛选面板展开'
+    );
+    checks.push('mobile:notebook-compact-filters-and-deduped-cta');
 
     // 注入宽矩阵长对话会话至 IndexedDB (Dexie) 与 localStorage 镜像，验证 375px 下 .katex-display 横向滚动 & 回底按钮不遮挡公式
     const demoSessions = buildDemoWideMatrixSession();

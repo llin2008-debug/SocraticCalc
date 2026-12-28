@@ -22,6 +22,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
   Upload,
   X
@@ -102,13 +103,13 @@ const SIZE_OPTIONS: Array<{
 const PRIMARY_BUTTON =
   'sc-btn-primary inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium shadow-sm disabled:cursor-not-allowed sm:text-[13px]';
 const SECONDARY_BUTTON =
-  'inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70 disabled:cursor-not-allowed disabled:opacity-50 sm:text-[13px]';
+  'sc-pressable inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-xl border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent/35 hover:bg-surface/70 disabled:cursor-not-allowed disabled:opacity-50 sm:text-[13px]';
 const SOFT_BUTTON =
-  'inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-50';
+  'sc-pressable inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink/85 transition-colors hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-50';
 const DANGER_SOFT_BUTTON =
-  'inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-rose-400';
+  'sc-pressable inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-rose-400';
 const DANGER_BUTTON =
-  'inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50';
+  'sc-pressable inline-flex min-h-[32px] items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50';
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
@@ -139,6 +140,7 @@ export function NotebookView({
   const [viewMode, setViewMode] = useState<ViewMode>('mistakes');
   const [subjectFilter, setSubjectFilter] = useState<SubjectFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -431,6 +433,8 @@ export function NotebookView({
   }
 
   const activeBusy = busyAction !== null;
+  const activeFilterCount =
+    (subjectFilter !== 'all' ? 1 : 0) + (statusFilter !== 'all' ? 1 : 0);
   const nonDemoScopeCount = selectedIds.size > 0
     ? mistakes.filter((item) => selectedIds.has(item.id)).length
     : filteredMistakes.length > 0 ? filteredMistakes.length : mistakes.length;
@@ -507,16 +511,57 @@ export function NotebookView({
 
         {viewMode === 'mistakes' ? (
           <div className="mt-4">
-            {/* 无框平铺筛选与备份操作条 */}
-            <section aria-label="错题筛选与备份" className="space-y-3">
-              <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
-                <label className="relative block min-w-0 flex-1 xl:max-w-sm">
+            {/* 筛选与备份操作条：移动端默认折叠收口，让首道错题卡直接露在首屏上半部 */}
+            <section aria-label="错题筛选与备份" className="space-y-2.5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                aria-label="选择错题备份 JSON 文件"
+                onChange={(event) => {
+                  void handleImportFile(event);
+                }}
+              />
+              <div className="flex items-center gap-2 md:justify-between">
+                <label className="relative block min-w-0 flex-1 md:max-w-sm">
                   <span className="sr-only">搜索错题</span>
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" aria-hidden="true" />
                   <input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setConfirmBulkDelete(false); }} placeholder="搜索题目、主题、标签…" className="min-h-[36px] w-full rounded-xl border border-border bg-surface/40 py-1.5 pl-9 pr-3 text-sm text-ink outline-none transition placeholder:text-muted/65 focus:border-accent/55 focus:bg-canvas focus:ring-2 focus:ring-accent/10" />
                 </label>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input ref={fileInputRef} type="file" accept=".json,application/json" className="hidden" aria-label="选择错题备份 JSON 文件" onChange={(event) => { void handleImportFile(event); }} />
+
+                {/* 移动端折叠筛选/备份触发芯片 */}
+                <button
+                  type="button"
+                  data-notebook-filter-toggle="true"
+                  aria-expanded={mobileFiltersOpen}
+                  onClick={() => setMobileFiltersOpen((prev) => !prev)}
+                  className={`sc-pressable inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors md:hidden ${
+                    mobileFiltersOpen || activeFilterCount > 0
+                      ? 'border-accent/40 bg-accent-soft/75 text-accent'
+                      : 'border-border bg-canvas text-ink hover:bg-surface/70'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>筛选</span>
+                  {activeFilterCount > 0 && (
+                    <span
+                      data-notebook-filter-badge="true"
+                      className="tabular-nums inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 font-mono text-[10px] font-semibold text-white"
+                    >
+                      {activeFilterCount}
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                      mobileFiltersOpen ? 'rotate-180' : 'rotate-0'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {/* 桌面端平铺备份按钮（已移除与顶部 Tab 重复的“去生成学案”主按钮） */}
+                <div className="hidden shrink-0 items-center gap-2 md:flex">
                   <button type="button" className={SECONDARY_BUTTON} disabled={activeBusy} onClick={() => fileInputRef.current?.click()}>
                     {busyAction === 'import' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Upload className="h-3.5 w-3.5" aria-hidden="true" />}
                     {busyAction === 'import' ? '导入中…' : '导入备份'}
@@ -524,17 +569,56 @@ export function NotebookView({
                   <button type="button" className={SECONDARY_BUTTON} disabled={activeBusy} onClick={handleExportBackup}>
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />导出备份
                   </button>
-                  <button type="button" className={PRIMARY_BUTTON} disabled={activeBusy} onClick={() => setViewMode('guide')}>
-                    <FileText className="h-3.5 w-3.5" aria-hidden="true" />去生成学案
-                  </button>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
+
+              {/* 移动端可折叠筛选 + 导入导出备份面板（复用 .sc-collapse） */}
+              <div
+                className="sc-collapse md:hidden"
+                data-open={mobileFiltersOpen ? 'true' : 'false'}
+                data-notebook-mobile-filters="true"
+                aria-hidden={!mobileFiltersOpen}
+              >
+                <div className="sc-collapse-inner">
+                  <div className="space-y-3 rounded-2xl bg-surface/50 p-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium text-muted">学科</span>
+                      <div className="inline-flex rounded-xl bg-canvas/80 p-0.5 ring-1 ring-ink/[0.06]" role="group" aria-label="移动端按学科筛选">
+                        {([['all', '全部', subjectCounts.all], ['calculus', '高数', subjectCounts.calculus], ['linalg', '线代', subjectCounts.linalg]] as Array<[SubjectFilter, string, number]>).map(([value, label, count]) => (
+                          <button key={value} type="button" aria-pressed={subjectFilter === value} onClick={() => { setSubjectFilter(value); setConfirmBulkDelete(false); setPendingDeleteId(null); }} className={`sc-pressable tabular-nums min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${subjectFilter === value ? 'bg-accent-soft text-accent' : 'text-muted hover:text-ink'}`}>
+                            {label}<span className="ml-1 opacity-65">{count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-medium text-muted">状态</span>
+                      <div className="inline-flex rounded-xl bg-canvas/80 p-0.5 ring-1 ring-ink/[0.06]" role="group" aria-label="移动端按掌握状态筛选">
+                        {([['all', '全部'], ['pending', '待复习'], ['mastered', '已掌握']] as Array<[StatusFilter, string]>).map(([value, label]) => (
+                          <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => { setStatusFilter(value); setConfirmBulkDelete(false); setPendingDeleteId(null); }} className={`sc-pressable min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${statusFilter === value ? 'bg-accent-soft text-accent' : 'text-muted hover:text-ink'}`}>{label}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                      <button type="button" className={SECONDARY_BUTTON} disabled={activeBusy} onClick={() => fileInputRef.current?.click()}>
+                        {busyAction === 'import' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Upload className="h-3.5 w-3.5" aria-hidden="true" />}
+                        {busyAction === 'import' ? '导入中…' : '导入备份'}
+                      </button>
+                      <button type="button" className={SECONDARY_BUTTON} disabled={activeBusy} onClick={handleExportBackup}>
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />导出备份
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 桌面端平铺学科与状态筛选行 */}
+              <div className="hidden flex-wrap items-center justify-between gap-2.5 md:flex">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-medium text-muted">学科</span>
                   <div className="inline-flex rounded-xl bg-surface/80 p-0.5" role="group" aria-label="按学科筛选">
                     {([['all', '全部', subjectCounts.all], ['calculus', '高数', subjectCounts.calculus], ['linalg', '线代', subjectCounts.linalg]] as Array<[SubjectFilter, string, number]>).map(([value, label, count]) => (
-                      <button key={value} type="button" aria-pressed={subjectFilter === value} onClick={() => { setSubjectFilter(value); setConfirmBulkDelete(false); setPendingDeleteId(null); }} className={`tabular-nums min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${subjectFilter === value ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]' : 'text-muted hover:text-ink'}`}>
+                      <button key={value} type="button" aria-pressed={subjectFilter === value} onClick={() => { setSubjectFilter(value); setConfirmBulkDelete(false); setPendingDeleteId(null); }} className={`sc-pressable tabular-nums min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${subjectFilter === value ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]' : 'text-muted hover:text-ink'}`}>
                         {label}<span className="ml-1 opacity-65">{count}</span>
                       </button>
                     ))}
@@ -544,16 +628,22 @@ export function NotebookView({
                   <span className="text-xs font-medium text-muted">状态</span>
                   <div className="inline-flex rounded-xl bg-surface/80 p-0.5" role="group" aria-label="按掌握状态筛选">
                     {([['all', '全部'], ['pending', '待复习'], ['mastered', '已掌握']] as Array<[StatusFilter, string]>).map(([value, label]) => (
-                      <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => { setStatusFilter(value); setConfirmBulkDelete(false); setPendingDeleteId(null); }} className={`min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${statusFilter === value ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]' : 'text-muted hover:text-ink'}`}>{label}</button>
+                      <button key={value} type="button" aria-pressed={statusFilter === value} onClick={() => { setStatusFilter(value); setConfirmBulkDelete(false); setPendingDeleteId(null); }} className={`sc-pressable min-h-[28px] rounded-lg px-2.5 text-xs font-medium transition-all ${statusFilter === value ? 'bg-canvas text-ink shadow-sm ring-1 ring-ink/[0.06]' : 'text-muted hover:text-ink'}`}>{label}</button>
                     ))}
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* 多选操作条（无重边框，与上方筛选区留出清晰呼吸间距） */}
+            {/* 多选操作条（改用留白与轻底分组，消除首屏连续横贯通栏细线） */}
             {filteredMistakes.length > 0 && (
-              <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-y border-border/80 py-2.5 text-xs">
+              <div
+                className={
+                  selectedIds.size > 0
+                    ? 'mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-2 rounded-xl bg-surface/55 px-3 py-2 text-xs'
+                    : 'mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 py-1 text-xs'
+                }
+              >
                 <label className="inline-flex cursor-pointer select-none items-center gap-2 font-semibold text-ink">
                   <input ref={selectAllRef} type="checkbox" className="h-4 w-4 accent-accent" checked={allVisibleSelected} onChange={toggleVisibleSelection} />
                   全选当前结果（{filteredMistakes.length}）
@@ -561,24 +651,34 @@ export function NotebookView({
                 {selectedIds.size > 0 && (
                   <>
                     <span className="rounded-full bg-accent-soft px-2.5 py-0.5 font-semibold text-accent">已选 {selectedIds.size} 题</span>
+                    <button
+                      type="button"
+                      data-notebook-selected-guide-btn="true"
+                      disabled={activeBusy}
+                      onClick={() => setViewMode('guide')}
+                      className="sc-btn-primary inline-flex min-h-[30px] items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-medium shadow-sm disabled:cursor-not-allowed"
+                    >
+                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>用已选 {selectedIds.size} 题生成学案</span>
+                    </button>
                     <button type="button" disabled={activeBusy} onClick={() => { setSelectedIds(new Set()); setConfirmBulkDelete(false); }} className="min-h-[30px] rounded-lg px-2 text-muted underline decoration-dotted underline-offset-4 transition hover:text-ink disabled:opacity-50">清空选择</button>
                     {!confirmBulkDelete ? (
                       <button type="button" disabled={activeBusy} onClick={() => { setConfirmBulkDelete(true); setPendingDeleteId(null); }} className={DANGER_SOFT_BUTTON}><Trash2 className="h-3.5 w-3.5" aria-hidden="true" />批量删除</button>
                     ) : (
                       <span className="sc-popover-enter inline-flex flex-wrap items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-rose-700 dark:text-rose-200">
                         <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />确认删除选中的 {selectedIds.size} 题？此操作不可撤销
+                        <button type="button" disabled={activeBusy} onClick={() => setConfirmBulkDelete(false)} className="sc-pressable min-h-[30px] rounded-lg border border-border bg-canvas px-2 font-medium text-muted hover:bg-surface hover:text-ink">取消</button>
                         <button type="button" disabled={activeBusy} onClick={handleDeleteSelected} className={DANGER_BUTTON}>{busyAction === 'delete-bulk' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />}确认删除</button>
-                        <button type="button" disabled={activeBusy} onClick={() => setConfirmBulkDelete(false)} className="min-h-[30px] rounded-lg px-2 font-semibold hover:bg-rose-500/15">取消</button>
                       </span>
                     )}
                   </>
                 )}
-                {selectedIds.size === 0 && <span className="text-muted">勾选后可批量删除；去「学案工坊」时优先用已勾选的错题生成专属学案。</span>}
+                {selectedIds.size === 0 && <span className="hidden text-muted sm:inline">勾选后可批量删除或生成专属学案。</span>}
               </div>
             )}
 
             {/* 错题列表 / 空状态 */}
-            <div className={filteredMistakes.length > 0 ? 'mt-4' : 'mt-4 border-t border-border/80 pt-4'}>
+            <div className="mt-3.5">
               {mistakes.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-border bg-surface/55 px-5 py-10 text-center">
                   <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-accent-soft text-accent"><BookOpen className="h-7 w-7" aria-hidden="true" /></span>
@@ -612,9 +712,9 @@ export function NotebookView({
                                 <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/10 px-2 py-0.5 text-amber-800 dark:text-amber-300"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />待复习</span>
                               )}
                             </div>
-                            <h2 className="mt-1.5 break-words text-sm font-semibold leading-6 text-ink sm:text-[15px]">{item.topic}</h2>
+                            <h2 className="mt-1.5 break-words text-sm font-semibold leading-snug text-ink sm:text-[15px]">{item.topic}</h2>
                             {item.tags.length > 0 && (
-                              <div className="mt-1.5 flex flex-wrap gap-1.5" aria-label="考点标签">
+                              <div className="mt-2 flex flex-wrap gap-1.5" aria-label="考点标签">
                                 {item.tags.map((tag) => <span key={tag} className="rounded-md bg-surface/75 px-1.5 py-0.5 text-[11px] text-muted">#{tag}</span>)}
                               </div>
                             )}

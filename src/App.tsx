@@ -249,6 +249,7 @@ export default function App() {
   const [coachToolboxOpen, setCoachToolboxOpen] = useState(false);
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const mobileDrawerRef = useRef<HTMLDivElement | null>(null);
   const [plugins, setPlugins] = useState<DeclarativePlugin[]>([]);
   const [pluginsHydrated, setPluginsHydrated] = useState(false);
   const [examSets, setExamSets] = useState<ExamSetWithStats[]>([]);
@@ -684,6 +685,10 @@ export default function App() {
   ]);
 
   useEffect(() => {
+    const el = mobileDrawerRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    if (el) {
+      el.inert = !mobileSidebarOpen;
+    }
     if (!mobileSidebarOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -1233,15 +1238,7 @@ export default function App() {
     [createSession, handleDeleteSession, handleSelectSession, navigateToTab, setSessions]
   );
 
-  const mobileTopTitle = useMemo(() => {
-    if (activeTab === 'chat') {
-      return activeSession?.title || '对话';
-    }
-    if (activeTab === 'agent') {
-      return agentNavLabel;
-    }
-    return BASE_TABS.find((t) => t.id === activeTab)?.label ?? 'SocraticCalc';
-  }, [activeSession?.title, activeTab, agentNavLabel]);
+  const isPrimaryNewChatPage = activeTab === 'chat' || activeTab === 'home';
 
   const hasOpenMobileOverlay =
     settingsOpen ||
@@ -1310,25 +1307,36 @@ export default function App() {
             aria-label="打开侧边栏导航"
             aria-expanded={mobileSidebarOpen}
             onClick={() => setMobileSidebarOpen(true)}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-ink/10 bg-canvas/75 text-ink transition-colors hover:bg-canvas"
+            className="sc-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-ink/10 bg-canvas/75 text-ink transition-colors hover:bg-canvas"
           >
             <Menu className="h-4 w-4" />
           </button>
-          <span className="truncate text-sm font-semibold text-ink">
-            {mobileTopTitle}
-          </span>
+          {activeTab === 'chat' && (
+            <span
+              data-mobile-topbar-title="true"
+              className="truncate text-sm font-semibold text-ink"
+            >
+              {activeSession?.title || '对话'}
+            </span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
+            data-mobile-new-chat-btn="true"
+            data-mobile-new-chat-variant={isPrimaryNewChatPage ? 'primary' : 'icon'}
             aria-label="新建对话"
             title="新建对话"
             onClick={() => handleCreateSession()}
-            className="sc-btn-primary inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold shadow-sm"
+            className={
+              isPrimaryNewChatPage
+                ? 'sc-btn-primary inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold shadow-sm'
+                : 'sc-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-ink/10 bg-canvas/75 text-ink transition-colors hover:bg-canvas'
+            }
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>新建</span>
+            <Plus className={isPrimaryNewChatPage ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
+            {isPrimaryNewChatPage && <span>新建</span>}
           </button>
 
           <button
@@ -1337,7 +1345,7 @@ export default function App() {
             aria-label={`呼出个人学习管家 ${personalAgentProfile.name}`}
             title={`呼出 ${personalAgentProfile.name}（Ctrl+K）`}
             onClick={handleTogglePersonalAgentDrawer}
-            className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border text-xs font-semibold transition-colors ${
+            className={`sc-pressable relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border text-xs font-semibold transition-colors ${
               activeTab === 'agent' || personalAgentDrawerOpen
                 ? 'border-accent bg-accent-soft text-accent'
                 : 'border-ink/10 bg-canvas/75 text-accent hover:bg-canvas'
@@ -1358,7 +1366,7 @@ export default function App() {
             aria-label="打开个性化"
             title="个性化外观"
             onClick={() => setPersonalizationOpen((prev) => !prev)}
-            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+            className={`sc-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition-colors ${
               personalizationOpen
                 ? 'border-accent bg-accent-soft text-accent'
                 : 'border-ink/10 bg-canvas/75 text-muted hover:text-ink'
@@ -1369,74 +1377,83 @@ export default function App() {
         </div>
       </header>
 
-      {/* 移动端与平板 (< 1024px) 左侧滑出抽屉 */}
-      {mobileSidebarOpen && (
+      {/* 移动端与平板 (< 1024px) 左侧滑出抽屉（常驻挂载 + transform/opacity 双向平滑过渡） */}
+      <div
+        ref={mobileDrawerRef}
+        data-mobile-drawer-root="true"
+        data-open={mobileSidebarOpen ? 'true' : 'false'}
+        aria-hidden={!mobileSidebarOpen}
+        role="dialog"
+        aria-modal={mobileSidebarOpen || undefined}
+        aria-label="侧边栏导航抽屉"
+        className={`fixed inset-0 z-40 lg:hidden ${
+          mobileSidebarOpen ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
+      >
         <div
-          className="fixed inset-0 z-40 lg:hidden"
-          role="dialog"
-          aria-modal="true"
-          aria-label="侧边栏导航抽屉"
+          aria-hidden="true"
+          onClick={() => setMobileSidebarOpen(false)}
+          className={`fixed inset-0 bg-black/40 backdrop-blur-[1px] transition-opacity duration-200 ease-out motion-reduce:transition-none ${
+            mobileSidebarOpen ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+        <aside
+          data-mobile-drawer="true"
+          data-open={mobileSidebarOpen ? 'true' : 'false'}
+          className={`fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[84vw] flex-col bg-frame text-ink shadow-2xl transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+            mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+          }`}
         >
-          <div
-            aria-hidden="true"
-            onClick={() => setMobileSidebarOpen(false)}
-            className="sc-modal-backdrop fixed inset-0 bg-black/40 backdrop-blur-[1px]"
+          <AppSidebar
+            variant="drawer"
+            collapsed={false}
+            activeTab={activeTab}
+            visibleTabs={visibleTabs}
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            sendingSessionId={sendingSessionId}
+            subjects={subjects}
+            examSets={examSets}
+            personalizationOpen={personalizationOpen}
+            personalAgentDrawerOpen={personalAgentDrawerOpen}
+            personalAgentHasAlert={personalAgentHasAlert}
+            syncStatus={syncStatus}
+            syncPendingCount={syncPendingCount}
+            syncLastSyncedAt={syncSummary.lastSyncedAt}
+            syncLastError={syncSummary.lastError}
+            syncIsOnline={syncSummary.isOnline}
+            onTriggerSyncNow={handleTriggerSyncNow}
+            onOpenSyncSettings={() => {
+              setMobileSidebarOpen(false);
+              setSettingsFocusSection('sync');
+              setSettingsOpen(true);
+            }}
+            onToggleCollapse={handleToggleSidebarCollapse}
+            onCloseDrawer={() => setMobileSidebarOpen(false)}
+            onSelectTab={(tab) => {
+              navigateToTab(tab);
+            }}
+            onCreateSession={() => handleCreateSession()}
+            onOpenPersonalAgentDrawer={handleTogglePersonalAgentDrawer}
+            onSelectSession={handleSelectSession}
+            onToggleArchiveSession={toggleArchiveSession}
+            onDeleteSession={handleDeleteSession}
+            onOpenNewSubject={() => {
+              setMobileSidebarOpen(false);
+              setNewSubjectOpen(true);
+            }}
+            onSelectExamSet={handleBackToExamSet}
+            onTogglePersonalization={() => {
+              setMobileSidebarOpen(false);
+              setPersonalizationOpen((prev) => !prev);
+            }}
+            onOpenSettings={() => {
+              setMobileSidebarOpen(false);
+              setSettingsOpen(true);
+            }}
           />
-          <aside
-            data-mobile-drawer="true"
-            className="sc-drawer-panel fixed inset-y-0 left-0 z-50 flex w-[272px] max-w-[84vw] flex-col bg-frame text-ink shadow-2xl"
-          >
-            <AppSidebar
-              variant="drawer"
-              collapsed={false}
-              activeTab={activeTab}
-              visibleTabs={visibleTabs}
-              sessions={sessions}
-              activeSessionId={activeSessionId}
-              sendingSessionId={sendingSessionId}
-              subjects={subjects}
-              examSets={examSets}
-              personalizationOpen={personalizationOpen}
-              personalAgentDrawerOpen={personalAgentDrawerOpen}
-              personalAgentHasAlert={personalAgentHasAlert}
-              syncStatus={syncStatus}
-              syncPendingCount={syncPendingCount}
-              syncLastSyncedAt={syncSummary.lastSyncedAt}
-              syncLastError={syncSummary.lastError}
-              syncIsOnline={syncSummary.isOnline}
-              onTriggerSyncNow={handleTriggerSyncNow}
-              onOpenSyncSettings={() => {
-                setMobileSidebarOpen(false);
-                setSettingsFocusSection('sync');
-                setSettingsOpen(true);
-              }}
-              onToggleCollapse={handleToggleSidebarCollapse}
-              onCloseDrawer={() => setMobileSidebarOpen(false)}
-              onSelectTab={(tab) => {
-                navigateToTab(tab);
-              }}
-              onCreateSession={() => handleCreateSession()}
-              onOpenPersonalAgentDrawer={handleTogglePersonalAgentDrawer}
-              onSelectSession={handleSelectSession}
-              onToggleArchiveSession={toggleArchiveSession}
-              onDeleteSession={handleDeleteSession}
-              onOpenNewSubject={() => {
-                setMobileSidebarOpen(false);
-                setNewSubjectOpen(true);
-              }}
-              onSelectExamSet={handleBackToExamSet}
-              onTogglePersonalization={() => {
-                setMobileSidebarOpen(false);
-                setPersonalizationOpen((prev) => !prev);
-              }}
-              onOpenSettings={() => {
-                setMobileSidebarOpen(false);
-                setSettingsOpen(true);
-              }}
-            />
-          </aside>
-        </div>
-      )}
+        </aside>
+      </div>
 
       {/* 桌面端 (>= 1024px) 融框可折叠左侧栏 */}
       <aside

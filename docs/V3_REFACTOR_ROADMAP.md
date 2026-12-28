@@ -75,3 +75,17 @@
   - 泛化 `SEU` / `D:\seu` 命中（保持导入格式向后兼容；`katexStyles.generated.ts` 只改生成源）。
   - 复核并更新 `docs/screenshots/01.png`～`06.png`；公开前使用 `git-filter-repo --mailmap` 清洗历史提交邮箱。
 - **验收标准**：`PersonalAgentPane` 主 chunk 体积严格低于基线；入口 JS 维持在 `110 kB gzip` 以内（实测 `108.54 kB gzip`）；PWA precache 显著低于基线（`5555.67 KiB -> 2367.36 KiB`）且首次使用重型模块后断网可复开；`scripts/cdp-smoke.mjs` 375px 烟测与静态规则检查全部通过。
+
+## Phase 4.5：UI、交互与动效精修（P0 → P1 → P2）
+
+- [x] **P0 核心交互与防误触修复**
+  - 移除 `PersonalAgentPane.tsx` 移动端冗余的 `[对话 | 今日计划]` 切换气泡，仅保留上方单一紧凑状态栏入口（计划视图下切换为「`← 返回对话`」，不重复显示两排统计数字）。
+  - `AgentPendingConfirmBar.tsx` 底部主操作改为 1:1 等宽双按钮（`grid grid-cols-2 gap-2`，取消在左、确认在右），并同步为 `AgentToolEventsList.tsx` 内联确认卡片「取消」补齐轻量描边与等宽平衡布局，降低单手误触风险。
+  - 移动端 44px 顶栏（`App.tsx`）仅在 `chat` 页显示会话标题（消除其余自带 `<h1>` 板块页的重复小字）；非 `chat` / `home` 页面右上角 `+ 新建` 降级为与 `agent`/外观同尺寸（`h-8 w-8 rounded-xl`）的描边图标按钮。
+- [x] **P1 移动端首屏密度与动效手感升级**
+  - `NotebookView.tsx` 移除与顶部 `学案工坊` Tab 重复的 `去生成学案` 深色主按钮，改为勾选后在多选条展示「用已选 N 题生成学案」；移动端 `< md` 将学科/状态筛选与导入/导出备份收入 `.sc-collapse` 折叠面板（带激活筛选计数角标），并减少首屏连续横贯通栏分割线。
+  - `App.tsx` 移动端左侧抽屉改为常驻挂载 + `translate-x` / 遮罩 `opacity` 双向平滑过渡（关闭时 `pointer-events-none` + `aria-hidden` + `inert`）。
+  - `src/index.css` 新增 `.sc-pressable` 与按钮 `active:scale-[0.98]` 触屏按压微反馈（严格尊重 `prefers-reduced-motion`）；`AgentPendingConfirmBar` 多条确认展开区复用 `.sc-collapse`。
+- [x] **P2 卡片排版呼吸感**
+  - `NotebookView.tsx` 错题长标题调整为 `leading-snug`，标签行增加 `mt-2` 呼吸间距。
+- **验收标准**：`typecheck`、`npm test`、`npm run build` 及更新后的 `scripts/cdp-smoke.mjs`（含常驻抽屉开合、顶栏极简、agent 单入口切换、错题本折叠筛选与去重 CTA）全部 0 报错通过。

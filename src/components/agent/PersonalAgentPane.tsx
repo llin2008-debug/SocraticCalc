@@ -2168,71 +2168,76 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               )}
             </div>
             {effectiveExpanded ? (
-              <div
-                className={`flex items-center gap-2 text-xs text-muted ${
-                  desktopPlanOpen && !settingsOpen ? 'lg:hidden' : ''
-                }`}
-              >
-                <button
-                  type="button"
-                  data-agent-goto-plan-btn="true"
-                  onClick={openPlan}
-                  className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-0.5 -ml-1.5 text-left text-xs text-muted transition-colors hover:bg-surface hover:text-ink"
-                  title="展开今日计划面板"
+              mobileSubView === 'plan' && !settingsOpen ? (
+                <>
+                  <div className="flex items-center gap-2 text-xs text-muted lg:hidden">
+                    <button
+                      type="button"
+                      data-agent-goto-plan-btn="true"
+                      data-agent-mobile-back-chat="true"
+                      onClick={() => setMobileSubView('chat')}
+                      className="inline-flex min-w-0 items-center gap-1 rounded-lg -ml-1.5 px-1.5 py-0.5 text-left text-xs font-medium text-accent transition-all hover:bg-surface active:scale-[0.98]"
+                      title="返回对话视图"
+                    >
+                      <span>← 返回对话</span>
+                    </button>
+                  </div>
+                  {!desktopPlanOpen && (
+                    <div className="hidden items-center gap-2 text-xs text-muted lg:flex">
+                      <button
+                        type="button"
+                        data-agent-goto-plan-btn="true"
+                        onClick={openPlan}
+                        className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-0.5 -ml-1.5 text-left text-xs text-muted transition-all hover:bg-surface hover:text-ink active:scale-[0.98]"
+                        title="展开今日计划面板"
+                      >
+                        <span className="tabular-nums truncate">
+                          盒 {todayJournal?.actual.boxResults.filter((r) => r.status === 'done').length ?? 0}/{todayJournal?.planBoxes.length ?? 0} · DDL {activeDeadlines.length} · 待办 {todayTodos.length - pendingTodoCount}/{todayTodos.length}
+                          {dueReviewItems.length > 0 ? ` · 回炉 ${dueReviewItems.length}` : ''}
+                        </span>
+                        <span className="shrink-0 font-medium text-accent">
+                          展开计划栏 →
+                        </span>
+                      </button>
+                      <span className="shrink-0 text-[11px] opacity-75">
+                        · Ctrl+K 抽屉
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div
+                  className={`flex items-center gap-2 text-xs text-muted ${
+                    desktopPlanOpen && !settingsOpen ? 'lg:hidden' : ''
+                  }`}
                 >
-                  <span className="tabular-nums truncate">
-                    盒 {todayJournal?.actual.boxResults.filter((r) => r.status === 'done').length ?? 0}/{todayJournal?.planBoxes.length ?? 0} · DDL {activeDeadlines.length} · 待办 {todayTodos.length - pendingTodoCount}/{todayTodos.length}
-                    {dueReviewItems.length > 0 ? ` · 回炉 ${dueReviewItems.length}` : ''}
+                  <button
+                    type="button"
+                    data-agent-goto-plan-btn="true"
+                    onClick={openPlan}
+                    className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-0.5 -ml-1.5 text-left text-xs text-muted transition-all hover:bg-surface hover:text-ink active:scale-[0.98]"
+                    title="展开今日计划面板"
+                  >
+                    <span className="tabular-nums truncate">
+                      盒 {todayJournal?.actual.boxResults.filter((r) => r.status === 'done').length ?? 0}/{todayJournal?.planBoxes.length ?? 0} · DDL {activeDeadlines.length} · 待办 {todayTodos.length - pendingTodoCount}/{todayTodos.length}
+                      {dueReviewItems.length > 0 ? ` · 回炉 ${dueReviewItems.length}` : ''}
+                    </span>
+                    <span className="shrink-0 font-medium text-accent">
+                      <span className="lg:hidden">今日计划 →</span>
+                      <span className="hidden lg:inline">
+                        {desktopPlanOpen ? '今日计划 →' : '展开计划栏 →'}
+                      </span>
+                    </span>
+                  </button>
+                  <span className="hidden shrink-0 text-[11px] opacity-75 lg:inline">
+                    · Ctrl+K 抽屉
                   </span>
-                  <span className="shrink-0 font-medium text-accent">
-                    {desktopPlanOpen ? '今日计划 →' : '展开计划栏 →'}
-                  </span>
-                </button>
-                <span className="hidden shrink-0 text-[11px] opacity-75 lg:inline">
-                  · Ctrl+K 抽屉
-                </span>
-              </div>
+                </div>
+              )
             ) : (
               <p className="truncate text-xs text-muted">
                 个人学习管家 · Ctrl+K 随时呼出抽屉
               </p>
-            )}
-            {effectiveExpanded && !settingsOpen && (
-              <div
-                role="tablist"
-                aria-label="移动端视图切换"
-                data-agent-mobile-view-switcher="true"
-                className="mt-1 inline-flex items-center rounded-xl bg-surface/85 p-0.5 text-[11px] ring-1 ring-ink/[0.06] lg:hidden"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mobileSubView === 'chat'}
-                  data-agent-mobile-tab-chat="true"
-                  onClick={() => setMobileSubView('chat')}
-                  className={`whitespace-nowrap rounded-lg px-2.5 py-0.5 font-medium transition-colors ${
-                    mobileSubView === 'chat'
-                      ? 'bg-canvas text-ink shadow-xs'
-                      : 'text-muted hover:text-ink'
-                  }`}
-                >
-                  对话
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mobileSubView === 'plan'}
-                  data-agent-mobile-tab-plan="true"
-                  onClick={() => setMobileSubView('plan')}
-                  className={`tabular-nums whitespace-nowrap rounded-lg px-2.5 py-0.5 font-medium transition-colors ${
-                    mobileSubView === 'plan'
-                      ? 'bg-canvas text-accent shadow-xs'
-                      : 'text-muted hover:text-ink'
-                  }`}
-                >
-                  今日计划 {todayJournal?.actual.boxResults.filter((r) => r.status === 'done').length ?? 0}/{todayJournal?.planBoxes.length ?? 0}
-                </button>
-              </div>
             )}
           </div>
         </div>
@@ -2416,7 +2421,6 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                 onOpenToolboxModal={openToolboxModal}
                 onStartEveningReport={handleStartEveningReportInline}
                 onOpenAgent={() => setMobileSubView('chat')}
-                onBackToChat={() => setMobileSubView('chat')}
               />
             </React.Suspense>
           </div>

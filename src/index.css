@@ -289,11 +289,15 @@
 .sc-btn-primary {
   background-color: var(--btn-primary-bg);
   color: var(--btn-primary-text);
-  transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease, box-shadow 150ms ease, transform 120ms ease;
 }
 
 .sc-btn-primary:hover:not(:disabled) {
   background-color: var(--btn-primary-hover);
+}
+
+.sc-btn-primary:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .sc-btn-primary:disabled {
@@ -301,6 +305,16 @@
   color: rgb(var(--color-muted) / 0.75);
   box-shadow: none;
   opacity: 1;
+}
+
+.sc-pressable {
+  transition-property: color, background-color, border-color, opacity, box-shadow, transform;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.sc-pressable:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .sc-composer-elevated {
@@ -331,11 +345,15 @@
 .sc-success-btn {
   background-color: var(--success);
   color: #ffffff;
-  transition: opacity 150ms ease, filter 150ms ease;
+  transition: opacity 150ms ease, filter 150ms ease, transform 120ms ease;
 }
 
 .sc-success-btn:hover:not(:disabled) {
   filter: brightness(0.94);
+}
+
+.sc-success-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .tabular-nums {
@@ -634,6 +652,18 @@ body {
   }
 
   .sc-collapse {
+    transition-duration: 0.01ms !important;
+  }
+
+  .sc-btn-primary:active,
+  .sc-success-btn:active,
+  .sc-pressable:active {
+    transform: none !important;
+  }
+
+  .sc-btn-primary,
+  .sc-success-btn,
+  .sc-pressable {
     transition-duration: 0.01ms !important;
   }
 }
