@@ -39,11 +39,11 @@
 
 ## Phase 3：Agent 管家上下文管道统一
 
-- [ ] **先产出上下文注入对照表，再统一「核心底座 + 轨道增量」模型**
+- [x] **先产出上下文注入对照表，再统一「核心底座 + 轨道增量」模型**
   - 先列清 `日常` 轨与 `本周教练 Wxx` 轨各自注入的快照、工具与预算，再重构 `src/lib/agent/personalAgentRunner.ts`、`personalAgentContext.ts`、`src/lib/prompts/personalAgent.ts`、`coachContextBuilder.ts`。
   - **事实共享、语气分轨**：双轨共享 `customHabits` + 统一 L0 快照 + 真正接入并自动注入经 `exam_locks` 脱敏的 `memoryRepo` 长期记忆 Top N（复用 `recallRelevantMemories` / `formatMemoryPromptLines`，并为各区设明确字数/条数配额防 Prompt 膨胀）。
   - **语气策略**：**日常轨**套用用户自定义人格与称呼；**本周教练 Wxx 轨**保持严肃、克制、重证据的考前教练口径。
-- [ ] **双轨共用历史窗口与滚动压缩管道**
+- [x] **双轨共用历史窗口与滚动压缩管道**
   - 教练轨告别 `personalAgentRunner.ts:148` 的 `history.slice(-14)` 纯文本硬截，统一走 `preparePersonalAgentContext`。
   - **类型扩展**：`CoachWeeklyThreadMeta`（`src/types/coach.ts`）需增补可选 `contextSummary` 与 `summarizedCount` 字段，并同步更新 `coachRepo.ts` 持久化、滚周清空、`syncApplyRemote.ts` 合并与 `AgentPersonaSettingsView.tsx` 联动展示。
   - **摘要整块淘汰避坑**：`summarizeEvictedAgentMessages` 淘汰前须先把 `previousSummary` 按 `' | '` 拆回独立旧块，防止超 320 字时一次性抹光历史摘要。

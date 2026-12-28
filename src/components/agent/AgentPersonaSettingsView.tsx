@@ -6,6 +6,7 @@ import React from 'react';
 import { Bell, RotateCcw, ShieldAlert, Shrink } from 'lucide-react';
 import { PERSONAL_AGENT_WINDOW_SIZE } from '../../lib/agent/personalAgentContext';
 import { PERSONAL_AGENT_PRESETS } from '../../lib/agent/personalAgentProfile';
+import type { CoachWeeklyThreadMeta } from '../../types/coach';
 import type {
   PersonalAgentProfile,
   PersonalAgentStyle,
@@ -20,6 +21,9 @@ export interface AgentPersonaSettingsViewProps {
   messagesCount: number;
   isSending: boolean;
   threadMeta: PersonalAgentThreadMeta;
+  activeTrack?: 'general' | 'coach';
+  coachWeekMeta?: CoachWeeklyThreadMeta | null;
+  coachMessagesCount?: number;
   notifyHint: string;
   compactTip: string;
   fullAutoMode: boolean;
@@ -39,6 +43,9 @@ export const AgentPersonaSettingsView: React.FC<
   messagesCount,
   isSending,
   threadMeta,
+  activeTrack = 'general',
+  coachWeekMeta = null,
+  coachMessagesCount = 0,
   notifyHint,
   compactTip,
   fullAutoMode,
@@ -48,7 +55,17 @@ export const AgentPersonaSettingsView: React.FC<
   onToggleFullAuto,
   onSaveProfile,
   onBackToChat
-}) => (
+}) => {
+  const isCoachTrack = activeTrack === 'coach';
+  const activeCount = isCoachTrack ? coachMessagesCount : messagesCount;
+  const activeSummary = isCoachTrack
+    ? coachWeekMeta?.contextSummary ?? ''
+    : threadMeta.contextSummary;
+  const activeSummarizedCount = isCoachTrack
+    ? coachWeekMeta?.summarizedCount ?? 0
+    : threadMeta.summarizedCount;
+
+  return (
   <div
     data-personal-agent-settings="true"
     className="min-h-0 flex-1 overflow-y-auto p-4 space-y-4 text-xs"
@@ -57,7 +74,7 @@ export const AgentPersonaSettingsView: React.FC<
       <div>
         <h3 className="text-sm font-semibold text-ink">自定义个人助理人格</h3>
         <p className="mt-0.5 text-[11px] text-muted">
-          完全独立于解题防剧透规则，保存后下一句话即刻生效
+          人设与称呼仅作用于日常轨；本周教练轨保持严肃循证口径，共享排程习惯与长期记忆
         </p>
       </div>
       <button
@@ -299,29 +316,29 @@ export const AgentPersonaSettingsView: React.FC<
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-semibold text-ink">
-          上下文管理（三层防膨胀）
+          上下文管理（{isCoachTrack ? `本周教练 ${coachWeekMeta?.weekCode ?? ''}`.trim() : '日常轨'}）
         </span>
         <span className="tabular-nums text-[10px] text-muted">
           窗口{' '}
           {Math.min(
-            Math.max(0, messagesCount - threadMeta.summarizedCount),
+            Math.max(0, activeCount - activeSummarizedCount),
             PERSONAL_AGENT_WINDOW_SIZE
           )}
           /{PERSONAL_AGENT_WINDOW_SIZE} 条
-          {threadMeta.contextSummary
-            ? ` · 摘要 ${threadMeta.contextSummary.length} 字`
-            : ''}
+          {activeSummary ? ` · 摘要 ${activeSummary.length} 字` : ''}
         </span>
       </div>
 
       <p className="text-[10px] leading-relaxed text-muted">
-        每轮自动注入实时 DDL/待办/会话快照，仅携带最近 {PERSONAL_AGENT_WINDOW_SIZE} 条瘦身对话；超 16 条或跨天会自动把早期对话压缩为备忘摘要，不丢上下文也不烧 Token。
+        双轨共用实时 L0 快照与经禁读锁脱敏的长期记忆（最多 5 条），仅携带最近 {PERSONAL_AGENT_WINDOW_SIZE} 条瘦身对话；超 16 条或跨天会自动按整块淘汰早期对话并归并为备忘摘要。
       </p>
 
-      {threadMeta.contextSummary && (
+      {activeSummary && (
         <div className="rounded-xl bg-surface/55 px-2.5 py-2 text-[10px] leading-relaxed text-muted">
-          <span className="font-medium text-ink">当前早期备忘摘要：</span>
-          {threadMeta.contextSummary}
+          <span className="font-medium text-ink">
+            当前{isCoachTrack ? '教练轨' : '日常轨'}早期备忘摘要：
+          </span>
+          {activeSummary}
         </div>
       )}
 
@@ -330,7 +347,7 @@ export const AgentPersonaSettingsView: React.FC<
           type="button"
           data-agent-compact-now-btn="true"
           onClick={onCompactNow}
-          disabled={messagesCount <= PERSONAL_AGENT_WINDOW_SIZE}
+          disabled={activeCount <= PERSONAL_AGENT_WINDOW_SIZE}
           className="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:bg-surface disabled:cursor-not-allowed disabled:opacity-45"
         >
           <Shrink className="h-3 w-3 text-accent" />
@@ -340,15 +357,17 @@ export const AgentPersonaSettingsView: React.FC<
           type="button"
           data-agent-new-day-btn="true"
           onClick={onClearThread}
-          disabled={messagesCount === 0 || isSending}
+          disabled={isCoachTrack || messagesCount === 0 || isSending}
           className="inline-flex items-center gap-1 rounded-lg border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:border-rose-500/35 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <RotateCcw className="h-3 w-3" />
-          <span>开启新一天（清空对话）</span>
+          <span>{isCoachTrack ? '日常轨开启新一天' : '开启新一天（清空对话）'}</span>
         </button>
       </div>
       <p className="text-[10px] text-muted/80">
-        「开启新一天」仅清空本栏聊天上下文，DDL、今日待办、人格与长期记忆全部保留。
+        {isCoachTrack
+          ? '本周教练轨请在计划栏使用「滚周」封存本周周报并开启新周。'
+          : '「开启新一天」仅清空本栏聊天上下文，DDL、今日待办、人格与长期记忆全部保留。'}
       </p>
       {compactTip && (
         <p className="text-[10px] font-medium text-[var(--success)]">
@@ -417,4 +436,5 @@ export const AgentPersonaSettingsView: React.FC<
       </button>
     </div>
   </div>
-);
+  );
+};

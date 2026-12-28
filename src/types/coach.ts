@@ -345,5 +345,9 @@ export interface CoachWeeklyThreadMeta {
   archived: boolean;
   archivedAt?: string;
   messageCount: number;
+  /** 本周教练线程滚动压缩摘要（可选，向后兼容旧记录与 E2EE 同步） */
+  contextSummary?: string;
+  /** 已被归并进 contextSummary 的早期消息条数（可选，向后兼容） */
+  summarizedCount?: number;
   updatedAt: string;
 }

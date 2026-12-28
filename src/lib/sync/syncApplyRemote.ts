@@ -835,7 +835,9 @@ async function applyCoachThreadRecord(
       (existingRow?.value as CoachWeeklyThreadMeta | undefined) ??
       readLsJson<CoachWeeklyThreadMeta>(COACH_LS_WEEK_THREAD_META_KEY);
     const localWrap =
-      preferRemoteIfFreshLocal && (!existingVal || existingVal.messageCount === 0)
+      preferRemoteIfFreshLocal &&
+      (!existingVal ||
+        (existingVal.messageCount === 0 && !existingVal.contextSummary))
         ? null
         : existingVal
           ? {
@@ -853,12 +855,52 @@ async function applyCoachThreadRecord(
       updatedAt,
       deleted: deleted || !remoteMeta
     });
-    if (outcome.winner === 'local') {
+
+    const preserveSummaryOnSameWeek = (
+      winner: CoachWeeklyThreadMeta,
+      other?: CoachWeeklyThreadMeta | null
+    ): CoachWeeklyThreadMeta => {
+      if (
+        !other ||
+        other.weekCode !== winner.weekCode ||
+        winner.contextSummary?.trim() ||
+        !other.contextSummary?.trim()
+      ) {
+        return winner;
+      }
       return {
-        changedLocal: false,
-        needsPushBack: outcome.needsPushBack,
-        resultingFingerprint: existingVal
-          ? computeRecordFingerprint(existingVal)
+        ...winner,
+        contextSummary: other.contextSummary.trim(),
+        summarizedCount: Math.max(
+          winner.summarizedCount ?? 0,
+          other.summarizedCount ?? 0
+        )
+      };
+    };
+
+    if (outcome.winner === 'local') {
+      const mergedLocal = existingVal
+        ? preserveSummaryOnSameWeek(existingVal, remoteMeta)
+        : null;
+      const summaryPatched =
+        Boolean(mergedLocal) &&
+        mergedLocal?.contextSummary !== existingVal?.contextSummary;
+      if (summaryPatched && mergedLocal) {
+        writeLsJson(COACH_LS_WEEK_THREAD_META_KEY, mergedLocal);
+        if (useDexie) {
+          await db.pluginData.put({
+            pluginId: COACH_PLUGIN_ID,
+            key: COACH_WEEK_THREAD_META_KEY,
+            value: mergedLocal,
+            updatedAt: outcome.updatedAt
+          });
+        }
+      }
+      return {
+        changedLocal: summaryPatched,
+        needsPushBack: outcome.needsPushBack || summaryPatched,
+        resultingFingerprint: mergedLocal
+          ? computeRecordFingerprint(mergedLocal)
           : undefined,
         resultingUpdatedAt: outcome.updatedAt,
         resultingDeleted: outcome.deleted
@@ -873,20 +915,23 @@ async function applyCoachThreadRecord(
         resultingDeleted: true
       };
     }
+    const mergedRemote = preserveSummaryOnSameWeek(outcome.value, existingVal);
     delete tombstones[compKey];
-    writeLsJson(COACH_LS_WEEK_THREAD_META_KEY, outcome.value);
+    writeLsJson(COACH_LS_WEEK_THREAD_META_KEY, mergedRemote);
     if (useDexie) {
       await db.pluginData.put({
         pluginId: COACH_PLUGIN_ID,
         key: COACH_WEEK_THREAD_META_KEY,
-        value: outcome.value,
+        value: mergedRemote,
         updatedAt: outcome.updatedAt
       });
     }
     return {
       changedLocal: true,
-      needsPushBack: outcome.needsPushBack,
-      resultingFingerprint: computeRecordFingerprint(outcome.value),
+      needsPushBack:
+        outcome.needsPushBack ||
+        mergedRemote.contextSummary !== outcome.value.contextSummary,
+      resultingFingerprint: computeRecordFingerprint(mergedRemote),
       resultingUpdatedAt: outcome.updatedAt,
       resultingDeleted: false
     };

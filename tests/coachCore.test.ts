@@ -36,11 +36,16 @@ import {
 } from '../src/lib/coach/coachContextBuilder.ts';
 import {
   archiveCurrentCoachWeekAndRollover,
+  createDefaultCoachSchedule,
+  createDefaultCoachState,
+  createDefaultCoachWeekPlan,
+  loadActiveCoachWeekThreadMeta,
   loadCoachJournal,
   loadCoachState,
   loadCoachWeekThreadMessages,
   listMistakeCoachMetas,
   resolveHomeAdaptivePill,
+  saveActiveCoachWeekThreadMeta,
   saveCoachExamLocks,
   saveCoachJournal,
   saveCoachWeaknesses,
@@ -1850,5 +1855,147 @@ describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & ada
       }),
       {}
     );
+  });
+
+  it('unifies dual-track context facts while isolating coach tone, and persists/resets coach week contextSummary', async () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+        clear: () => store.clear()
+      },
+      dispatchEvent: () => true
+    };
+
+    try {
+      const todayKey = '2026-12-28';
+      const targetDate = '2026-12-29';
+      const state = createDefaultCoachState('2026-12-28T00:00:00.000Z');
+      const schedule = createDefaultCoachSchedule('2026-12-28T00:00:00.000Z');
+      const weekPlan = createDefaultCoachWeekPlan(todayKey, '2026-12-28T00:00:00.000Z');
+      const tomorrowJournal = buildOrRefreshJournal({
+        targetDate,
+        state,
+        schedule,
+        mistakeMetas: [],
+        bottleneck: '泰勒展开余项'
+      });
+
+      const memoryLines = [
+        '[偏好] 推导步骤尽量标清前提条件',
+        '[薄弱点] 分部积分符号常遗漏',
+        '[薄弱点] 隐函数求导漏链式法则',
+        '[里程碑] 一阶线性微分方程已掌握',
+        '[薄弱点] 特征向量正交化易出错',
+        '[薄弱点] 第六条应被配额截断'
+      ];
+      const studyPlan = {
+        deadlines: [
+          {
+            id: 'd1',
+            title: '高数期末',
+            dueDate: '2027-01-05',
+            priority: 'high' as const,
+            createdAt: '2026-12-28T00:00:00.000Z',
+            updatedAt: '2026-12-28T00:00:00.000Z'
+          }
+        ],
+        todos: [
+          {
+            id: 't1',
+            date: todayKey,
+            title: '复习泰勒余项错题',
+            completed: false,
+            createdAt: '2026-12-28T00:00:00.000Z',
+            updatedAt: '2026-12-28T00:00:00.000Z'
+          }
+        ],
+        updatedAt: '2026-12-28T00:00:00.000Z'
+      };
+      const pageContext = {
+        activeTab: 'agent' as const,
+        currentThemeId: 'parchment-light',
+        activeGemName: '严格苏格拉底导师',
+        sessionCount: 4,
+        archivedSessionCount: 1,
+        dueFlashcardCount: 5,
+        pendingMistakeCount: 3,
+        demoMode: false
+      };
+
+      const profile = sanitizePersonalAgentProfile({
+        name: '温柔搭子',
+        userTitle: '亲爱的同学',
+        style: 'warm',
+        personaPrompt: '你是一个爱讲笑话的温柔学姐，每句话都可以安慰对方。',
+        customHabits: '22:00 后不排新难题，只做抽认卡复习。'
+      });
+
+      const generalPrompt = buildPersonalAgentSystemPrompt({
+        profile,
+        pageContext,
+        studyPlan,
+        recalledMemoryLines: memoryLines,
+        todayKey
+      });
+      assert.match(generalPrompt, /温柔搭子/);
+      assert.match(generalPrompt, /亲爱的同学/);
+      assert.match(generalPrompt, /22:00 后不排新难题/);
+      assert.match(generalPrompt, /相关长期记忆（已过考前禁读锁脱敏）/);
+      assert.ok(!generalPrompt.includes('第六条应被配额截断'));
+
+      const coachPrompt = buildCoachContextPrompt({
+        todayKey,
+        targetDate,
+        tomorrowJournal,
+        state,
+        weekPlan,
+        mistakeMetas: [],
+        weaknesses: [],
+        examLocks: [],
+        customHabits: profile.customHabits,
+        pageContext,
+        studyPlan,
+        recalledMemoryLines: memoryLines,
+        contextSummary: '用户交代：本周优先攻克泰勒余项 | 已完成：勾盒 1'
+      });
+      // 教练轨绝不混入日常轨闲聊人设与称呼
+      assert.ok(!coachPrompt.includes('爱讲笑话的温柔学姐'));
+      assert.ok(!coachPrompt.includes('亲爱的同学'));
+      // 教练轨共享排程习惯、L0 事实快照、限量脱敏记忆与本周早期摘要
+      assert.match(coachPrompt, /22:00 后不排新难题/);
+      assert.match(coachPrompt, /附、应用 L0 事实快照/);
+      assert.match(coachPrompt, /高数期末\(剩8天\)/);
+      assert.match(coachPrompt, /附、相关长期记忆（已过考前禁读锁脱敏）/);
+      assert.ok(!coachPrompt.includes('第六条应被配额截断'));
+      assert.match(coachPrompt, /本周教练早期对话备忘摘要/);
+
+      // CoachWeeklyThreadMeta 摘要持久化与滚周清零
+      const meta = await loadActiveCoachWeekThreadMeta(todayKey);
+      const savedMeta = await saveActiveCoachWeekThreadMeta({
+        ...meta,
+        contextSummary: '用户交代：周二闭卷测线代',
+        summarizedCount: 4
+      });
+      assert.equal(savedMeta.contextSummary, '用户交代：周二闭卷测线代');
+      assert.equal(savedMeta.summarizedCount, 4);
+
+      const reloaded = await loadActiveCoachWeekThreadMeta(todayKey);
+      assert.equal(reloaded.contextSummary, '用户交代：周二闭卷测线代');
+      assert.equal(reloaded.summarizedCount, 4);
+
+      const rolled = await archiveCurrentCoachWeekAndRollover({ todayKey });
+      assert.equal(rolled.nextMeta.contextSummary, '');
+      assert.equal(rolled.nextMeta.summarizedCount, 0);
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
   });
 });

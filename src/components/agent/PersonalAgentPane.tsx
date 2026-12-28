@@ -363,6 +363,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     refreshCoachData,
     getLatestCoachMessages,
     persistCoachMessages,
+    updateCoachWeekMetaSummary,
     handleSubmitCoachDiagnostics,
     handleQuickAddDiagnosticMistake,
     buildTodayEveningReportDraft
@@ -1236,6 +1237,34 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   };
 
   const handleCompactNow = async () => {
+    if (activeTrack === 'coach') {
+      if (viewingArchiveWeek) {
+        setCompactTip('只读历史周报无需压缩');
+        window.setTimeout(() => setCompactTip(''), 2200);
+        return;
+      }
+      const prepared = preparePersonalAgentContext({
+        messages: coachMessages,
+        existingSummary: coachWeekMeta?.contextSummary ?? '',
+        existingSummarizedCount: coachWeekMeta?.summarizedCount ?? 0,
+        forceCompact: true
+      });
+      if (!prepared.didCompact) {
+        setCompactTip('本周教练对话均已在最近 10 条窗口内，无需压缩');
+        window.setTimeout(() => setCompactTip(''), 2200);
+        return;
+      }
+      await updateCoachWeekMetaSummary(
+        prepared.contextSummary,
+        prepared.summarizedCount
+      );
+      setCompactTip(
+        `已将本周教练较早记录压缩为 ${prepared.contextSummary.length} 字备忘摘要`
+      );
+      window.setTimeout(() => setCompactTip(''), 2400);
+      return;
+    }
+
     const prepared = preparePersonalAgentContext({
       messages,
       existingSummary: threadMeta.contextSummary,
@@ -1401,6 +1430,9 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           messagesCount={messages.length}
           isSending={isSending}
           threadMeta={threadMeta}
+          activeTrack={activeTrack}
+          coachWeekMeta={coachWeekMeta}
+          coachMessagesCount={coachMessages.length}
           notifyHint={notifyHint}
           compactTip={compactTip}
           fullAutoMode={fullAutoMode}
@@ -2221,29 +2253,33 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </button>
 
-          {!settingsOpen && (
-            <button
-              type="button"
-              data-personal-agent-compact-btn="true"
-              title={
-                activeTrack === 'coach'
-                  ? '本周教练轨暂不支持手动压缩（请切回日常轨使用）'
-                  : messages.length <= PERSONAL_AGENT_WINDOW_SIZE
-                    ? `立即压缩早期记录（当前 ${messages.length}/${PERSONAL_AGENT_WINDOW_SIZE} 条，超出窗口后可用）`
-                    : '立即压缩早期记录（保留最近 10 条瘦身对话，较早记录归并为备忘摘要）'
-              }
-              aria-label="立即压缩早期记录"
-              disabled={
-                isSending ||
-                activeTrack === 'coach' ||
-                messages.length <= PERSONAL_AGENT_WINDOW_SIZE
-              }
-              onClick={() => void handleCompactNow()}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Shrink className="h-3.5 w-3.5" />
-            </button>
-          )}
+          {!settingsOpen && (() => {
+            const trackCount =
+              activeTrack === 'coach' ? coachMessages.length : messages.length;
+            const disabled =
+              isSending ||
+              (activeTrack === 'coach' && Boolean(viewingArchiveWeek)) ||
+              trackCount <= PERSONAL_AGENT_WINDOW_SIZE;
+            return (
+              <button
+                type="button"
+                data-personal-agent-compact-btn="true"
+                title={
+                  activeTrack === 'coach' && viewingArchiveWeek
+                    ? '只读历史周报不支持压缩'
+                    : trackCount <= PERSONAL_AGENT_WINDOW_SIZE
+                      ? `立即压缩早期记录（当前 ${trackCount}/${PERSONAL_AGENT_WINDOW_SIZE} 条，超出窗口后可用）`
+                      : `立即压缩${activeTrack === 'coach' ? '本周教练' : '日常'}早期记录（保留最近 10 条瘦身对话，较早记录归并为备忘摘要）`
+                }
+                aria-label="立即压缩早期记录"
+                disabled={disabled}
+                onClick={() => void handleCompactNow()}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Shrink className="h-3.5 w-3.5" />
+              </button>
+            );
+          })()}
 
           {effectiveExpanded && !settingsOpen && (
             <button

@@ -113,6 +113,7 @@ import {
 } from '../coach/coachRepo';
 import { buildSeuCompatibleMarkdownSnapshot } from '../coach/seuImporter';
 import {
+  filterMemoriesWithExamLocks,
   filterMistakesWithExamLocks,
   filterStudyGuidesWithExamLocks,
   filterUnlockedExamDocuments,
@@ -2532,10 +2533,13 @@ export async function executePersonalAgentTool(
       }
 
       if (action === 'list_memories') {
-        const memories = await listMemories({ onlyEnabled: true });
+        const allMemories = await listMemories({ onlyEnabled: true });
+        const { unlocked: memories, blockedCount: blockedMemoriesCount } =
+          filterMemoriesWithExamLocks(allMemories, activeExamLocks);
         return {
           toolMessageContent: JSON.stringify({
             count: memories.length,
+            blockedByExamLockCount: blockedMemoriesCount,
             items: memories.slice(0, 15).map((m) => ({
               id: m.id,
               kind: m.kind,
@@ -2549,7 +2553,10 @@ export async function executePersonalAgentTool(
             level: 'L1',
             label: '读取长期学情记忆',
             status: 'done',
-            summary: `已读取 ${memories.length} 条有效长期记忆`
+            summary:
+              blockedMemoriesCount > 0
+                ? `已读取 ${memories.length} 条有效长期记忆（已脱敏 ${blockedMemoriesCount} 条禁读项）`
+                : `已读取 ${memories.length} 条有效长期记忆`
           }
         };
       }

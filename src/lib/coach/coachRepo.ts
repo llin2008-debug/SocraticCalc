@@ -657,7 +657,18 @@ export async function loadActiveCoachWeekThreadMeta(
     () => null
   );
   if (existing && !existing.archived && existing.weekCode === bounds.weekCode) {
-    return existing;
+    return {
+      ...existing,
+      contextSummary:
+        typeof existing.contextSummary === 'string'
+          ? existing.contextSummary
+          : '',
+      summarizedCount:
+        typeof existing.summarizedCount === 'number' &&
+        Number.isFinite(existing.summarizedCount)
+          ? Math.max(0, Math.floor(existing.summarizedCount))
+          : 0
+    };
   }
   const fresh: CoachWeeklyThreadMeta = {
     weekCode: bounds.weekCode,
@@ -665,6 +676,8 @@ export async function loadActiveCoachWeekThreadMeta(
     endDate: bounds.endDate,
     archived: false,
     messageCount: 0,
+    contextSummary: '',
+    summarizedCount: 0,
     updatedAt: new Date().toISOString()
   };
   await writeCoachRecord(
@@ -674,6 +687,38 @@ export async function loadActiveCoachWeekThreadMeta(
     fresh.updatedAt
   );
   return fresh;
+}
+
+export async function saveActiveCoachWeekThreadMeta(
+  meta: CoachWeeklyThreadMeta
+): Promise<CoachWeeklyThreadMeta> {
+  const nowIso = new Date().toISOString();
+  const next: CoachWeeklyThreadMeta = {
+    ...meta,
+    contextSummary:
+      typeof meta.contextSummary === 'string' ? meta.contextSummary.trim() : '',
+    summarizedCount:
+      typeof meta.summarizedCount === 'number' &&
+      Number.isFinite(meta.summarizedCount)
+        ? Math.max(0, Math.floor(meta.summarizedCount))
+        : 0,
+    updatedAt: nowIso
+  };
+  await writeCoachRecord(
+    COACH_WEEK_THREAD_META_KEY,
+    LS_WEEK_THREAD_META_KEY,
+    next,
+    nowIso
+  );
+  await enqueueSyncDirty([
+    {
+      domain: 'coach_thread',
+      recordId: 'week_meta',
+      deleted: false,
+      updatedAt: nowIso
+    }
+  ]);
+  return next;
 }
 
 export async function loadCoachWeekThreadMessages(
@@ -703,6 +748,7 @@ export async function saveCoachWeekThreadMessages(
   weekCode: string,
   messages: PersonalAgentMessage[]
 ): Promise<void> {
+  const dropped = Math.max(0, messages.length - 60);
   const trimmed = messages.slice(-60);
   const nowIso = new Date().toISOString();
   const lsMap =
@@ -726,10 +772,25 @@ export async function saveCoachWeekThreadMessages(
 
   const meta = await loadActiveCoachWeekThreadMeta();
   if (meta.weekCode === weekCode) {
+    const prevSummarized =
+      typeof meta.summarizedCount === 'number' &&
+      Number.isFinite(meta.summarizedCount)
+        ? Math.max(0, Math.floor(meta.summarizedCount))
+        : 0;
+    const nextSummarized = Math.max(
+      0,
+      Math.min(trimmed.length, prevSummarized - dropped)
+    );
     await writeCoachRecord(
       COACH_WEEK_THREAD_META_KEY,
       LS_WEEK_THREAD_META_KEY,
-      { ...meta, messageCount: trimmed.length, updatedAt: nowIso },
+      {
+        ...meta,
+        messageCount: trimmed.length,
+        contextSummary: meta.contextSummary ?? '',
+        summarizedCount: nextSummarized,
+        updatedAt: nowIso
+      },
       nowIso
     );
   }
@@ -810,6 +871,8 @@ export async function archiveCurrentCoachWeekAndRollover(params: {
     endDate: nextBounds.endDate,
     archived: false,
     messageCount: 0,
+    contextSummary: '',
+    summarizedCount: 0,
     updatedAt: nowIso
   };
   await writeCoachRecord(

@@ -10,22 +10,15 @@ import type {
   StudyPlanData
 } from '../../types/personalAgent';
 import {
+  AGENT_TAB_DISPLAY_NAMES,
+  capSharedMemoryLines,
+  formatSharedMemoryPromptBlock
+} from '../agent/sharedAgentContext';
+import {
   computeDaysUntilDeadline,
   formatLocalDateTimeSnapshot,
   sortActiveDeadlines
 } from '../db/studyPlanRepo';
-
-const TAB_DISPLAY_NAMES: Record<PersonalAgentPageContext['activeTab'], string> = {
-  home: '今日主页',
-  agent: '个人学习管家',
-  plan: '今日计划',
-  chat: '解题对话',
-  notebook: '错题本与学案工坊',
-  rag: '真题库',
-  flashcards: '抽认卡',
-  memory: '长期记忆',
-  studio: '创造工坊'
-};
 
 const STYLE_INSTRUCTIONS: Record<PersonalAgentProfile['style'], string> = {
   concise: '风格偏好：极简干练——优先先调工具办完事，再用短小精悍的要点汇报结果，避免客套废话。',
@@ -38,6 +31,7 @@ export function buildPersonalAgentSystemPrompt(params: {
   pageContext: PersonalAgentPageContext;
   studyPlan: StudyPlanData;
   contextSummary?: string;
+  recalledMemoryLines?: ReadonlyArray<string>;
   todayKey?: string;
   now?: Date;
   fullAutoMode?: boolean;
@@ -47,6 +41,7 @@ export function buildPersonalAgentSystemPrompt(params: {
     pageContext,
     studyPlan,
     contextSummary,
+    recalledMemoryLines,
     now = new Date(),
     fullAutoMode = false
   } = params;
@@ -158,7 +153,7 @@ export function buildPersonalAgentSystemPrompt(params: {
    - **用户上传附件时**：\`.ics\` 日历优先提炼考试/作业截止日询问或直接录入 DDL 与排待办；\`.csv/\` 笔记可按用户意图批量制卡或调 \`manage_rag_docs(create_study_doc, attachmentId=...)\` 无损存入真题库；图片与扫描 PDF 先提取文字/时间/题干再执行操作。
    - **互动口头抽背（如用户说“考我今天到期的抽认卡”）**：先调用 \`manage_flashcards_and_memory(list_due_flashcards)\` 获取到期卡片；**每次只展示 1 张卡的正面题干（绝不提前剧透背面答案）**；等用户口述思路后，再对照背面点评纠错，并主动调用 \`review_flashcard\`（\`again\` / \`hard\` / \`good\`）更新 SM-2 进度，接着出下一张卡。`,
     `【L0 实时应用快照（当前本地时间：${dateTimeBanner}，预警阈值：${profile.ddlAlertDays} 天内）】
-- 当前所在页面：${TAB_DISPLAY_NAMES[pageContext.activeTab]}（${pageContext.activeTab}）
+- 当前所在页面：${AGENT_TAB_DISPLAY_NAMES[pageContext.activeTab]}（${pageContext.activeTab}）
 - 当前激活会话：${pageContext.activeSessionTitle ? `《${pageContext.activeSessionTitle}》（${pageContext.activeSessionSubject || '未分类'}，ID: ${pageContext.activeSessionId}）` : '无'}
 - 会话统计：共 ${pageContext.sessionCount} 条（其中已归档 ${pageContext.archivedSessionCount} 条）
 - 当前外观与导师：主题 ${pageContext.currentThemeId}，默认导师「${pageContext.activeGemName}」
@@ -168,6 +163,14 @@ ${deadlineLines}
 - 今日待办（未完成 ${pendingTodayTodos.length}/${todayTodos.length}）：
 ${todoLines}`
   ];
+
+  const cappedMemories = recalledMemoryLines
+    ? capSharedMemoryLines(recalledMemoryLines)
+    : [];
+  const memoryBlock = formatSharedMemoryPromptBlock(cappedMemories);
+  if (memoryBlock) {
+    sections.push(memoryBlock);
+  }
 
   const trimmedSummary = contextSummary?.trim();
   if (trimmedSummary) {

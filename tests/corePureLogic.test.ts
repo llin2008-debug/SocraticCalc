@@ -118,7 +118,8 @@ import {
   buildCompactToolDigest,
   PERSONAL_AGENT_WINDOW_SIZE,
   preparePersonalAgentContext,
-  sanitizeAgentOutboundHistory
+  sanitizeAgentOutboundHistory,
+  summarizeEvictedAgentMessages
 } from '../src/lib/agent/personalAgentContext.ts';
 import { AGENT_TOOL_DEFINITIONS } from '../src/lib/agent/toolRegistry.ts';
 import { formatCoachCompactText } from '../src/lib/coach/coachContextBuilder.ts';
@@ -3684,5 +3685,49 @@ describe('Gemini / OpenAI-compat tool_calls streaming, thought_signature, schema
       hasImage: false
     });
     assert.equal(keepStage1, null);
+  });
+
+  it('evicts old personal agent summary blocks cleanly by " | " separator without wiping prior history', () => {
+    const initialBlocks = Array.from(
+      { length: 10 },
+      (_, i) => `用户交代：第${i + 1}条高数极限与积分复盘计划记录保持完整`
+    );
+    const prevSummary = initialBlocks.join(' | ');
+    const evicted = [
+      {
+        id: 'new_u1',
+        role: 'user' as const,
+        text: '新增第11条线代特征值复习交代',
+        createdAt: '2026-12-28T10:00:00.000Z'
+      },
+      {
+        id: 'new_u2',
+        role: 'user' as const,
+        text: '新增第12条微分方程错题归纳交代',
+        createdAt: '2026-12-28T10:05:00.000Z'
+      }
+    ];
+
+    const merged = summarizeEvictedAgentMessages(evicted, prevSummary);
+    assert.ok(merged.length <= 320, `Expected <= 320 chars, got ${merged.length}`);
+    assert.equal(merged.startsWith('…'), false, 'Should evict whole blocks without leading ellipsis truncation');
+    assert.ok(merged.includes('用户交代：新增第11条线代特征值复习交代'));
+    assert.ok(merged.includes('用户交代：新增第12条微分方程错题归纳交代'));
+    // 较新的旧块必须被保留（而非整段 previousSummary 被一次性抹光）
+    assert.ok(
+      merged.includes('用户交代：第10条高数极限与积分复盘计划记录保持完整'),
+      `Expected recent prior block to survive whole-block eviction, got: ${merged}`
+    );
+    assert.ok(
+      !merged.includes('用户交代：第1条高数极限与积分复盘计划记录保持完整'),
+      'Oldest block should be evicted'
+    );
+    // 每一段都应保持完整语义前缀
+    for (const part of merged.split(' | ')) {
+      assert.ok(
+        part.startsWith('用户交代：') || part.startsWith('已完成：'),
+        `Found truncated summary block: ${part}`
+      );
+    }
   });
 });

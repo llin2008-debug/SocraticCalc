@@ -26,6 +26,7 @@ import {
   loadCoachState,
   loadCoachWeekPlan,
   loadCoachWeekThreadMessages,
+  saveActiveCoachWeekThreadMeta,
   saveCoachJournal,
   saveCoachState,
   saveCoachWeekThreadMessages,
@@ -423,6 +424,22 @@ export function useCoachTrack({
     [refreshCoachData]
   );
 
+  const updateCoachWeekMetaSummary = useCallback(
+    async (contextSummary: string, summarizedCount: number) => {
+      const meta = await ensureActiveWeekMeta();
+      const saved = await saveActiveCoachWeekThreadMeta({
+        ...meta,
+        contextSummary,
+        summarizedCount
+      });
+      coachWeekMetaRef.current = saved;
+      setCoachWeekMeta(saved);
+      bridgeRef.current.onDataMutated();
+      return saved;
+    },
+    [ensureActiveWeekMeta]
+  );
+
   const buildTodayEveningReportDraft = useCallback(() => {
     return buildEveningReportDraft({
       todayKey,
@@ -451,6 +468,7 @@ export function useCoachTrack({
     getLatestCoachMessages,
     ensureActiveWeekMeta,
     persistCoachMessages,
+    updateCoachWeekMetaSummary,
     handleToggleCoachBoxDone,
     handleStepCourseCursor,
     handleRecordCoachReviewOutcome,

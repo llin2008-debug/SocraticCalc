@@ -30,49 +30,77 @@ export function buildCompactToolDigest(
   return `[操作记录: ${parts.join('；')}]`;
 }
 
+const SUMMARY_SEPARATOR = ' | ';
+
+function splitSummaryBlocks(previousSummary: string): string[] {
+  const cleaned = previousSummary.trim().replace(/^…+/, '').trim();
+  if (!cleaned) return [];
+  return cleaned
+    .split(/\s*\|\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
 /**
  * 将滑出窗口的较早个人管家对话归并为 ≤320 字的增量备忘摘要（本地规则零 Token 消耗）
+ * - 先把 previousSummary 按 ' | ' 拆回独立旧块，再按上限从最旧块整块淘汰，防止一次性抹光历史摘要或腰斩句子
  */
 export function summarizeEvictedAgentMessages(
   evicted: ReadonlyArray<PersonalAgentMessage>,
   previousSummary = ''
 ): string {
-  if (evicted.length === 0) return previousSummary.trim();
+  const oldBlocks = splitSummaryBlocks(previousSummary);
+  if (evicted.length === 0) return oldBlocks.join(SUMMARY_SEPARATOR);
 
-  const bullets: string[] = [];
-  if (previousSummary.trim()) {
-    bullets.push(previousSummary.trim());
-  }
-
+  const incomingBlocks: string[] = [];
   for (const msg of evicted) {
     if (msg.isBriefing) continue;
     if (msg.role === 'user') {
       const compactUser = msg.text.replace(/\s+/g, ' ').trim().slice(0, 42);
       if (compactUser) {
-        bullets.push(`用户交代：${compactUser}`);
+        incomingBlocks.push(`用户交代：${compactUser}`);
       }
     } else if (msg.toolEvents && msg.toolEvents.length > 0) {
       const doneSummaries = msg.toolEvents
         .filter((e) => e.status === 'done' || e.status === 'confirmed')
         .map((e) => e.summary.slice(0, 36));
       if (doneSummaries.length > 0) {
-        bullets.push(`已完成：${doneSummaries.slice(0, 2).join('；')}`);
+        incomingBlocks.push(`已完成：${doneSummaries.slice(0, 2).join('；')}`);
       }
     }
   }
 
-  // 去重并保留最近的高信息密度片段
-  const deduped: string[] = [];
-  for (const b of bullets) {
-    if (!deduped.includes(b)) deduped.push(b);
+  // 去重并保留每个唯一块的最新出现位置
+  const mergedRev: string[] = [];
+  const seen = new Set<string>();
+  const combined = [...oldBlocks, ...incomingBlocks];
+  for (let i = combined.length - 1; i >= 0; i -= 1) {
+    const block = combined[i].trim();
+    if (!block || seen.has(block)) continue;
+    seen.add(block);
+    mergedRev.push(block);
   }
 
-  let joined = deduped.join(' | ');
-  if (joined.length > MAX_SUMMARY_CHARS) {
-    // 优先保留最新内容，截去最旧前缀
-    joined = `…${joined.slice(joined.length - (MAX_SUMMARY_CHARS - 1))}`;
+  // 从最新块向前按整块累计，超出 MAX_SUMMARY_CHARS 时整块淘汰最旧块
+  const keptRev: string[] = [];
+  let totalLen = 0;
+  for (const block of mergedRev) {
+    const boundedBlock =
+      block.length > MAX_SUMMARY_CHARS
+        ? block.slice(0, MAX_SUMMARY_CHARS)
+        : block;
+    const nextLen =
+      keptRev.length === 0
+        ? boundedBlock.length
+        : totalLen + SUMMARY_SEPARATOR.length + boundedBlock.length;
+    if (nextLen > MAX_SUMMARY_CHARS && keptRev.length > 0) {
+      break;
+    }
+    keptRev.push(boundedBlock);
+    totalLen = nextLen;
   }
-  return joined;
+
+  return keptRev.reverse().join(SUMMARY_SEPARATOR);
 }
 
 export interface PreparedPersonalAgentContext {

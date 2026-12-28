@@ -15,6 +15,15 @@ import type {
   CoachWeekPlan,
   MistakeCoachMeta
 } from '../../types/coach';
+import type {
+  PersonalAgentPageContext,
+  StudyPlanData
+} from '../../types/personalAgent';
+import {
+  capSharedMemoryLines,
+  formatSharedL0FactLines,
+  formatSharedMemoryPromptBlock
+} from '../agent/sharedAgentContext';
 import { computeDaysUntilDeadline } from '../db/studyPlanRepo';
 import { COACH_ANSWER_SEPARATOR } from './boxScheduler';
 import {
@@ -143,10 +152,25 @@ export interface BuildCoachContextParams {
   highPressureMode?: boolean;
   /** 最近错题截取条数（默认 20） */
   recentMistakeLimit?: number;
+  /** 共享事实约束：用户专属排程习惯（仅注入客观约束，不注入日常轨人设/称呼） */
+  customHabits?: string;
+  /** 共享 L0 应用快照（紧凑输出） */
+  pageContext?: PersonalAgentPageContext;
+  /** 共享 DDL 与今日待办数据（紧凑输出） */
+  studyPlan?: StudyPlanData;
+  /** 当前时间戳（可选，用于精确本地时间展示） */
+  now?: Date;
+  /** 完全权限模式标记（供工具执行口径保持一致） */
+  fullAutoMode?: boolean;
+  /** 经考前禁读锁脱敏后的相关长期记忆行（上限 5 条 / 600 字） */
+  recalledMemoryLines?: ReadonlyArray<string>;
+  /** 本周教练线程早期对话滚动压缩摘要 */
+  contextSummary?: string;
 }
 
 /**
  * 拼装确定性教练上下文（供 PersonalAgent「本周教练」线程注入）
+ * - 语气严格保持严肃、克制、重证据，绝不混入日常轨自定义人设或闲聊称呼
  */
 export function buildCoachContextPrompt(params: BuildCoachContextParams): string {
   const {
@@ -160,7 +184,14 @@ export function buildCoachContextPrompt(params: BuildCoachContextParams): string
     weaknesses,
     examLocks,
     highPressureMode = false,
-    recentMistakeLimit = 20
+    recentMistakeLimit = 20,
+    customHabits,
+    pageContext,
+    studyPlan,
+    now,
+    fullAutoMode = false,
+    recalledMemoryLines,
+    contextSummary
   } = params;
 
   const lockReferenceDate = todayKey ?? targetDate;
@@ -286,13 +317,46 @@ ${COACH_ANSWER_SEPARATOR}
 - **严禁输出 JSON**（含 review / quiz / diagnosis 等字段），出现即判定失败。
 - 诊断题只许改写教材例题或未锁定往年真题，必须「无钩子」（不复用昨晚解法路径）；严禁改盒数、降验收标准、凭空造题、情绪鼓励、复述题干或写「我认为」。`;
 
+  const trimmedHabits = customHabits?.trim().slice(0, 400);
+  const habitsLine = trimmedHabits
+    ? `\n- 用户专属排程约束：${trimmedHabits}`
+    : '';
+
+  const sharedL0Block =
+    pageContext || studyPlan
+      ? `\n\n## 附、应用 L0 事实快照\n${formatSharedL0FactLines({
+          pageContext,
+          studyPlan,
+          todayKey: lockReferenceDate,
+          now,
+          fullAutoMode,
+          compactForCoach: true
+        })}`
+      : '';
+
+  const cappedMemories = recalledMemoryLines
+    ? capSharedMemoryLines(recalledMemoryLines, {
+        excludeSubstrings: weaknesses.map((w) => w.domain)
+      })
+    : [];
+  const sharedMemoryText = formatSharedMemoryPromptBlock(
+    cappedMemories,
+    '## 附、相关长期记忆（已过考前禁读锁脱敏）'
+  );
+  const sharedMemoryBlock = sharedMemoryText ? `\n\n${sharedMemoryText}` : '';
+
+  const trimmedSummary = contextSummary?.trim();
+  const summaryBlock = trimmedSummary
+    ? `\n\n[本周教练早期对话备忘摘要（已自动压缩，事实数据以上方实时上下文为准）]\n${trimmedSummary}`
+    : '';
+
   return `# 每日教练上下文（目标日：${targetDate} 周${tomorrowJournal.weekdayLabel}）
 
 ## 一、方向与硬约束（不可违背）
 ${goalsBlock}
 - 模型只做三件事：**审稿、出题、归因**。
 - 判定纪律：口述「已完成/全对」不构成掌握证据；翻笔记按未独立计；未逐条闭卷独立通过前不得标排期完成；连续两次 100% 判「题偏简单，拉长间隔不升档」；高完成低诊断判「虚假掌握」。
-- 工具协同：核对公式/积分/行列式答案优先调用 \`verify_math_numerically\` 防心算误差；调整今日学习盒、高压保底模式、课表/考试倒计时、游标或发起周日滚周优先调用 \`manage_coach_workspace\`；诊断题翻笔记/未做可顺手调用 \`manage_mistakes_and_guide(add, scheduleCoachReview: true)\` 排入回炉队列；严禁绕过或修改 \`exam_locks\` 禁读锁。
+- 工具协同：核对公式/积分/行列式答案优先调用 \`verify_math_numerically\` 防心算误差；调整今日学习盒、高压保底模式、课表/考试倒计时、游标或发起周日滚周优先调用 \`manage_coach_workspace\`；诊断题翻笔记/未做可顺手调用 \`manage_mistakes_and_guide(add, scheduleCoachReview: true)\` 排入回炉队列；严禁绕过或修改 \`exam_locks\` 禁读锁。${habitsLine}
 
 ## 二、本周计划（${weekPlan.weekCode}｜${weekPlan.startDate}～${weekPlan.endDate}）
 - **本周唯一瓶颈**：${weekPlan.bottleneck || '未填写'}
@@ -323,10 +387,10 @@ ${formatActualSummary(todayJournal)}
 ${errorBlock}
 
 ## 八、明日骨架（${targetDate} 周${tomorrowJournal.weekdayLabel}）
-${tomorrowBoxesBlock}
+${tomorrowBoxesBlock}${sharedL0Block}${sharedMemoryBlock}
 
 ## 九、你的任务
-${taskInstruction}`;
+${taskInstruction}${summaryBlock}`;
 }
 
 /**
