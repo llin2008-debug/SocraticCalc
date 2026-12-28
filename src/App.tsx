@@ -1606,7 +1606,8 @@ export default function App() {
                       subjectId: UNCLASSIFIED_SUBJECT_ID,
                       title: text.slice(0, 18),
                       questionText: text,
-                      sourceDocTitle: '今日主页'
+                      sourceDocTitle: '今日主页',
+                      autoNameAndClassify: true
                     });
                     setActiveTab('chat');
                     setMobileSidebarOpen(false);

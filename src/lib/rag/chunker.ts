@@ -678,8 +678,8 @@ export function scoreBuiltinSubjects(
 
   const calculusSignals: Array<[RegExp, number]> = [
     [/高等数学|高数|微积分|calculus/gi, 4],
-    [/\\i?i?nt\b|不定积分|定积分|分部积分|换元|凑微分|点火公式|华里士/gi, 3],
-    [/\\lim\b|极限|洛必达|泰勒|麦克劳林|等价无穷小|导数|微分|级数/gi, 2],
+    [/\\i?i?nt(?![a-zA-Z])|不定积分|定积分|反常积分|广义积分|分部积分|二重积分|三重积分|曲线积分|曲面积分|换元|凑微分|点火公式|华里士/gi, 3],
+    [/\\lim(?![a-zA-Z])|极限|洛必达|泰勒|麦克劳林|等价无穷小|敛散性|导数|微分方程|微分|级数/gi, 2],
     [/\\sqrt|\\sin|\\cos|\\arctan|\\ln/gi, 1]
   ];
 

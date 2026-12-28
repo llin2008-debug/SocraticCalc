@@ -41,6 +41,12 @@ import {
   isEmptyDefaultSession,
   type EmptySessionLike
 } from '../src/lib/session/emptySession.ts';
+import {
+  buildStage2SessionMetaMessages,
+  parseStage2SessionMetaResponse,
+  resolvePostReplySubjectFallback
+} from '../src/lib/session/sessionNaming.ts';
+import { BUILTIN_SUBJECTS } from '../src/lib/subjects/subjectStorage.ts';
 import { migrateLegacyThemeId } from '../src/lib/theme/appearanceStorage.ts';
 import { normalizeMathQuerySynonyms } from '../src/lib/search/cnMathTerms.ts';
 import { splitThinkBlocks } from '../src/lib/llm/reasoning.ts';
@@ -499,6 +505,58 @@ describe('formatLlmErrorMessage', () => {
     });
     assert.ok(!scrubbed.includes(leaked), 'Formatted error must never leak API key');
     assert.ok(scrubbed.includes('[已隐藏]'));
+  });
+});
+
+describe('Stage 2 session title & subject auto-classification', () => {
+  const subjectsWithCustom = [
+    ...BUILTIN_SUBJECTS,
+    {
+      id: 'subj-cpp',
+      name: 'C++程序设计',
+      shortName: 'C++',
+      keywords: ['指针', '虚函数', '模板'],
+      baseSubject: 'calculus' as const,
+      builtin: false,
+      createdAt: '2026-12-28T00:00:00.000Z'
+    }
+  ];
+
+  it('parses fenced/think-wrapped JSON with title and subjectId (including custom subjects)', () => {
+    const raw = `<think>先判断考点</think>\n\`\`\`json\n{"title": "《含参反常积分敛散性判定》。", "subjectId": "calculus"}\n\`\`\``;
+    const parsed = parseStage2SessionMetaResponse(raw, subjectsWithCustom);
+    assert.equal(parsed.title, '含参反常积分敛散性判定');
+    assert.equal(parsed.subjectId, 'calculus');
+    assert.equal(parsed.baseSubject, 'calculus');
+
+    const customRaw = '{"title": "多态与虚函数表解析", "subjectId": "C++"}';
+    const customParsed = parseStage2SessionMetaResponse(customRaw, subjectsWithCustom);
+    assert.equal(customParsed.title, '多态与虚函数表解析');
+    assert.equal(customParsed.subjectId, 'subj-cpp');
+  });
+
+  it('gracefully degrades to plain-text title and post-reply deterministic subject fallback for screenshot prompts', () => {
+    const plain = parseStage2SessionMetaResponse('特征值与正交对角化', subjectsWithCustom);
+    assert.equal(plain.title, '特征值与正交对角化');
+    assert.equal(plain.subjectId, null);
+
+    // 截图题仅打“这题”，依靠首轮 AI 回复内容兜底归类为高等数学
+    const fallback = resolvePostReplySubjectFallback({
+      firstUserText: '这题',
+      assistantReplyText: '这道题考察含参反常积分 $\\int_1^{+\\infty} \\frac{\\ln(1+x^2)}{x^p}dx$ 的敛散性判定，可以先拆分分母对比阶数。',
+      subjects: subjectsWithCustom
+    });
+    assert.deepEqual(fallback, { subject: 'calculus', subjectId: 'calculus' });
+
+    const msgs = buildStage2SessionMetaMessages({
+      userSummary: '这题',
+      replySnippet: '求实对称矩阵特征值',
+      subjects: subjectsWithCustom,
+      shouldRefineTitle: true,
+      canAutoClassify: true
+    });
+    assert.equal(msgs.length, 2);
+    assert.match(String(msgs[0].content), /subj-cpp/);
   });
 });
 

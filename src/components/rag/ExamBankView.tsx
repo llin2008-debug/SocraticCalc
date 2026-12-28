@@ -77,6 +77,8 @@ export interface PendingExamProblem {
   sourceDocTitle: string;
   sessionKind?: 'study' | 'creator';
   prefillOnly?: boolean;
+  /** 为 true 时执行与对话页一致的自动学科归类 + 两阶段 AI 标题/学科精炼（用于今日主页直发提问） */
+  autoNameAndClassify?: boolean;
 }
 
 export interface ExamBankNavigationState {

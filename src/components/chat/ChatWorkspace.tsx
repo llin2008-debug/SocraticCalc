@@ -69,6 +69,12 @@ import {
   loadSubjects,
   UNCLASSIFIED_SUBJECT_ID
 } from '../../lib/subjects/subjectStorage';
+import {
+  buildStage2SessionMetaMessages,
+  parseStage2SessionMetaResponse,
+  resolvePostReplySubjectFallback,
+  sanitizeRefinedSessionTitle
+} from '../../lib/session/sessionNaming';
 import { saveDataUrlAsAsset } from '../../lib/db/assets';
 import {
   getExamSet,
@@ -367,6 +373,8 @@ const AUTO_TITLE_STRIP_PREFIXES: ReadonlyArray<string> = [
 
 interface Stage2TitleNamingContext {
   stage1Title: string;
+  shouldRefineTitle: boolean;
+  canAutoClassify: boolean;
   firstUserText: string;
   hasImage: boolean;
 }
@@ -453,36 +461,7 @@ function buildAutoSessionTitle(
     : candidate;
 }
 
-/**
- * 清洗阶段二 LLM 生成的精简会话标题：剥离 <think>、Markdown 符号、首尾引号与末尾句号
- */
-export function sanitizeRefinedSessionTitle(raw: string): string | null {
-  if (!raw) return null;
-  const withoutThink = raw
-    .replace(/<think>[\s\S]*?<\/think>/gi, ' ')
-    .replace(/<think>[\s\S]*$/gi, ' ')
-    .trim();
-  const firstLine = withoutThink
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
-  if (!firstLine) return null;
-
-  const cleaned = firstLine
-    .replace(/^(?:标题|主题|对话标题|会话标题)\s*[:：]\s*/i, '')
-    .replace(/[*_`#>]+/g, '')
-    .replace(/^[“”"'‘’「」『』《》【】()（）\s]+/, '')
-    .replace(/[“”"'‘’「」『』《》【】()（）\s]+$/, '')
-    .replace(/[。！？?!；;：:，,]+$/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  const chars = Array.from(cleaned);
-  if (chars.length < 2) return null;
-  return chars.length > AUTO_TITLE_MAX_CHARS
-    ? chars.slice(0, AUTO_TITLE_MAX_CHARS).join('')
-    : cleaned;
-}
+export { sanitizeRefinedSessionTitle };
 
 /**
  * 规范化从 Canvas / 交互组件插入的 LaTeX 文本：
@@ -1572,57 +1551,102 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     ) => {
       const ctrl = new AbortController();
       titleNamingControllersRef.current.add(ctrl);
+      const replySnippet = stripReadyForQuizTag(assistantReplyText)
+        .cleanContent.replace(/\s+/g, ' ')
+        .slice(0, 480);
+
+      const applySessionMetaPatch = (
+        refinedTitle: string | null,
+        resolvedSubject: { subjectId: string; subject: SubjectType } | null
+      ) => {
+        if (!refinedTitle && !resolvedSubject) return;
+        setSessions((prev) =>
+          prev.map((session) => {
+            if (session.id !== targetSessionId) return session;
+            const canApplyTitle =
+              namingCtx.shouldRefineTitle &&
+              Boolean(refinedTitle) &&
+              refinedTitle !== namingCtx.stage1Title &&
+              session.title === namingCtx.stage1Title;
+            const canApplySubject =
+              namingCtx.canAutoClassify &&
+              Boolean(resolvedSubject) &&
+              session.subjectId === UNCLASSIFIED_SUBJECT_ID;
+            if (!canApplyTitle && !canApplySubject) return session;
+            return {
+              ...session,
+              ...(canApplyTitle && refinedTitle ? { title: refinedTitle } : {}),
+              ...(canApplySubject && resolvedSubject
+                ? {
+                    subject: resolvedSubject.subject,
+                    subjectId: resolvedSubject.subjectId
+                  }
+                : {})
+            };
+          })
+        );
+      };
+
       try {
         const userSummary = namingCtx.firstUserText
-          ? namingCtx.firstUserText.slice(0, 220)
+          ? namingCtx.firstUserText.slice(0, 260)
           : namingCtx.hasImage
             ? '用户上传了一张数理题目截图（无文字说明）'
             : '用户发起了数理学习对话';
-        const replySnippet = stripReadyForQuizTag(assistantReplyText)
-          .cleanContent.replace(/\s+/g, ' ')
-          .slice(0, 320);
+
+        const messages = buildStage2SessionMetaMessages({
+          userSummary,
+          replySnippet,
+          subjects,
+          shouldRefineTitle: namingCtx.shouldRefineTitle,
+          canAutoClassify: namingCtx.canAutoClassify
+        });
 
         const response = await sendChatCompletion(
           settings.modelConfig,
-          [
-            {
-              role: 'system',
-              content:
-                '你是对话标题提炼助手。请根据首轮用户提问和助手回复，提炼一个 6 到 12 个汉字的简洁中文主题标题。要求：直接输出标题本身，不要包含引号、书名号、句号、思考过程或“标题：”前缀。'
-            },
-            {
-              role: 'user',
-              content: `首轮用户消息：${userSummary}\n助手回复摘要：${replySnippet}`
-            }
-          ],
+          messages,
           {
-            maxTokens: 30,
+            maxTokens: 120,
             temperature: 0.2,
             reasoningEffort: null,
-            timeoutMs: 12_000,
+            timeoutMs: 15_000,
             signal: ctrl.signal
           }
         );
 
         if (ctrl.signal.aborted) return;
-        const refinedTitle = sanitizeRefinedSessionTitle(response.content);
-        if (!refinedTitle || refinedTitle === namingCtx.stage1Title) return;
-
-        // 仅当会话标题仍等于阶段一标题时写回，防止覆盖用户在首轮期间的手动重命名
-        setSessions((prev) =>
-          prev.map((session) =>
-            session.id === targetSessionId && session.title === namingCtx.stage1Title
-              ? { ...session, title: refinedTitle }
-              : session
-          )
+        const parsed = parseStage2SessionMetaResponse(
+          response.content,
+          subjects
         );
+
+        const resolvedSubject =
+          namingCtx.canAutoClassify && parsed.subjectId && parsed.baseSubject
+            ? { subjectId: parsed.subjectId, subject: parsed.baseSubject }
+            : namingCtx.canAutoClassify
+              ? resolvePostReplySubjectFallback({
+                  firstUserText: namingCtx.firstUserText,
+                  assistantReplyText: replySnippet,
+                  subjects
+                })
+              : null;
+
+        applySessionMetaPatch(parsed.title, resolvedSubject);
       } catch {
-        // 静默失败，保留阶段一标题，不影响主对话流
+        // 阶段二 LLM 失败或超时时静默保留阶段一标题，但仍尝试基于首轮回复为未分类会话兜底归类
+        if (!ctrl.signal.aborted && namingCtx.canAutoClassify) {
+          const fallbackSubject = resolvePostReplySubjectFallback({
+            firstUserText: namingCtx.firstUserText,
+            assistantReplyText: replySnippet,
+            subjects
+          });
+          applySessionMetaPatch(null, fallbackSubject);
+        }
       } finally {
         titleNamingControllersRef.current.delete(ctrl);
       }
     },
-    [setSessions, settings.modelConfig]
+    [setSessions, settings.modelConfig, subjects]
   );
 
   const executeAssistantRequest = useCallback(
@@ -1942,10 +1966,33 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     onConsumePendingProblem?.();
 
     const cleanQuestion = pendingExamProblem.questionText.trim();
+    const shouldAutoHomeMeta =
+      pendingExamProblem.autoNameAndClassify === true &&
+      !pendingExamProblem.prefillOnly &&
+      pendingExamProblem.sessionKind !== 'creator';
+
+    const homeAutoClassified =
+      shouldAutoHomeMeta &&
+      pendingExamProblem.subjectId === UNCLASSIFIED_SUBJECT_ID &&
+      cleanQuestion
+        ? classifySubjectStrongMatch(cleanQuestion, subjects)
+        : null;
+    const effectiveSubject =
+      homeAutoClassified?.subject ?? pendingExamProblem.subject;
+    const effectiveSubjectId =
+      homeAutoClassified?.subjectId ?? pendingExamProblem.subjectId;
+    const effectiveTitle = shouldAutoHomeMeta
+      ? buildAutoSessionTitle(
+          cleanQuestion,
+          DEFAULT_UNCLASSIFIED_TITLE,
+          AUTO_TITLE_MAX_CHARS
+        )
+      : pendingExamProblem.title;
+
     const created = createChatSession({
-      subject: pendingExamProblem.subject,
-      subjectId: pendingExamProblem.subjectId,
-      title: pendingExamProblem.title,
+      subject: effectiveSubject,
+      subjectId: effectiveSubjectId,
+      title: effectiveTitle,
       sessionKind: pendingExamProblem.sessionKind
     });
 
@@ -1999,14 +2046,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     void executeAssistantRequest(
       hydratedSession.id,
       hydratedSession.subject,
-      [userMsg]
+      [userMsg],
+      undefined,
+      shouldAutoHomeMeta
+        ? {
+            stage1Title: hydratedSession.title,
+            shouldRefineTitle: true,
+            canAutoClassify:
+              hydratedSession.subjectId === UNCLASSIFIED_SUBJECT_ID,
+            firstUserText: cleanQuestion,
+            hasImage: false
+          }
+        : undefined
     );
   }, [
     abortActiveRequest,
     executeAssistantRequest,
     isHydrated,
     onConsumePendingProblem,
-    pendingExamProblem
+    pendingExamProblem,
+    subjects
   ]);
 
   // 打开或断点续刷某套试卷中的指定单题（复用现有 AbortController 防止切题串流）
@@ -2928,14 +2987,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setPendingImage(null);
     setComposerNotice(null);
 
+    const canAutoClassifyAfterReply =
+      targetSession.messages.length === 0 &&
+      effectiveSubjectId === UNCLASSIFIED_SUBJECT_ID &&
+      targetSession.sessionKind !== 'creator';
+
     void executeAssistantRequest(
       targetSession.id,
       effectiveSubject,
       nextMessages,
       targetSession.ragContext,
-      shouldAutoName
+      shouldAutoName || canAutoClassifyAfterReply
         ? {
             stage1Title: nextTitle,
+            shouldRefineTitle: shouldAutoName,
+            canAutoClassify: canAutoClassifyAfterReply,
             firstUserText: trimmedText,
             hasImage: Boolean(assetId || fallbackImageDataUrl)
           }

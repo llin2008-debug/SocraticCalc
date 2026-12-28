@@ -128,7 +128,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
     const el = promptTextareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    const nextHeight = Math.max(72, Math.min(el.scrollHeight, 200));
+    const nextHeight = Math.max(44, Math.min(el.scrollHeight, 200));
     el.style.height = `${nextHeight}px`;
     el.style.overflowY = el.scrollHeight > 200 ? 'auto' : 'hidden';
   }, [promptDraft]);
@@ -373,7 +373,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
         <textarea
           ref={promptTextareaRef}
           data-home-prompt-input="true"
-          rows={3}
+          rows={2}
           value={promptDraft}
           onChange={(e) => setPromptDraft(e.target.value)}
           onCompositionStart={() => {
@@ -390,7 +390,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
             }
           }}
           placeholder="输入一道高数 / 线代题目或概念，回车开始分步引导…"
-          className="min-h-[72px] max-h-[200px] w-full resize-none bg-transparent text-sm leading-relaxed text-ink placeholder:text-muted/65 focus:outline-none sm:text-[15px]"
+          className="min-h-[44px] max-h-[200px] w-full resize-none bg-transparent text-sm leading-relaxed text-ink placeholder:text-muted/65 focus:outline-none sm:text-[15px]"
         />
 
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 pt-1.5">
