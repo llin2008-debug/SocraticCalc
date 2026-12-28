@@ -10,6 +10,7 @@ import type {
   CoachBoxActual,
   CoachBoxKind,
   CoachCourseCursor,
+  CoachDiagnosticActual,
   CoachExamWindow,
   CoachJournalActual,
   CoachJournalRecord,
@@ -664,4 +665,56 @@ export function parseCoachReportOutput(
     violations,
     generatedAt
   };
+}
+
+/**
+ * 按消息 ID 解析某张 CoachDiagnosticCard 的已保存诊断成绩回显：
+ * - 优先精确匹配 diagnosticsByMessageId[messageId]；
+ * - 若当日已有按消息 ID 记录的提交，则其他/后续新生成的诊断卡返回 undefined，保持默认锁定防剧透；
+ * - 兼容旧版本未记录 messageId 的单卡数据：仅回显至当日首张诊断卡，绝不连带展开后续新卡。
+ */
+export function resolveDiagnosticCardInitialState(params: {
+  messageId: string;
+  firstDiagnosticMessageIdOfDate?: string;
+  actual?: CoachJournalActual | null;
+}): {
+  initialDiagnostics?: CoachDiagnosticActual[];
+  initialStuckPoint?: string;
+} {
+  const { messageId, firstDiagnosticMessageIdOfDate, actual } = params;
+  if (!actual) return {};
+
+  const byMsg = actual.diagnosticsByMessageId;
+  if (byMsg && Object.prototype.hasOwnProperty.call(byMsg, messageId)) {
+    const entry = byMsg[messageId];
+    return {
+      initialDiagnostics: entry.diagnostics,
+      initialStuckPoint: entry.stuckPoint ?? actual.stuckPoint
+    };
+  }
+
+  const hasPerMessageTracking = Boolean(
+    actual.diagnosticMessageId || (byMsg && Object.keys(byMsg).length > 0)
+  );
+  if (hasPerMessageTracking) {
+    if (actual.diagnosticMessageId === messageId) {
+      return {
+        initialDiagnostics: actual.diagnostics,
+        initialStuckPoint: actual.stuckPoint
+      };
+    }
+    return {};
+  }
+
+  const hasSavedLegacy = actual.diagnostics.some(
+    (d) => d.score !== null || d.mode !== 'not_done'
+  );
+  if (hasSavedLegacy && firstDiagnosticMessageIdOfDate === messageId) {
+    return {
+      initialDiagnostics: actual.diagnostics,
+      initialStuckPoint: actual.stuckPoint
+    };
+  }
+
+  return {};
 }

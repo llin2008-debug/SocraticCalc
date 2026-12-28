@@ -302,15 +302,28 @@ export function useCoachTrack({
     async (
       diagnostics: CoachDiagnosticActual[],
       stuckPoint?: string,
-      journalDate = todayKey
+      journalDate = todayKey,
+      messageId?: string
     ) => {
       const journal = await ensureCoachJournalForDate(journalDate);
       const nowIso = new Date().toISOString();
+      const nextByMsg = messageId
+        ? {
+            ...(journal.actual.diagnosticsByMessageId ?? {}),
+            [messageId]: {
+              diagnostics,
+              ...(stuckPoint ? { stuckPoint } : {}),
+              savedAt: nowIso
+            }
+          }
+        : journal.actual.diagnosticsByMessageId;
       await saveCoachJournal({
         ...journal,
         actual: {
           ...journal.actual,
           diagnostics,
+          ...(messageId ? { diagnosticMessageId: messageId } : {}),
+          ...(nextByMsg ? { diagnosticsByMessageId: nextByMsg } : {}),
           stuckPoint: stuckPoint || journal.actual.stuckPoint,
           submitted: true,
           updatedAt: nowIso

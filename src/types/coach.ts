@@ -178,9 +178,19 @@ export interface CoachDiagnosticActual {
   topicTag?: string;
 }
 
+export interface CoachDiagnosticSubmissionRecord {
+  diagnostics: CoachDiagnosticActual[];
+  stuckPoint?: string;
+  savedAt: string;
+}
+
 export interface CoachJournalActual {
   boxResults: CoachBoxActual[];
   diagnostics: CoachDiagnosticActual[];
+  /** 最近一次提交诊断卡成绩的消息 ID，用于避免同日后续新诊断卡被误判已提交而自动展开 */
+  diagnosticMessageId?: string;
+  /** 按消息 ID 隔离保存的同日多套诊断卡成绩，兼容同日重出题/加练互不剧透 */
+  diagnosticsByMessageId?: Record<string, CoachDiagnosticSubmissionRecord>;
   stuckPoint: string;
   actualMinutes?: number;
   plannedMinutes?: number;

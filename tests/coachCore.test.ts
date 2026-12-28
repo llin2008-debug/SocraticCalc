@@ -19,6 +19,7 @@ import {
   COACH_ANSWER_SEPARATOR,
   generateDailyBoxes,
   parseCoachReportOutput,
+  resolveDiagnosticCardInitialState,
   selectDueReviewMistakes
 } from '../src/lib/coach/boxScheduler.ts';
 import {
@@ -1512,5 +1513,114 @@ describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & ada
       (globalThis as { window?: unknown }).window = prevWindow;
       resetDexieReadyForReload();
     }
+  });
+
+  it('isolates CoachDiagnosticCard initial state per messageId so new same-day cards stay locked', () => {
+    const card1Diags = [
+      { index: 1 as const, score: 10, maxScore: 10, mode: 'closed_independent' as const },
+      { index: 2 as const, score: 6, maxScore: 10, mode: 'with_notes' as const }
+    ];
+    const card2Diags = [
+      { index: 1 as const, score: 8, maxScore: 10, mode: 'closed_independent' as const },
+      { index: 2 as const, score: null, maxScore: 10, mode: 'not_done' as const }
+    ];
+
+    // 1. 当日第 1 张诊断卡提交后，第 2 张新生成的诊断卡必须保持未解锁（undefined）
+    const afterCard1 = {
+      boxResults: [],
+      diagnostics: card1Diags,
+      diagnosticMessageId: 'msg_diag_1',
+      diagnosticsByMessageId: {
+        msg_diag_1: {
+          diagnostics: card1Diags,
+          stuckPoint: '卡点 A',
+          savedAt: '2026-12-28T12:00:00.000Z'
+        }
+      },
+      stuckPoint: '卡点 A',
+      submitted: true,
+      updatedAt: '2026-12-28T12:00:00.000Z'
+    };
+    assert.deepEqual(
+      resolveDiagnosticCardInitialState({
+        messageId: 'msg_diag_1',
+        firstDiagnosticMessageIdOfDate: 'msg_diag_1',
+        actual: afterCard1
+      }),
+      { initialDiagnostics: card1Diags, initialStuckPoint: '卡点 A' }
+    );
+    assert.deepEqual(
+      resolveDiagnosticCardInitialState({
+        messageId: 'msg_diag_2',
+        firstDiagnosticMessageIdOfDate: 'msg_diag_1',
+        actual: afterCard1
+      }),
+      {}
+    );
+
+    // 2. 第 2 张卡也提交后，两张卡各自独立回显自身成绩，第 3 张新卡仍保持锁定
+    const afterCard2 = {
+      ...afterCard1,
+      diagnostics: card2Diags,
+      diagnosticMessageId: 'msg_diag_2',
+      diagnosticsByMessageId: {
+        ...afterCard1.diagnosticsByMessageId,
+        msg_diag_2: {
+          diagnostics: card2Diags,
+          stuckPoint: '卡点 B',
+          savedAt: '2026-12-28T13:00:00.000Z'
+        }
+      },
+      stuckPoint: '卡点 B'
+    };
+    assert.deepEqual(
+      resolveDiagnosticCardInitialState({
+        messageId: 'msg_diag_1',
+        firstDiagnosticMessageIdOfDate: 'msg_diag_1',
+        actual: afterCard2
+      }),
+      { initialDiagnostics: card1Diags, initialStuckPoint: '卡点 A' }
+    );
+    assert.deepEqual(
+      resolveDiagnosticCardInitialState({
+        messageId: 'msg_diag_2',
+        firstDiagnosticMessageIdOfDate: 'msg_diag_1',
+        actual: afterCard2
+      }),
+      { initialDiagnostics: card2Diags, initialStuckPoint: '卡点 B' }
+    );
+    assert.deepEqual(
+      resolveDiagnosticCardInitialState({
+        messageId: 'msg_diag_3',
+        firstDiagnosticMessageIdOfDate: 'msg_diag_1',
+        actual: afterCard2
+      }),
+      {}
+    );
+
+    // 3. 兼容旧数据（无 messageId 记录）：仅回显给当日首张卡，不剧透后续新卡
+    const legacyActual = {
+      boxResults: [],
+      diagnostics: card1Diags,
+      stuckPoint: '旧卡点',
+      submitted: true,
+      updatedAt: '2026-12-28T10:00:00.000Z'
+    };
+    assert.deepEqual(
+      resolveDiagnosticCardInitialState({
+        messageId: 'msg_legacy_1',
+        firstDiagnosticMessageIdOfDate: 'msg_legacy_1',
+        actual: legacyActual
+      }),
+      { initialDiagnostics: card1Diags, initialStuckPoint: '旧卡点' }
+    );
+    assert.deepEqual(
+      resolveDiagnosticCardInitialState({
+        messageId: 'msg_legacy_2',
+        firstDiagnosticMessageIdOfDate: 'msg_legacy_1',
+        actual: legacyActual
+      }),
+      {}
+    );
   });
 });

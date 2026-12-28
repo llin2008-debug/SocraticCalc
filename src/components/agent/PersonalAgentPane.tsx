@@ -32,7 +32,10 @@ import {
   type PendingAgentAttachment
 } from '../../lib/agent/attachmentParser';
 import { buildStudyPlanIcs } from '../../lib/agent/icsUtils';
-import { COACH_ANSWER_SEPARATOR } from '../../lib/coach/boxScheduler';
+import {
+  COACH_ANSWER_SEPARATOR,
+  resolveDiagnosticCardInitialState
+} from '../../lib/coach/boxScheduler';
 import { AgentPendingConfirmBar } from './AgentPendingConfirmBar';
 import { AgentPersonaSettingsView } from './AgentPersonaSettingsView';
 import { AgentPlanSidebar } from './AgentPlanSidebar';
@@ -1714,37 +1717,44 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                             msg.toolEvents.length > 0 &&
                             renderToolEvents(msg.toolEvents, msg.id)}
                           {msg.text.includes(COACH_ANSWER_SEPARATOR) ? (
-                            <CoachDiagnosticCard
-                              rawText={msg.text}
-                              targetDate={addDaysToDateKey(
-                                getMessageDateKey(msg.createdAt),
-                                1
-                              )}
-                              initialDiagnostics={
-                                journalsByDate[getMessageDateKey(msg.createdAt)]
-                                  ?.actual.diagnostics
-                              }
-                              initialStuckPoint={
-                                journalsByDate[getMessageDateKey(msg.createdAt)]
-                                  ?.actual.stuckPoint
-                              }
-                              readOnly={Boolean(viewingArchiveWeek)}
-                              onSubmitDiagnostics={
-                                viewingArchiveWeek
-                                  ? undefined
-                                  : (diags, stuck) =>
-                                      handleSubmitCoachDiagnostics(
-                                        diags,
-                                        stuck,
-                                        getMessageDateKey(msg.createdAt)
-                                      )
-                              }
-                              onAddToMistakeReview={
-                                viewingArchiveWeek
-                                  ? undefined
-                                  : handleQuickAddDiagnosticMistake
-                              }
-                            />
+                            (() => {
+                              const firstDiagOfDate = displayedMessages.find(
+                                (m) =>
+                                  m.role === 'assistant' &&
+                                  getMessageDateKey(m.createdAt) === dateKey &&
+                                  m.text.includes(COACH_ANSWER_SEPARATOR)
+                              )?.id;
+                              const diagInit = resolveDiagnosticCardInitialState({
+                                messageId: msg.id,
+                                firstDiagnosticMessageIdOfDate: firstDiagOfDate,
+                                actual: journalsByDate[dateKey]?.actual
+                              });
+                              return (
+                                <CoachDiagnosticCard
+                                  rawText={msg.text}
+                                  targetDate={addDaysToDateKey(dateKey, 1)}
+                                  initialDiagnostics={diagInit.initialDiagnostics}
+                                  initialStuckPoint={diagInit.initialStuckPoint}
+                                  readOnly={Boolean(viewingArchiveWeek)}
+                                  onSubmitDiagnostics={
+                                    viewingArchiveWeek
+                                      ? undefined
+                                      : (diags, stuck) =>
+                                          handleSubmitCoachDiagnostics(
+                                            diags,
+                                            stuck,
+                                            dateKey,
+                                            msg.id
+                                          )
+                                  }
+                                  onAddToMistakeReview={
+                                    viewingArchiveWeek
+                                      ? undefined
+                                      : handleQuickAddDiagnosticMistake
+                                  }
+                                />
+                              );
+                            })()
                           ) : (
                             <MathMarkdown
                               content={msg.text}
