@@ -4950,7 +4950,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         <div className="safe-bottom relative mx-auto w-full max-w-3xl space-y-2 px-3 pt-1.5 sm:px-5">
           {/* 用户上滑浏览历史时，居中浮现紧凑圆形「回到底部」按钮（不遮挡右侧正文句尾） */}
           {showScrollToBottom && activeSession.messages.length > 0 && (
-            <div className="pointer-events-none absolute left-1/2 -top-10 z-20 -translate-x-1/2">
+            <div className="pointer-events-none absolute right-3 -top-10 z-20 sm:right-5">
               <button
                 type="button"
                 data-scroll-to-bottom-btn="true"

@@ -25,7 +25,7 @@ export const PostSolveReviewCard: React.FC<PostSolveReviewCardProps> = ({
   onCreateFlashcard,
   onExportMarkdown
 }) => {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
 
   if (!summary.unlocked) {
     return null;

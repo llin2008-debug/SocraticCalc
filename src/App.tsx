@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOpen,
   Brain,
+  CalendarClock,
   Home,
   Layers,
   Library,
@@ -139,6 +140,16 @@ const LazyPersonalAgentPane = React.lazy(() =>
     default: m.PersonalAgentPane
   }))
 );
+const LazyAgentPlanPage = React.lazy(() =>
+  import('./components/agent/AgentPlanPage').then((m) => ({
+    default: m.AgentPlanPage
+  }))
+);
+const LazySharedCoachModals = React.lazy(() =>
+  import('./components/agent/SharedCoachModals').then((m) => ({
+    default: m.SharedCoachModals
+  }))
+);
 
 const BASE_TABS: AppSidebarNavItem[] = [
   {
@@ -155,7 +166,15 @@ const BASE_TABS: AppSidebarNavItem[] = [
     shortLabel: 'Agent',
     icon: Sparkles,
     group: 'primary',
-    description: '个人学习管家：DDL 倒计时、每日待办与跨模块调度（Ctrl+K 可抽屉呼出）'
+    description: '个人学习管家：双轨对话与跨模块调度（Ctrl+K 可抽屉呼出）'
+  },
+  {
+    id: 'plan',
+    label: '今日计划',
+    shortLabel: '计划',
+    icon: CalendarClock,
+    group: 'primary',
+    description: '今日学习盒、课程游标、三率审计、DDL 倒计时与今日复习待办'
   },
   {
     id: 'notebook',
@@ -234,7 +253,8 @@ export default function App() {
   const [settingsFocusSection, setSettingsFocusSection] = useState<'sync' | null>(
     null
   );
-  const [coachToolboxNonce, setCoachToolboxNonce] = useState(0);
+  const [coachReviewModalOpen, setCoachReviewModalOpen] = useState(false);
+  const [coachToolboxOpen, setCoachToolboxOpen] = useState(false);
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [plugins, setPlugins] = useState<DeclarativePlugin[]>([]);
@@ -1127,9 +1147,7 @@ export default function App() {
           return;
         }
         if (modal === 'coach_toolbox') {
-          setActiveTab('agent');
-          setRequestedAgentTrack({ track: 'coach', nonce: Date.now() });
-          setCoachToolboxNonce((prev) => prev + 1);
+          setCoachToolboxOpen(true);
         }
       },
       onTriggerSyncNow: async () => {
@@ -1208,15 +1226,29 @@ export default function App() {
     return BASE_TABS.find((t) => t.id === activeTab)?.label ?? 'SocraticCalc';
   }, [activeSession?.title, activeTab, agentNavLabel]);
 
+  const handleStartEveningReport = useCallback((draft: string) => {
+    setPendingAgentDraft({ text: draft, nonce: Date.now() });
+    setRequestedAgentTrack({ track: 'coach', nonce: Date.now() });
+    setPersonalAgentDrawerOpen(false);
+    setMobileSidebarOpen(false);
+    setActiveTab('agent');
+  }, []);
+
   const hasOpenMobileOverlay =
     settingsOpen ||
     newSubjectOpen ||
     personalizationOpen ||
     personalAgentDrawerOpen ||
+    coachReviewModalOpen ||
+    coachToolboxOpen ||
     mobileSidebarOpen;
 
   const handleCloseTopOverlay = useCallback(() => {
-    if (settingsOpen) {
+    if (coachReviewModalOpen) {
+      setCoachReviewModalOpen(false);
+    } else if (coachToolboxOpen) {
+      setCoachToolboxOpen(false);
+    } else if (settingsOpen) {
       setSettingsOpen(false);
       setSettingsFocusSection(null);
     } else if (newSubjectOpen) {
@@ -1229,6 +1261,8 @@ export default function App() {
       setMobileSidebarOpen(false);
     }
   }, [
+    coachReviewModalOpen,
+    coachToolboxOpen,
     mobileSidebarOpen,
     newSubjectOpen,
     personalAgentDrawerOpen,
@@ -1547,7 +1581,9 @@ export default function App() {
                 onConsumePendingDraft={handleConsumePendingAgentDraft}
                 requestedTrack={requestedAgentTrack}
                 onConsumeRequestedTrack={() => setRequestedAgentTrack(null)}
-                openToolboxNonce={coachToolboxNonce}
+                onOpenPlanPage={() => setActiveTab('plan')}
+                onOpenReviewModal={() => setCoachReviewModalOpen(true)}
+                onOpenToolboxModal={() => setCoachToolboxOpen(true)}
                 onToggleExpanded={() => {
                   const targetTab =
                     lastNonAgentTabRef.current === 'agent'
@@ -1640,6 +1676,34 @@ export default function App() {
                     setAuxDataRevision((prev) => prev + 1)
                   }
                 />
+              )}
+
+              {activeTab === 'plan' && (
+                <React.Suspense
+                  fallback={
+                    <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+                      <div className="flex items-center gap-2 text-xs font-medium text-muted">
+                        <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                        <span>正在加载今日计划…</span>
+                      </div>
+                    </div>
+                  }
+                >
+                  <LazyAgentPlanPage
+                    agentName={agentNavLabel}
+                    planRevision={combinedAuxRevision}
+                    bridge={personalAgentBridge}
+                    onOpenReviewModal={() => setCoachReviewModalOpen(true)}
+                    onOpenToolboxModal={() => setCoachToolboxOpen(true)}
+                    onStartEveningReport={handleStartEveningReport}
+                    onOpenAgent={(track) => {
+                      if (track) {
+                        setRequestedAgentTrack({ track, nonce: Date.now() });
+                      }
+                      setActiveTab('agent');
+                    }}
+                  />
+                </React.Suspense>
               )}
 
               {activeTab === 'notebook' && (
@@ -1828,7 +1892,12 @@ export default function App() {
                 onConsumePendingDraft={handleConsumePendingAgentDraft}
                 requestedTrack={requestedAgentTrack}
                 onConsumeRequestedTrack={() => setRequestedAgentTrack(null)}
-                openToolboxNonce={coachToolboxNonce}
+                onOpenPlanPage={() => {
+                  setPersonalAgentDrawerOpen(false);
+                  setActiveTab('plan');
+                }}
+                onOpenReviewModal={() => setCoachReviewModalOpen(true)}
+                onOpenToolboxModal={() => setCoachToolboxOpen(true)}
                 onToggleExpanded={() => {
                   setPersonalAgentDrawerOpen(false);
                   setActiveTab('agent');
@@ -1862,6 +1931,22 @@ export default function App() {
           setAuxDataRevision((prev) => prev + 1);
         }}
       />
+
+      {(coachReviewModalOpen || coachToolboxOpen) && (
+        <React.Suspense fallback={null}>
+          <LazySharedCoachModals
+            reviewOpen={coachReviewModalOpen}
+            toolboxOpen={coachToolboxOpen}
+            planRevision={combinedAuxRevision}
+            onCloseReview={() => setCoachReviewModalOpen(false)}
+            onCloseToolbox={() => setCoachToolboxOpen(false)}
+            onDataMutated={() => {
+              setAuxDataRevision((prev) => prev + 1);
+              setExternalMistakeRevision((prev) => prev + 1);
+            }}
+          />
+        </React.Suspense>
+      )}
 
       {settingsOpen && (
         <React.Suspense

@@ -8,7 +8,6 @@ import type {
 } from '../../types/memory';
 import type { SubjectType } from '../../types/rag';
 import type { QuotaTier } from '../../types/search';
-import { loadCoachExamLocks } from '../coach/coachRepo';
 import {
   filterMemoriesWithExamLocks,
   getActiveExamLocks,
@@ -401,6 +400,7 @@ export async function recallRelevantMemories(params: {
     );
   } else {
     try {
+      const { loadCoachExamLocks } = await import('../coach/coachRepo');
       activeLocks = getActiveExamLocks(
         await loadCoachExamLocks(),
         params.referenceDate

@@ -3120,6 +3120,65 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
     }
   });
 
+  it('scopes PostSolveReviewSummary to the last problem segment, filters chatter, and deduplicates coreTakeaway', async () => {
+    const { buildPostSolveReviewSummary } = await import(
+      '../src/lib/chat/reviewSummary.ts'
+    );
+    const summary = buildPostSolveReviewSummary({
+      session: {
+        id: 's_multi',
+        title: '多题综合复习',
+        subject: 'calculus',
+        createdAt: '2026-12-28T10:00:00.000Z',
+        updatedAt: '2026-12-28T10:30:00.000Z',
+        messages: [
+          {
+            id: 'u1',
+            role: 'user',
+            text: '第一题：求矩阵特征值',
+            createdAt: '2026-12-28T10:00:00.000Z'
+          },
+          {
+            id: 'a1',
+            role: 'assistant',
+            text: '**一句话核心切入点**：解特征方程 $|A-\\lambda I|=0$。',
+            readyForQuiz: true,
+            createdAt: '2026-12-28T10:05:00.000Z'
+          },
+          {
+            id: 'u2',
+            role: 'user',
+            text: '第二题：求不定积分 $\\int x e^x dx$',
+            createdAt: '2026-12-28T10:10:00.000Z'
+          },
+          {
+            id: 'a2',
+            role: 'assistant',
+            text: '太棒了！完全正确！\n\n接下来我们继续。\n\n易错点：分部积分别忘补常数 $+C$ 与负号。',
+            createdAt: '2026-12-28T10:15:00.000Z'
+          },
+          {
+            id: 'a3',
+            role: 'assistant',
+            text: '非常好！\n\n**一句话核心切入点**：选取 $u=x,\\,dv=e^x dx$ 执行分部积分。\n\n选取 $u=x,\\,dv=e^x dx$ 执行分部积分。',
+            readyForQuiz: true,
+            createdAt: '2026-12-28T10:20:00.000Z'
+          }
+        ]
+      }
+    });
+
+    assert.equal(summary.unlocked, true);
+    assert.ok(summary.problemSnippet.includes('第二题'));
+    assert.ok(!summary.problemSnippet.includes('第一题'));
+    assert.ok(summary.coreTakeaway.includes('分部积分'));
+    assert.ok(!summary.coreTakeaway.includes('特征方程'));
+    assert.ok(summary.keySteps.every((s) => !s.includes('太棒了')));
+    assert.ok(summary.keySteps.every((s) => !s.includes('接下来')));
+    assert.ok(summary.keySteps.every((s) => !s.includes('选取 $u=x')));
+    assert.ok(summary.keySteps.some((s) => s.includes('易错点')));
+  });
+
   it('tracks PWA build info/update states and supports Personal Agent web_search via /api/search without key leakage', async () => {
     // 1. Build info formatting & PWA updater state machine
     const info = getAppBuildInfo({

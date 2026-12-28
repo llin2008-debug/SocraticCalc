@@ -4,8 +4,6 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
-  ChevronDown,
-  ChevronUp,
   Copy,
   FileText,
   Image as ImageIcon,
@@ -31,18 +29,14 @@ import {
   stripAttachmentRuntimeFields,
   type PendingAgentAttachment
 } from '../../lib/agent/attachmentParser';
-import { buildStudyPlanIcs } from '../../lib/agent/icsUtils';
 import {
   COACH_ANSWER_SEPARATOR,
   resolveDiagnosticCardInitialState
 } from '../../lib/coach/boxScheduler';
 import { AgentPendingConfirmBar } from './AgentPendingConfirmBar';
 import { AgentPersonaSettingsView } from './AgentPersonaSettingsView';
-import { AgentPlanSidebar } from './AgentPlanSidebar';
 import { AgentToolEventsList } from './AgentToolEventsList';
 import { CoachDiagnosticCard } from './CoachDiagnosticCard';
-import { CoachReviewModal } from './CoachReviewModal';
-import { CoachSeuImportModal } from './CoachSeuImportModal';
 import { useCoachTrack } from './useCoachTrack';
 import {
   PERSONAL_AGENT_WINDOW_SIZE,
@@ -67,9 +61,7 @@ import {
   type PersonalAgentHostBridge
 } from '../../lib/agent/personalAgentTools';
 import {
-  focusElementIfDesktop,
-  getDefaultAgentPlanExpanded,
-  MOBILE_TOUCH_BREAKPOINT_PX
+  focusElementIfDesktop
 } from '../../lib/ui/mobileFocusGuard';
 import {
   addDaysToDateKey,
@@ -83,17 +75,13 @@ import {
   markPersonalAgentBriefingRead,
   savePersonalAgentMeta,
   savePersonalAgentThread,
-  saveStudyPlan,
   sortActiveDeadlines
 } from '../../lib/db/studyPlanRepo';
 import type {
-  DailyTodoItem,
-  DeadlinePriority,
   PersonalAgentMessage,
   PersonalAgentProfile,
   PersonalAgentThreadMeta,
   PersonalAgentToolEvent,
-  StudyDeadlineItem,
   StudyPlanData
 } from '../../types/personalAgent';
 import type { AppSettings } from '../../types/settings';
@@ -117,8 +105,12 @@ export interface PersonalAgentPaneProps {
   /** 可选指定默认打开轨道：general=日常管家；coach=本周教练 Wxx */
   requestedTrack?: { track: 'general' | 'coach'; nonce: number } | null;
   onConsumeRequestedTrack?: () => void;
-  /** 外部（如 navigate_and_theme openModal="coach_toolbox"）触发打开 3-Tab 教练工具箱 */
-  openToolboxNonce?: number;
+  /** 跳转独立「今日计划」一级页面 */
+  onOpenPlanPage?: () => void;
+  /** 打开共享的 8 分钟回炉弹窗 */
+  onOpenReviewModal?: () => void;
+  /** 打开共享的 3-Tab 教练工具箱（排课/禁读锁/导入） */
+  onOpenToolboxModal?: () => void;
   onToggleExpanded: () => void;
   onClose: () => void;
 }
@@ -242,15 +234,15 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   onConsumePendingDraft,
   requestedTrack,
   onConsumeRequestedTrack,
-  openToolboxNonce = 0,
+  onOpenPlanPage,
+  onOpenReviewModal,
+  onOpenToolboxModal,
   onToggleExpanded,
   onClose
 }) => {
   const effectiveExpanded = isPageView || expanded;
   const [activeTrack, setActiveTrack] = useState<'general' | 'coach'>('general');
   const [messages, setMessages] = useState<PersonalAgentMessage[]>([]);
-  const [reviewModalOpen, setReviewModalOpen] = useState(false);
-  const [importModalOpen, setImportModalOpen] = useState(false);
   const [threadMeta, setThreadMeta] = useState<PersonalAgentThreadMeta>({
     unreadBriefing: false,
     contextSummary: '',
@@ -272,10 +264,6 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const [profileSavedTip, setProfileSavedTip] = useState(false);
   const [notifyHint, setNotifyHint] = useState('');
   const [compactTip, setCompactTip] = useState('');
-  // 移动端 (< 768px) 默认折叠 DDL / 今日待办面板，桌面端默认展开
-  const [planPanelExpanded, setPlanPanelExpanded] = useState<boolean>(() =>
-    getDefaultAgentPlanExpanded()
-  );
   // 完全权限模式（自动确认 L3 高危操作，默认关闭，独立 localStorage 持久化）
   const [fullAutoMode, setFullAutoMode] = useState<boolean>(() =>
     loadPersonalAgentFullAuto()
@@ -290,7 +278,6 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const [attachmentNotice, setAttachmentNotice] = useState('');
   const [isDragActive, setIsDragActive] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-  const [icsExportTip, setIcsExportTip] = useState('');
   const [handoffBanner, setHandoffBanner] = useState('');
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
 
@@ -330,33 +317,29 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     setViewingArchiveWeek,
     todayJournal,
     journalsByDate,
-    coachState,
     coachWeekPlan,
-    weeklyAudit,
     dueReviewItems,
-    activeLockCount,
     highPressureMode,
-    setHighPressureMode,
     refreshCoachData,
     getLatestCoachMessages,
     persistCoachMessages,
-    handleToggleCoachBoxDone,
-    handleStepCourseCursor,
-    handleRecordCoachReviewOutcome,
     handleSubmitCoachDiagnostics,
     handleQuickAddDiagnosticMistake,
-    handleExportCoachScheduleIcs,
-    handleTriggerWeeklyRollover,
     buildTodayEveningReportDraft
   } = coach;
 
-  useEffect(() => {
-    if (!open || !openToolboxNonce) return;
-    setActiveTrack('coach');
-    setViewingArchiveWeek(null);
-    setSettingsOpen(false);
-    setImportModalOpen(true);
-  }, [open, openToolboxNonce, setViewingArchiveWeek]);
+  const openPlan = useCallback(() => {
+    if (onOpenPlanPage) onOpenPlanPage();
+    else bridge.onNavigateTab('plan');
+  }, [bridge, onOpenPlanPage]);
+
+  const openReviewModal = useCallback(() => {
+    onOpenReviewModal?.();
+  }, [onOpenReviewModal]);
+
+  const openToolboxModal = useCallback(() => {
+    onOpenToolboxModal?.();
+  }, [onOpenToolboxModal]);
 
   const displayedMessages = useMemo(() => {
     if (activeTrack === 'general') return messages;
@@ -392,7 +375,11 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     if (!open || !pendingDraft?.text) return;
     setSettingsOpen(false);
     setInputText(pendingDraft.text);
-    setHandoffBanner('已带入当前解题会话上下文，可直接点击发送或按需修改指令。');
+    setHandoffBanner(
+      pendingDraft.text.startsWith('【今日汇报')
+        ? '已汇总今日学习盒与回炉实况到输入框，可补一句卡点/精力备注，或直接发送晚间汇报。'
+        : '已带入当前解题会话上下文，可直接点击发送或按需修改指令。'
+    );
     onConsumePendingDraft?.();
   }, [open, pendingDraft, onConsumePendingDraft]);
 
@@ -404,33 +391,6 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         PERSONAL_AGENT_FULL_AUTO_CHANGE_EVENT,
         syncFullAuto
       );
-  }, []);
-
-  useEffect(() => {
-    if (
-      typeof window === 'undefined' ||
-      typeof window.matchMedia !== 'function'
-    ) {
-      return;
-    }
-    const mql = window.matchMedia(
-      `(min-width: ${MOBILE_TOUCH_BREAKPOINT_PX}px)`
-    );
-    const handleChange = (event: MediaQueryListEvent) => {
-      setPlanPanelExpanded(event.matches);
-    };
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', handleChange);
-    } else if (typeof mql.addListener === 'function') {
-      mql.addListener(handleChange);
-    }
-    return () => {
-      if (typeof mql.removeEventListener === 'function') {
-        mql.removeEventListener('change', handleChange);
-      } else if (typeof mql.removeListener === 'function') {
-        mql.removeListener(handleChange);
-      }
-    };
   }, []);
 
   const handleToggleFullAuto = useCallback((next: boolean) => {
@@ -1014,21 +974,6 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     ]
   );
 
-  const onExportCoachIcsClick = useCallback(async () => {
-    const tip = await handleExportCoachScheduleIcs();
-    setIcsExportTip(tip);
-    window.setTimeout(() => setIcsExportTip(''), 2500);
-  }, [handleExportCoachScheduleIcs]);
-
-  const onWeeklyRolloverClick = useCallback(async () => {
-    const res = await handleTriggerWeeklyRollover();
-    setActiveTrack('coach');
-    setIcsExportTip(
-      `已封存 ${res.archivedWeekCode} 周报并开启 ${res.nextMeta.weekCode}`
-    );
-    window.setTimeout(() => setIcsExportTip(''), 3000);
-  }, [handleTriggerWeeklyRollover]);
-
   const handleRetryAssistant = useCallback(
     async (assistantIndex: number) => {
       if (isSending || viewingArchiveWeek) return;
@@ -1087,35 +1032,6 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       // 忽略剪贴板权限拒绝
     }
   }, []);
-
-  const handleExportPlanIcs = useCallback(async () => {
-    const built = buildStudyPlanIcs(studyPlan, { todayKey });
-    if (built.eventCount === 0) {
-      setIcsExportTip('暂无未完成 DDL 或待办可导出');
-      window.setTimeout(() => setIcsExportTip(''), 2200);
-      return;
-    }
-    try {
-      const { exportFile, sanitizeExportFilename } = await import(
-        '../../services/fileExport'
-      );
-      const fileName = sanitizeExportFilename(
-        `SocraticCalc学习计划-${todayKey}`,
-        '.ics'
-      );
-      await exportFile({
-        content: built.content,
-        fileName,
-        mimeType: 'text/calendar;charset=utf-8',
-        shareTitle: 'SocraticCalc 学习计划日历'
-      });
-      setIcsExportTip(`已导出 ${built.eventCount} 条日程`);
-      window.setTimeout(() => setIcsExportTip(''), 2400);
-    } catch {
-      setIcsExportTip('导出失败，请重试');
-      window.setTimeout(() => setIcsExportTip(''), 2400);
-    }
-  }, [studyPlan, todayKey]);
 
   const updateEventInMessages = useCallback(
     async (
@@ -1326,93 +1242,6 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     setSettingsOpen(false);
   };
 
-  // 手动增删/勾选待办与 DDL（全屏工作台左侧直操作）
-  const handleManualAddDeadline = async (payload: {
-    title: string;
-    dueDate: string;
-    priority: DeadlinePriority;
-  }) => {
-    const title = payload.title.trim();
-    if (!title) return;
-    const nowIso = new Date().toISOString();
-    const nextItem: StudyDeadlineItem = {
-      id: `ddl_${Date.now()}`,
-      title,
-      dueDate: payload.dueDate || addDaysToDateKey(todayKey, 7),
-      priority: payload.priority,
-      createdAt: nowIso,
-      updatedAt: nowIso
-    };
-    const nextPlan = await saveStudyPlan({
-      ...studyPlan,
-      deadlines: [nextItem, ...studyPlan.deadlines]
-    });
-    setStudyPlan(nextPlan);
-    bridge.onDataMutated();
-  };
-
-  const handleManualToggleDeadline = async (id: string) => {
-    const nowIso = new Date().toISOString();
-    const nextPlan = await saveStudyPlan({
-      ...studyPlan,
-      deadlines: studyPlan.deadlines.map((d) =>
-        d.id === id ? { ...d, completed: !d.completed, updatedAt: nowIso } : d
-      )
-    });
-    setStudyPlan(nextPlan);
-    bridge.onDataMutated();
-  };
-
-  const handleManualDeleteDeadline = async (id: string) => {
-    const nextPlan = await saveStudyPlan({
-      ...studyPlan,
-      deadlines: studyPlan.deadlines.filter((d) => d.id !== id)
-    });
-    setStudyPlan(nextPlan);
-    bridge.onDataMutated();
-  };
-
-  const handleManualAddTodo = async (rawTitle: string) => {
-    const title = rawTitle.trim();
-    if (!title) return;
-    const nowIso = new Date().toISOString();
-    const item: DailyTodoItem = {
-      id: `todo_${Date.now()}`,
-      date: todayKey,
-      title,
-      completed: false,
-      createdAt: nowIso,
-      updatedAt: nowIso
-    };
-    const nextPlan = await saveStudyPlan({
-      ...studyPlan,
-      todos: [...studyPlan.todos, item]
-    });
-    setStudyPlan(nextPlan);
-    bridge.onDataMutated();
-  };
-
-  const handleManualToggleTodo = async (id: string) => {
-    const nowIso = new Date().toISOString();
-    const nextPlan = await saveStudyPlan({
-      ...studyPlan,
-      todos: studyPlan.todos.map((t) =>
-        t.id === id ? { ...t, completed: !t.completed, updatedAt: nowIso } : t
-      )
-    });
-    setStudyPlan(nextPlan);
-    bridge.onDataMutated();
-  };
-
-  const handleManualDeleteTodo = async (id: string) => {
-    const nextPlan = await saveStudyPlan({
-      ...studyPlan,
-      todos: studyPlan.todos.filter((t) => t.id !== id)
-    });
-    setStudyPlan(nextPlan);
-    bridge.onDataMutated();
-  };
-
   if (!open) return null;
 
   const renderToolEvents = (
@@ -1465,23 +1294,24 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           </p>
         </div>
       )}
-      {/* 抽屉模式下的紧凑 DDL/待办单行摘要条 */}
-      {!effectiveExpanded && (activeDeadlines.length > 0 || todayTodos.length > 0) && (
+      {/* 抽屉模式下的紧凑状态摘要条（一键跳转今日计划） */}
+      {!effectiveExpanded && (activeDeadlines.length > 0 || todayTodos.length > 0 || dueReviewItems.length > 0) && (
         <button
           type="button"
-          onClick={onToggleExpanded}
+          onClick={openPlan}
           className="flex shrink-0 items-center justify-between gap-2 border-b border-ink/[0.06] bg-surface/40 px-4 py-1.5 text-left text-[11px] text-muted transition-colors hover:bg-surface/70 hover:text-ink"
-          title="点击展开双栏查看完整 DDL 与待办清单"
+          title="前往「今日计划」查看学习盒、DDL 与待办清单"
         >
           <span className="tabular-nums truncate">
             {activeDeadlines[0]
               ? `最近 DDL：${activeDeadlines[0].title}（${formatCountdownBadge(computeDaysUntilDeadline(activeDeadlines[0].dueDate, todayKey)).text}）`
-              : '今日复习计划'}
+              : '今日学习计划'}
             {todayTodos.length > 0
               ? ` · 待办 ${todayTodos.length - pendingTodoCount}/${todayTodos.length}`
               : ''}
+            {dueReviewItems.length > 0 ? ` · 回炉 ${dueReviewItems.length}` : ''}
           </span>
-          <span className="shrink-0 font-medium text-accent">展开清单 →</span>
+          <span className="shrink-0 font-medium text-accent">今日计划 →</span>
         </button>
       )}
 
@@ -1584,14 +1414,14 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setReviewModalOpen(true)}
+                      onClick={openReviewModal}
                       className="rounded-full bg-surface/85 px-3 py-1.5 text-xs font-medium text-ink/80 hover:bg-accent-soft hover:text-accent"
                     >
                       开始 8 分钟闭卷回炉（{dueReviewItems.length}）
                     </button>
                     <button
                       type="button"
-                      onClick={() => setImportModalOpen(true)}
+                      onClick={openToolboxModal}
                       className="rounded-full bg-surface/85 px-3 py-1.5 text-xs font-medium text-ink/80 hover:bg-accent-soft hover:text-accent"
                     >
                       D:\seu 导入与禁读锁
@@ -1864,19 +1694,20 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           </div>
 
           {showScrollToBottom && (
-            <div className="pointer-events-none relative z-10 flex justify-center -mt-9 mb-1">
+            <div className="pointer-events-none relative z-10 -mt-9 mb-1 flex justify-end pr-3 sm:pr-5">
               <button
                 type="button"
                 data-agent-scroll-bottom-btn="true"
+                aria-label="回到底部"
+                title="回到底部"
                 onClick={() => {
                   shouldAutoScrollRef.current = true;
                   setShowScrollToBottom(false);
                   scrollAgentToBottom('smooth');
                 }}
-                className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-ink/15 bg-canvas/95 px-3 py-1 text-[11px] font-medium text-ink shadow-md backdrop-blur-sm transition-colors hover:border-accent/40 hover:text-accent"
+                className="pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-full border border-ink/15 bg-canvas/95 text-muted shadow-md backdrop-blur-sm transition-colors hover:border-accent/45 hover:text-accent"
               >
-                <ArrowDown className="h-3 w-3" />
-                <span>回到底部</span>
+                <ArrowDown className="h-4 w-4" />
               </button>
             </div>
           )}
@@ -2229,24 +2060,19 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               <div className="flex items-center gap-2 text-xs text-muted">
                 <button
                   type="button"
-                  data-agent-plan-toggle="true"
-                  aria-expanded={planPanelExpanded}
-                  onClick={() => setPlanPanelExpanded((prev) => !prev)}
-                  className="inline-flex min-w-0 items-center gap-1 rounded-lg px-1.5 py-0.5 -ml-1.5 text-left text-xs text-muted transition-colors hover:bg-surface hover:text-ink"
+                  data-agent-goto-plan-btn="true"
+                  onClick={openPlan}
+                  className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-0.5 -ml-1.5 text-left text-xs text-muted transition-colors hover:bg-surface hover:text-ink"
+                  title="打开独立「今日计划」页面"
                 >
-                  <span className="hidden sm:inline">个人学习管家 · </span>
                   <span className="tabular-nums truncate">
-                    {activeDeadlines.length} 个进行中 DDL · 今日待办{' '}
-                    {todayTodos.length - pendingTodoCount}/{todayTodos.length}
+                    盒 {todayJournal?.actual.boxResults.filter((r) => r.status === 'done').length ?? 0}/{todayJournal?.planBoxes.length ?? 0} · DDL {activeDeadlines.length} · 待办 {todayTodos.length - pendingTodoCount}/{todayTodos.length}
+                    {dueReviewItems.length > 0 ? ` · 回炉 ${dueReviewItems.length}` : ''}
                   </span>
-                  {planPanelExpanded ? (
-                    <ChevronUp className="h-3.5 w-3.5 shrink-0 text-accent" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-accent" />
-                  )}
+                  <span className="shrink-0 font-medium text-accent">今日计划 →</span>
                 </button>
                 <span className="hidden shrink-0 text-[11px] opacity-75 lg:inline">
-                  · Ctrl+K 可呼出右侧抽屉
+                  · Ctrl+K 抽屉
                 </span>
               </div>
             ) : (
@@ -2371,74 +2197,10 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         </div>
       )}
 
-      {/* 主体：抽屉单列 或 全屏双栏（左 DDL/待办 + 右对话） */}
-      <div
-        className={`flex min-h-0 flex-1 overflow-hidden ${
-          effectiveExpanded ? 'flex-col lg:flex-row' : 'flex-col'
-        }`}
-      >
-        {effectiveExpanded && planPanelExpanded && (
-          <AgentPlanSidebar
-            agentName={profile.name}
-            todayKey={todayKey}
-            todayJournal={todayJournal}
-            coachState={coachState}
-            weekPlan={coachWeekPlan}
-            weeklyAudit={weeklyAudit}
-            dueReviewCount={dueReviewItems.length}
-            activeLockCount={activeLockCount}
-            highPressureMode={highPressureMode}
-            activeDeadlines={activeDeadlines}
-            todayTodos={todayTodos}
-            pendingTodoCount={pendingTodoCount}
-            icsExportTip={icsExportTip}
-            bridge={bridge}
-            onToggleBoxDone={(id) => void handleToggleCoachBoxDone(id)}
-            onStepCourseCursor={(subjId) => void handleStepCourseCursor(subjId)}
-            onToggleHighPressure={setHighPressureMode}
-            onOpenReviewModal={() => setReviewModalOpen(true)}
-            onOpenImportModal={() => setImportModalOpen(true)}
-            onExportCoachIcs={() => void onExportCoachIcsClick()}
-            onTriggerEveningReport={() => {
-              setActiveTrack('coach');
-              setViewingArchiveWeek(null);
-              setSettingsOpen(false);
-              setInputText(buildTodayEveningReportDraft());
-              setHandoffBanner(
-                '已汇总今日学习盒与回炉实况到输入框，可补一句卡点/精力备注，或直接发送晚间汇报。'
-              );
-              window.requestAnimationFrame(() => {
-                focusElementIfDesktop(inputRef.current, { preventScroll: true });
-              });
-            }}
-            onTriggerWeeklyRollover={() => void onWeeklyRolloverClick()}
-            onExportPlanIcs={() => void handleExportPlanIcs()}
-            onAddDeadline={handleManualAddDeadline}
-            onToggleDeadline={(id) => void handleManualToggleDeadline(id)}
-            onDeleteDeadline={(id) => void handleManualDeleteDeadline(id)}
-            onAddTodo={handleManualAddTodo}
-            onToggleTodo={(id) => void handleManualToggleTodo(id)}
-            onDeleteTodo={(id) => void handleManualDeleteTodo(id)}
-          />
-        )}
+      {/* 主体：纯粹双轨对话（计划/学习盒/DDL 已拆至独立「今日计划」一级页面） */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {innerChatColumn}
       </div>
-
-      <CoachReviewModal
-        open={reviewModalOpen}
-        items={dueReviewItems}
-        onRecordOutcome={handleRecordCoachReviewOutcome}
-        onClose={() => setReviewModalOpen(false)}
-      />
-
-      <CoachSeuImportModal
-        open={importModalOpen}
-        onImported={() => {
-          bridge.onDataMutated();
-          void refreshCoachData();
-        }}
-        onClose={() => setImportModalOpen(false)}
-      />
     </div>
   );
 

@@ -60,6 +60,7 @@ export interface StudyDeadlineItem {
 export type StudyTodoLinkedTab =
   | 'home'
   | 'agent'
+  | 'plan'
   | 'chat'
   | 'notebook'
   | 'rag'

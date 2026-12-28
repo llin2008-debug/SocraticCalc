@@ -38,6 +38,7 @@ import { FilterSortPopover } from '../common/FilterSortPopover';
 export type AppSidebarTabId =
   | 'home'
   | 'agent'
+  | 'plan'
   | 'chat'
   | 'notebook'
   | 'rag'
@@ -95,12 +96,12 @@ function formatRelativeCompact(iso: string): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
   if (diffSec < 60) return '刚刚';
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m`;
+  if (diffMin < 60) return `${diffMin}分`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h`;
+  if (diffHr < 24) return `${diffHr}时`;
   const diffDay = Math.floor(diffHr / 24);
-  if (diffDay < 30) return `${diffDay}d`;
-  return `${Math.floor(diffDay / 30)}mo`;
+  if (diffDay < 30) return `${diffDay}天`;
+  return `${Math.floor(diffDay / 30)}月`;
 }
 
 function getTimeBucketLabel(iso: string): string {
@@ -593,12 +594,6 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         className="h-1.5 w-1.5 rounded-full bg-rose-500"
                       />
                     )}
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 rounded-full bg-accent"
-                      />
-                    )}
                   </span>
                 )}
               </button>
@@ -698,7 +693,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                         aria-hidden={isGroupCollapsed}
                       >
                         <div className="sc-collapse-inner">
-                          <div className="space-y-0.5 pl-1 pt-0.5">
+                          <div className="space-y-0.5 pl-3 pt-0.5">
                             {group.items.map(renderSessionRow)}
                           </div>
                         </div>
@@ -774,41 +769,59 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           <>
             {syncStatus !== 'disabled' && (
               <div ref={syncPopoverContainerRef} className="relative">
-                <button
-                  type="button"
-                  data-sidebar-sync-status={syncStatus}
-                  aria-expanded={syncPopoverOpen}
-                  onClick={() => setSyncPopoverOpen((v) => !v)}
-                  title="点击查看端到端加密同步状态与快捷操作"
-                  className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-canvas/65 hover:text-ink"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        syncStatus === 'syncing'
-                          ? 'animate-pulse bg-accent'
+                <div className="flex w-full items-center justify-between gap-1 rounded-xl px-2 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-canvas/65 hover:text-ink">
+                  <button
+                    type="button"
+                    data-sidebar-sync-status={syncStatus}
+                    aria-expanded={syncPopoverOpen}
+                    onClick={() => setSyncPopoverOpen((v) => !v)}
+                    title="点击查看端到端加密同步状态与快捷操作"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          syncStatus === 'syncing'
+                            ? 'animate-pulse bg-accent'
+                            : syncStatus === 'error'
+                              ? 'bg-rose-500'
+                              : syncStatus === 'offline_queued'
+                                ? 'bg-amber-500'
+                                : 'bg-emerald-500'
+                        }`}
+                      />
+                      <span className="truncate">
+                        {syncStatus === 'syncing'
+                          ? '云端同步中…'
                           : syncStatus === 'error'
-                            ? 'bg-rose-500'
+                            ? '同步异常'
                             : syncStatus === 'offline_queued'
-                              ? 'bg-amber-500'
-                              : 'bg-emerald-500'
-                      }`}
-                    />
-                    <span>
-                      {syncStatus === 'syncing'
-                        ? '云端同步中…'
-                        : syncStatus === 'error'
-                          ? '同步异常'
-                          : syncStatus === 'offline_queued'
-                            ? `待同步 ${syncPendingCount} 项`
-                            : '跨端已同步'}
+                              ? `待同步 ${syncPendingCount} 项`
+                              : '跨端已同步'}
+                      </span>
                     </span>
-                  </span>
-                  <span className="text-[10px] opacity-70">
-                    {syncStatus === 'error' ? '详情' : '状态'}
-                  </span>
-                </button>
+                    <span className="shrink-0 text-[10px] opacity-70">
+                      {syncStatus === 'error'
+                        ? '详情'
+                        : syncLastSyncedAt
+                          ? formatRelativeCompact(syncLastSyncedAt)
+                          : '未同步'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="立即同步"
+                    title="立即同步"
+                    disabled={syncStatus === 'syncing'}
+                    onClick={() => onTriggerSyncNow?.()}
+                    className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface hover:text-accent disabled:opacity-45"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                    />
+                  </button>
+                </div>
 
                 {syncPopoverOpen && (
                   <div

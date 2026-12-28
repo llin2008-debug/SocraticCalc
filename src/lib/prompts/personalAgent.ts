@@ -18,6 +18,7 @@ import {
 const TAB_DISPLAY_NAMES: Record<PersonalAgentPageContext['activeTab'], string> = {
   home: '今日主页',
   agent: '个人学习管家',
+  plan: '今日计划',
   chat: '解题对话',
   notebook: '错题本与学案工坊',
   rag: '真题库',

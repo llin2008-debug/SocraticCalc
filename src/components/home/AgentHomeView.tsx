@@ -73,7 +73,7 @@ export interface AgentHomeViewProps {
   onNewChat: () => void;
   onSelectSession: (sessionId: string) => void;
   onNavigateTab: (
-    tab: 'chat' | 'notebook' | 'rag' | 'flashcards' | 'memory' | 'studio'
+    tab: 'plan' | 'agent' | 'chat' | 'notebook' | 'rag' | 'flashcards' | 'memory' | 'studio'
   ) => void;
   onFlashcardsMutated?: () => void;
 }
@@ -337,9 +337,11 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
                     className="transition-colors hover:text-ink"
                   >
                     距{coachMinimal.nearestExam.title}
-                    {coachMinimal.nearestExam.daysLeft === 0
-                      ? '就在今天'
-                      : `剩 ${coachMinimal.nearestExam.daysLeft} 天`}
+                    <span className="font-medium text-ink/85">
+                      {coachMinimal.nearestExam.daysLeft === 0
+                        ? '就在今天'
+                        : `剩 ${coachMinimal.nearestExam.daysLeft} 天`}
+                    </span>
                   </button>
                 </>
               ) : (
@@ -550,7 +552,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
               type="button"
               data-home-adaptive-pill={coachMinimal.pill.kind}
               onClick={() => onOpenPersonalAgent(coachMinimal.pill?.targetTrack)}
-              className="group inline-flex flex-wrap items-center justify-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+              className="group inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-ink/10 bg-surface/80 px-3.5 py-1.5 text-[13px] text-muted transition-colors hover:border-accent/35 hover:bg-surface hover:text-ink"
             >
               <span
                 aria-hidden="true"
@@ -569,7 +571,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
               type="button"
               data-home-ddl-link="true"
               onClick={() => onOpenPersonalAgent('general')}
-              className="group inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+              className="group inline-flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-ink/10 bg-surface/80 px-3.5 py-1.5 text-[13px] text-muted transition-colors hover:border-accent/35 hover:bg-surface hover:text-ink"
             >
               <span
                 aria-hidden="true"
@@ -605,7 +607,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
                 type="button"
                 data-home-warmup-link="true"
                 onClick={() => onNavigateTab('flashcards')}
-                className="group inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[13px] text-muted transition-colors hover:bg-surface/75 hover:text-ink"
+                className="group inline-flex items-center gap-2 rounded-full border border-ink/10 bg-surface/80 px-3.5 py-1.5 text-[13px] text-muted transition-colors hover:border-accent/35 hover:bg-surface hover:text-ink"
               >
                 <Layers className="h-3.5 w-3.5 shrink-0 text-accent/85" />
                 <span className="tabular-nums">
@@ -630,7 +632,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
           className="mt-2 space-y-1.5 px-1"
         >
           <h3 className="text-xs font-medium text-muted">近期</h3>
-          <div className="divide-y divide-border/70">
+          <div className="divide-y divide-border/50 border-y border-border/50">
             {recentNonEmptySessions.map((session) => {
               const subjectLabel =
                 subjects.length > 0

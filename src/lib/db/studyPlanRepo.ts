@@ -274,6 +274,7 @@ function sanitizeLinkedTab(raw: unknown): StudyTodoLinkedTab | undefined {
   if (
     raw === 'home' ||
     raw === 'agent' ||
+    raw === 'plan' ||
     raw === 'chat' ||
     raw === 'notebook' ||
     raw === 'rag' ||
