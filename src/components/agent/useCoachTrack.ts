@@ -461,3 +461,5 @@ export function useCoachTrack({
     buildTodayEveningReportDraft
   };
 }
+
+export type UseCoachTrackResult = ReturnType<typeof useCoachTrack>;

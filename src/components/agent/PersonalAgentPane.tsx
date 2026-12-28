@@ -10,6 +10,8 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  PanelRightClose,
+  PanelRightOpen,
   Paperclip,
   RefreshCw,
   ShieldAlert,
@@ -63,6 +65,7 @@ import {
 import {
   focusElementIfDesktop
 } from '../../lib/ui/mobileFocusGuard';
+import { useLiveTodayKey } from '../../hooks/useLiveTodayKey';
 import {
   addDaysToDateKey,
   carryOverUnfinishedTodos,
@@ -88,6 +91,34 @@ import type { AppSettings } from '../../types/settings';
 import { isModelConfigReady } from '../settings/settingsStorage';
 import { MathMarkdown } from '../common/MathMarkdown';
 
+const LazyAgentPlanPage = React.lazy(() =>
+  import('./AgentPlanPage').then((m) => ({
+    default: m.AgentPlanPage
+  }))
+);
+
+const DESKTOP_PLAN_OPEN_STORAGE_KEY = 'socraticcalc_agent_desktop_plan_open_v1';
+
+function loadDesktopPlanOpenPref(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(DESKTOP_PLAN_OPEN_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function saveDesktopPlanOpenPref(next: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DESKTOP_PLAN_OPEN_STORAGE_KEY, next ? '1' : '0');
+  } catch {
+    // 忽略局部存储异常
+  }
+}
+
 export interface PersonalAgentPaneProps {
   open: boolean;
   expanded: boolean;
@@ -105,7 +136,10 @@ export interface PersonalAgentPaneProps {
   /** 可选指定默认打开轨道：general=日常管家；coach=本周教练 Wxx */
   requestedTrack?: { track: 'general' | 'coach'; nonce: number } | null;
   onConsumeRequestedTrack?: () => void;
-  /** 跳转独立「今日计划」一级页面 */
+  /** 外部请求展开计划面板（例如旧待办 linkedTab: 'plan' 或工具调用跳转 plan） */
+  requestedPlanOpen?: { nonce: number } | null;
+  onConsumeRequestedPlanOpen?: () => void;
+  /** 跳转「今日计划」面板（抽屉模式下会展开至全屏并打开计划面板） */
   onOpenPlanPage?: () => void;
   /** 打开共享的 8 分钟回炉弹窗 */
   onOpenReviewModal?: () => void;
@@ -234,6 +268,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   onConsumePendingDraft,
   requestedTrack,
   onConsumeRequestedTrack,
+  requestedPlanOpen,
+  onConsumeRequestedPlanOpen,
   onOpenPlanPage,
   onOpenReviewModal,
   onOpenToolboxModal,
@@ -242,6 +278,10 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
 }) => {
   const effectiveExpanded = isPageView || expanded;
   const [activeTrack, setActiveTrack] = useState<'general' | 'coach'>('general');
+  const [desktopPlanOpen, setDesktopPlanOpen] = useState<boolean>(() =>
+    loadDesktopPlanOpenPref()
+  );
+  const [mobileSubView, setMobileSubView] = useState<'chat' | 'plan'>('chat');
   const [messages, setMessages] = useState<PersonalAgentMessage[]>([]);
   const [threadMeta, setThreadMeta] = useState<PersonalAgentThreadMeta>({
     unreadBriefing: false,
@@ -305,7 +345,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
 
-  const todayKey = useMemo(() => getLocalDateKey(), []);
+  const todayKey = useLiveTodayKey();
   const tomorrowKey = useMemo(() => addDaysToDateKey(todayKey, 1), [todayKey]);
 
   const coach = useCoachTrack({ open, todayKey, planRevision, bridge });
@@ -329,9 +369,38 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   } = coach;
 
   const openPlan = useCallback(() => {
+    setSettingsOpen(false);
+    if (effectiveExpanded) {
+      setDesktopPlanOpen(true);
+      saveDesktopPlanOpenPref(true);
+      setMobileSubView('plan');
+      return;
+    }
     if (onOpenPlanPage) onOpenPlanPage();
     else bridge.onNavigateTab('plan');
-  }, [bridge, onOpenPlanPage]);
+  }, [bridge, effectiveExpanded, onOpenPlanPage]);
+
+  const handleToggleDesktopPlanOpen = useCallback(() => {
+    setDesktopPlanOpen((prev) => {
+      const next = !prev;
+      saveDesktopPlanOpenPref(next);
+      return next;
+    });
+  }, []);
+
+  const handleStartEveningReportInline = useCallback((draft: string) => {
+    setActiveTrack('coach');
+    setViewingArchiveWeek(null);
+    setSettingsOpen(false);
+    setMobileSubView('chat');
+    setInputText(draft);
+    setHandoffBanner(
+      '已汇总今日学习盒与回炉实况到输入框，可补一句卡点/精力备注，或直接发送晚间汇报。'
+    );
+    window.requestAnimationFrame(() => {
+      focusElementIfDesktop(inputRef.current, { preventScroll: true });
+    });
+  }, [setViewingArchiveWeek]);
 
   const openReviewModal = useCallback(() => {
     onOpenReviewModal?.();
@@ -367,6 +436,15 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   }, [open, requestedTrack, onConsumeRequestedTrack, setViewingArchiveWeek]);
 
   useEffect(() => {
+    if (!open || !requestedPlanOpen) return;
+    setSettingsOpen(false);
+    setDesktopPlanOpen(true);
+    saveDesktopPlanOpenPref(true);
+    setMobileSubView('plan');
+    onConsumeRequestedPlanOpen?.();
+  }, [open, requestedPlanOpen, onConsumeRequestedPlanOpen]);
+
+  useEffect(() => {
     setProfileDraft(profile);
   }, [profile]);
 
@@ -374,6 +452,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   useEffect(() => {
     if (!open || !pendingDraft?.text) return;
     setSettingsOpen(false);
+    setMobileSubView('chat');
     setInputText(pendingDraft.text);
     setHandoffBanner(
       pendingDraft.text.startsWith('【今日汇报')
@@ -2057,19 +2136,25 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               )}
             </div>
             {effectiveExpanded ? (
-              <div className="flex items-center gap-2 text-xs text-muted">
+              <div
+                className={`flex items-center gap-2 text-xs text-muted ${
+                  desktopPlanOpen && !settingsOpen ? 'lg:hidden' : ''
+                }`}
+              >
                 <button
                   type="button"
                   data-agent-goto-plan-btn="true"
                   onClick={openPlan}
                   className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-0.5 -ml-1.5 text-left text-xs text-muted transition-colors hover:bg-surface hover:text-ink"
-                  title="打开独立「今日计划」页面"
+                  title="展开今日计划面板"
                 >
                   <span className="tabular-nums truncate">
                     盒 {todayJournal?.actual.boxResults.filter((r) => r.status === 'done').length ?? 0}/{todayJournal?.planBoxes.length ?? 0} · DDL {activeDeadlines.length} · 待办 {todayTodos.length - pendingTodoCount}/{todayTodos.length}
                     {dueReviewItems.length > 0 ? ` · 回炉 ${dueReviewItems.length}` : ''}
                   </span>
-                  <span className="shrink-0 font-medium text-accent">今日计划 →</span>
+                  <span className="shrink-0 font-medium text-accent">
+                    {desktopPlanOpen ? '今日计划 →' : '展开计划栏 →'}
+                  </span>
                 </button>
                 <span className="hidden shrink-0 text-[11px] opacity-75 lg:inline">
                   · Ctrl+K 抽屉
@@ -2079,6 +2164,43 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               <p className="truncate text-xs text-muted">
                 个人学习管家 · Ctrl+K 随时呼出抽屉
               </p>
+            )}
+            {effectiveExpanded && !settingsOpen && (
+              <div
+                role="tablist"
+                aria-label="移动端视图切换"
+                data-agent-mobile-view-switcher="true"
+                className="mt-1 inline-flex items-center rounded-xl bg-surface/85 p-0.5 text-[11px] ring-1 ring-ink/[0.06] lg:hidden"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mobileSubView === 'chat'}
+                  data-agent-mobile-tab-chat="true"
+                  onClick={() => setMobileSubView('chat')}
+                  className={`whitespace-nowrap rounded-lg px-2.5 py-0.5 font-medium transition-colors ${
+                    mobileSubView === 'chat'
+                      ? 'bg-canvas text-ink shadow-xs'
+                      : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  对话
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mobileSubView === 'plan'}
+                  data-agent-mobile-tab-plan="true"
+                  onClick={() => setMobileSubView('plan')}
+                  className={`tabular-nums whitespace-nowrap rounded-lg px-2.5 py-0.5 font-medium transition-colors ${
+                    mobileSubView === 'plan'
+                      ? 'bg-canvas text-accent shadow-xs'
+                      : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  今日计划 {todayJournal?.actual.boxResults.filter((r) => r.status === 'done').length ?? 0}/{todayJournal?.planBoxes.length ?? 0}
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -2120,6 +2242,28 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Shrink className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          {effectiveExpanded && !settingsOpen && (
+            <button
+              type="button"
+              data-agent-plan-panel-toggle="true"
+              aria-pressed={desktopPlanOpen}
+              title={desktopPlanOpen ? '收起右侧今日计划栏' : '展开右侧今日计划栏'}
+              aria-label={desktopPlanOpen ? '收起右侧今日计划栏' : '展开右侧今日计划栏'}
+              onClick={handleToggleDesktopPlanOpen}
+              className={`hidden h-8 w-8 items-center justify-center rounded-lg transition-colors lg:inline-flex ${
+                desktopPlanOpen
+                  ? 'bg-accent-soft text-accent'
+                  : 'text-muted hover:bg-surface hover:text-ink'
+              }`}
+            >
+              {desktopPlanOpen ? (
+                <PanelRightClose className="h-4 w-4" />
+              ) : (
+                <PanelRightOpen className="h-4 w-4" />
+              )}
             </button>
           )}
 
@@ -2197,9 +2341,85 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         </div>
       )}
 
-      {/* 主体：纯粹双轨对话（计划/学习盒/DDL 已拆至独立「今日计划」一级页面） */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {innerChatColumn}
+      {/* 主体：桌面宽屏「左对话 + 右 360px 独立滚动计划栏」；移动端通过顶栏轻量切换单屏展示 */}
+      <div className="flex min-h-0 flex-1 flex-row overflow-hidden">
+        <div
+          className={
+            effectiveExpanded && !settingsOpen && mobileSubView === 'plan'
+              ? 'hidden min-h-0 min-w-0 flex-1 flex-col overflow-hidden lg:flex'
+              : 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+          }
+        >
+          {innerChatColumn}
+        </div>
+
+        {effectiveExpanded && !settingsOpen && mobileSubView === 'plan' && (
+          <div
+            data-agent-mobile-plan-view="true"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain lg:hidden"
+          >
+            <React.Suspense
+              fallback={
+                <div className="flex items-center gap-2 p-4 text-xs text-muted">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                  <span>正在加载今日计划…</span>
+                </div>
+              }
+            >
+              <LazyAgentPlanPage
+                layout="page"
+                embeddedInAgent
+                agentName={profile.name}
+                planRevision={planRevision}
+                bridge={bridge}
+                todayKey={todayKey}
+                sharedCoach={coach}
+                sharedStudyPlan={studyPlan}
+                onSharedStudyPlanChange={setStudyPlan}
+                onOpenReviewModal={openReviewModal}
+                onOpenToolboxModal={openToolboxModal}
+                onStartEveningReport={handleStartEveningReportInline}
+                onOpenAgent={() => setMobileSubView('chat')}
+                onBackToChat={() => setMobileSubView('chat')}
+              />
+            </React.Suspense>
+          </div>
+        )}
+
+        {effectiveExpanded && !settingsOpen && desktopPlanOpen && (
+          <aside
+            data-agent-desktop-plan-sidebar="true"
+            aria-label="今日计划侧边栏"
+            className="hidden h-full min-h-0 w-[360px] shrink-0 flex-col overflow-y-auto overscroll-contain border-l border-ink/[0.06] bg-surface/20 lg:flex"
+          >
+            <React.Suspense
+              fallback={
+                <div className="flex items-center gap-2 p-4 text-xs text-muted">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                  <span>正在加载今日计划…</span>
+                </div>
+              }
+            >
+              <LazyAgentPlanPage
+                layout="sidebar"
+                embeddedInAgent
+                agentName={profile.name}
+                planRevision={planRevision}
+                bridge={bridge}
+                todayKey={todayKey}
+                sharedCoach={coach}
+                sharedStudyPlan={studyPlan}
+                onSharedStudyPlanChange={setStudyPlan}
+                onOpenReviewModal={openReviewModal}
+                onOpenToolboxModal={openToolboxModal}
+                onStartEveningReport={handleStartEveningReportInline}
+                onOpenAgent={() => {
+                  setMobileSubView('chat');
+                }}
+              />
+            </React.Suspense>
+          </aside>
+        )}
       </div>
     </div>
   );
