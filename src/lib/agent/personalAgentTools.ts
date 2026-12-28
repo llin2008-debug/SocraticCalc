@@ -859,23 +859,26 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
           lhs: { type: 'string', description: 'equation_root 方程左侧表达式' },
           rhs: { type: 'string', description: 'equation_root 方程右侧表达式（默认 "0"）' },
           expectedValue: {
-            type: ['number', 'string'],
-            description: '期望数值或常量表达式（definite_integral / matrix_det 使用，如 "2/3"、"pi/4"）'
+            type: 'string',
+            description:
+              '期望数值或常量表达式字符串（definite_integral / matrix_det 使用，如 "0.5"、"2/3"、"pi/4"、"-2"）'
           },
           lower: {
-            type: ['number', 'string'],
-            description: '定积分下限（支持 "0"、"-pi/2"）'
+            type: 'string',
+            description: '定积分下限（数值或表达式字符串，如 "0"、"-pi/2"）'
           },
           upper: {
-            type: ['number', 'string'],
-            description: '定积分上限（支持 "pi/2"、"1"）'
+            type: 'string',
+            description: '定积分上限（数值或表达式字符串，如 "1"、"pi/2"）'
           },
           root: {
-            type: ['number', 'string'],
-            description: '方程候选根（equation_root 使用，如 "sqrt(2)"）'
+            type: 'string',
+            description: '方程候选根（equation_root 使用，如 "1.414"、"sqrt(2)"）'
           },
           matrix: {
-            description: '2×2 或 3×3 数值方阵（二维数组如 [[1,2],[3,4]] 或 LaTeX 矩阵）'
+            type: 'string',
+            description:
+              '2×2 或 3×3 数值方阵（JSON 二维数组字符串如 "[[1,2],[3,4]]"、分号格式 "1,2;3,4" 或 LaTeX 矩阵）'
           },
           domain: {
             type: 'array',

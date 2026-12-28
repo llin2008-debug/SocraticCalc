@@ -297,13 +297,14 @@ export async function runAgentTurn(
       onDelta?.('', mergeMultiStepContentParts(contentParts));
     }
 
-    // 记录本步 assistant 的 tool_calls 消息
+    // 记录本步 assistant 的 tool_calls 消息（原样回传 extra_content 以兼容 Gemini thought_signature）
     conversationMessages = [
       ...conversationMessages,
       {
         role: 'assistant',
         content: response.content || null,
-        tool_calls: toolCalls
+        tool_calls: toolCalls,
+        ...(response.extraContent ? { extra_content: response.extraContent } : {})
       }
     ];
 

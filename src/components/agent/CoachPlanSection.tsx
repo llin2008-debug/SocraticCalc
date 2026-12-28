@@ -9,6 +9,8 @@ import {
   Archive,
   CalendarClock,
   Check,
+  ChevronDown,
+  ChevronUp,
   Flame,
   Lock,
   Play,
@@ -16,6 +18,7 @@ import {
   ShieldAlert,
   SlidersHorizontal
 } from 'lucide-react';
+import { formatCoachCompactText } from '../../lib/coach/coachContextBuilder';
 import type {
   CoachJournalRecord,
   CoachState,
@@ -64,8 +67,21 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
   onTriggerWeeklyRollover
 }) => {
   const [confirmRolloverOpen, setConfirmRolloverOpen] = useState(false);
+  const [bottleneckExpanded, setBottleneckExpanded] = useState(false);
+  const [expandedBoxIds, setExpandedBoxIds] = useState<Record<string, boolean>>(
+    {}
+  );
   const boxes = todayJournal?.planBoxes ?? [];
   const courses = coachState ? Object.values(coachState.courses) : [];
+  const formattedBottleneck = weekPlan?.bottleneck
+    ? formatCoachCompactText(weekPlan.bottleneck)
+    : '';
+  const bottleneckCollapsible =
+    formattedBottleneck.length > 42 || formattedBottleneck.includes('\n');
+
+  const toggleBoxExpanded = (boxId: string) => {
+    setExpandedBoxIds((prev) => ({ ...prev, [boxId]: !prev[boxId] }));
+  };
 
   return (
     <section
@@ -114,12 +130,40 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
         </div>
       </div>
 
-      {/* 本周唯一瓶颈（1 行） */}
-      {weekPlan?.bottleneck && (
-        <p className="line-clamp-2 rounded-xl bg-surface/65 px-2.5 py-1.5 text-[11px] leading-relaxed text-ink/85">
-          <span className="font-semibold text-accent">瓶颈：</span>
-          {weekPlan.bottleneck}
-        </p>
+      {/* 本周唯一瓶颈（外层容器承载内边距，内层纯文本块承载 line-clamp，彻底避免第 3 行被 padding 裁切腰斩） */}
+      {formattedBottleneck && (
+        <div
+          data-coach-bottleneck-card="true"
+          className="rounded-xl bg-surface/65 px-2.5 py-2 text-[11px] leading-relaxed text-ink/85"
+        >
+          <p
+            data-coach-bottleneck-text="true"
+            className={
+              bottleneckExpanded
+                ? 'whitespace-pre-wrap break-words'
+                : 'line-clamp-2 break-words'
+            }
+          >
+            <span className="font-semibold text-accent">瓶颈：</span>
+            {formattedBottleneck}
+          </p>
+          {bottleneckCollapsible && (
+            <button
+              type="button"
+              data-coach-bottleneck-toggle="true"
+              aria-expanded={bottleneckExpanded}
+              onClick={() => setBottleneckExpanded((v) => !v)}
+              className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-medium text-accent/90 transition-colors hover:text-accent"
+            >
+              <span>{bottleneckExpanded ? '收起' : '展开全文'}</span>
+              {bottleneckExpanded ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+            </button>
+          )}
+        </div>
       )}
 
       {/* 确定性今日盒子列表 */}
@@ -134,6 +178,18 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
               (r) => r.boxId === box.id
             );
             const isDone = actual?.status === 'done';
+            const isBoxExpanded = Boolean(expandedBoxIds[box.id]);
+            const formattedBody = formatCoachCompactText(box.body);
+            const formattedStarter = box.starter
+              ? formatCoachCompactText(box.starter)
+              : '';
+            const formattedCriteria = box.criteria
+              ? formatCoachCompactText(box.criteria)
+              : '';
+            const hasExpandableDetail =
+              formattedBody.length > 42 ||
+              Boolean(formattedStarter) ||
+              Boolean(formattedCriteria);
             return (
               <div
                 key={box.id}
@@ -141,33 +197,81 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
                 className="rounded-xl border border-ink/10 bg-canvas px-2.5 py-2 text-xs"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onToggleBoxDone(box.id)}
-                    className="flex min-w-0 flex-1 items-start gap-2 text-left"
-                  >
-                    <span
+                  <div className="flex min-w-0 flex-1 items-start gap-2">
+                    <button
+                      type="button"
+                      aria-label={
+                        isDone
+                          ? `取消完成 ${box.title}`
+                          : `标记完成 ${box.title}`
+                      }
+                      onClick={() => onToggleBoxDone(box.id)}
                       className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
                         isDone
                           ? 'border-emerald-600 bg-emerald-600 text-white'
-                          : 'border-ink/25 bg-surface'
+                          : 'border-ink/25 bg-surface hover:border-accent/55'
                       }`}
                     >
                       {isDone && <Check className="h-3 w-3" />}
-                    </span>
+                    </button>
                     <div className="min-w-0 flex-1">
-                      <p
-                        className={`font-medium ${
+                      <button
+                        type="button"
+                        onClick={() => onToggleBoxDone(box.id)}
+                        className={`block w-full text-left font-medium ${
                           isDone ? 'text-muted line-through' : 'text-ink'
                         }`}
                       >
                         {box.title}
+                      </button>
+                      <p
+                        title={isBoxExpanded ? undefined : formattedBody}
+                        className={`mt-0.5 text-[11px] leading-relaxed text-muted ${
+                          isBoxExpanded
+                            ? 'whitespace-pre-wrap break-words'
+                            : 'line-clamp-2 break-words'
+                        }`}
+                      >
+                        {formattedBody}
                       </p>
-                      <p className="mt-0.5 line-clamp-2 text-[11px] text-muted">
-                        {box.body}
-                      </p>
+                      {isBoxExpanded && (
+                        <div className="mt-1.5 space-y-0.5 border-t border-ink/[0.06] pt-1.5 text-[10px] leading-relaxed text-muted">
+                          {formattedStarter && (
+                            <p className="break-words">
+                              <span className="font-medium text-ink/75">
+                                起手：
+                              </span>
+                              {formattedStarter}
+                            </p>
+                          )}
+                          {formattedCriteria && (
+                            <p className="break-words">
+                              <span className="font-medium text-ink/75">
+                                验收：
+                              </span>
+                              {formattedCriteria}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {hasExpandableDetail && (
+                        <button
+                          type="button"
+                          data-coach-box-detail-toggle={box.id}
+                          aria-expanded={isBoxExpanded}
+                          onClick={() => toggleBoxExpanded(box.id)}
+                          className="mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-medium text-muted/90 transition-colors hover:text-accent"
+                        >
+                          <span>{isBoxExpanded ? '收起详情' : '详情'}</span>
+                          {isBoxExpanded ? (
+                            <ChevronUp className="h-2.5 w-2.5" />
+                          ) : (
+                            <ChevronDown className="h-2.5 w-2.5" />
+                          )}
+                        </button>
+                      )}
                     </div>
-                  </button>
+                  </div>
 
                   {box.kind === 'review' && dueReviewCount > 0 && (
                     <button
@@ -195,7 +299,7 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
               key={c.subjectId}
               type="button"
               onClick={() => onStepCourseCursor(c.subjectId)}
-              title={`点击将「${c.name}」习题游标 +1`}
+              title={`点击将「${c.name} · ${c.ch}」习题游标 +1（当前 #${c.cursor}）`}
               className="inline-flex items-center gap-1 rounded-lg border border-ink/10 bg-canvas px-2 py-0.5 text-[10px] text-muted hover:border-accent/40 hover:text-ink"
             >
               <span className="font-medium text-ink">{c.name}</span>

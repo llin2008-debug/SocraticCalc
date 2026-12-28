@@ -12,6 +12,7 @@ import {
 import {
   formatLlmErrorMessage,
   LlmServiceError,
+  sendChatCompletion,
   sendChatCompletionStream
 } from '../src/services/llm.ts';
 import { retrieveExamChunks } from '../src/lib/rag/retriever.ts';
@@ -113,8 +114,11 @@ import {
 import {
   buildCompactToolDigest,
   PERSONAL_AGENT_WINDOW_SIZE,
-  preparePersonalAgentContext
+  preparePersonalAgentContext,
+  sanitizeAgentOutboundHistory
 } from '../src/lib/agent/personalAgentContext.ts';
+import { AGENT_TOOL_DEFINITIONS } from '../src/lib/agent/toolRegistry.ts';
+import { formatCoachCompactText } from '../src/lib/coach/coachContextBuilder.ts';
 import {
   buildDailyBriefingContent,
   clearPersonalAgentThread,
@@ -3159,5 +3163,244 @@ describe('Mobile UX & Personal Agent v2.2 enhancements', () => {
       }
       resetDexieReadyForReload();
     }
+  });
+});
+
+describe('Gemini / OpenAI-compat tool_calls streaming, thought_signature, schema & coach compact text', () => {
+  it('splits parallel streaming tool_calls with repeated index 0 or missing index and preserves extra_content thought_signature', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () => {
+        const chunks = [
+          // Gemini-style parallel tool calls: both omit index or use index: 0, distinct ids + thought_signature
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_g1","type":"function","function":{"name":"manage_coach_workspace","arguments":"{\\"action\\":\\"upsert_schedule_or_exam\\"}"},"extra_content":{"google":{"thought_signature":"sig_abc_123"}}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_g2","type":"function","function":{"name":"manage_mistakes_and_guide","arguments":"{\\"action\\":\\"list\\"}"}}]}}]}\n\n',
+          // Relay-style no-id third call reusing index 0 after arguments started
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"type":"function","function":{"name":"get_app_context","arguments":"{}"}}]}}]}\n\n',
+          // Same-id chunk echoing full function.name should NOT duplicate name
+          'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_g2","type":"function","function":{"name":"manage_mistakes_and_guide","arguments":""}}]}}]}\n\n',
+          'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',
+          'data: [DONE]\n\n'
+        ].join('');
+        return new Response(chunks, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' }
+        });
+      }) as typeof fetch;
+
+      const res = await sendChatCompletionStream(
+        {
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+          apiKey: 'AIza-dummy-test-key',
+          model: 'gemini-3-flash-preview',
+          demoMode: false
+        },
+        [{ role: 'user', content: '录入 5 场考试并查逾期错题' }],
+        { tools: [...PERSONAL_AGENT_TOOLS], toolChoice: 'auto' }
+      );
+
+      assert.equal(res.toolCalls?.length, 3);
+      assert.equal(res.toolCalls?.[0].id, 'call_g1');
+      assert.equal(res.toolCalls?.[0].function.name, 'manage_coach_workspace');
+      assert.deepEqual(JSON.parse(res.toolCalls?.[0].function.arguments || '{}'), {
+        action: 'upsert_schedule_or_exam'
+      });
+      assert.deepEqual(res.toolCalls?.[0].extra_content, {
+        google: { thought_signature: 'sig_abc_123' }
+      });
+
+      assert.equal(res.toolCalls?.[1].id, 'call_g2');
+      assert.equal(res.toolCalls?.[1].function.name, 'manage_mistakes_and_guide');
+      assert.deepEqual(JSON.parse(res.toolCalls?.[1].function.arguments || '{}'), {
+        action: 'list'
+      });
+
+      assert.equal(res.toolCalls?.[2].function.name, 'get_app_context');
+      assert.equal(res.toolCalls?.[2].function.arguments, '{}');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('preserves extra_content in non-stream tool_calls and does NOT strip tools on step-2 HTTP 400', async () => {
+    const originalFetch = globalThis.fetch;
+    const sentBodies: Array<Record<string, unknown>> = [];
+    try {
+      // 1) Non-stream thought_signature preservation
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            model: 'gemini-3-pro-preview',
+            choices: [
+              {
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  extra_content: { google: { thought_signature: 'msg_sig_1' } },
+                  tool_calls: [
+                    {
+                      id: 'call_ns_1',
+                      type: 'function',
+                      function: { name: 'get_app_context', arguments: '{}' },
+                      extra_content: { google: { thought_signature: 'tc_sig_1' } }
+                    }
+                  ]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )) as typeof fetch;
+
+      const nsRes = await sendChatCompletion(
+        {
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+          apiKey: 'AIza-dummy-test-key',
+          model: 'gemini-3-pro-preview',
+          demoMode: false
+        },
+        [{ role: 'user', content: 'hi' }],
+        { tools: [...PERSONAL_AGENT_TOOLS] }
+      );
+      assert.deepEqual(nsRes.extraContent, {
+        google: { thought_signature: 'msg_sig_1' }
+      });
+      assert.deepEqual(nsRes.toolCalls?.[0].extra_content, {
+        google: { thought_signature: 'tc_sig_1' }
+      });
+
+      // 2) Step-2 HTTP 400 must NOT retry without tools when messages contain tool_calls / role: 'tool'
+      globalThis.fetch = (async (_url, init) => {
+        sentBodies.push(
+          JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        );
+        return new Response(
+          JSON.stringify({
+            error: { message: 'Function call is missing a thought_signature' }
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      await assert.rejects(
+        () =>
+          sendChatCompletionStream(
+            {
+              baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+              apiKey: 'AIza-dummy-test-key',
+              model: 'gemini-3-pro-preview',
+              demoMode: false
+            },
+            [
+              { role: 'user', content: '查错题' },
+              {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_1',
+                    type: 'function',
+                    function: { name: 'manage_mistakes_and_guide', arguments: '{"action":"list"}' }
+                  }
+                ]
+              },
+              {
+                role: 'tool',
+                tool_call_id: 'call_1',
+                name: 'manage_mistakes_and_guide',
+                content: '{"ok":true}'
+              }
+            ],
+            { tools: [...PERSONAL_AGENT_TOOLS], toolChoice: 'auto' }
+          ),
+        (err: unknown) =>
+          err instanceof LlmServiceError &&
+          err.status === 400 &&
+          err.message.includes('thought_signature')
+      );
+      assert.equal(
+        sentBodies.length,
+        1,
+        'Step-2 400 must not silently retry with tools stripped'
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('enforces strict OpenAPI 3.0 / Gemini-compatible JSON Schema across all Agent tool definitions', () => {
+    const checkSchemaNode = (
+      node: Record<string, unknown>,
+      pathLabel: string
+    ) => {
+      assert.equal(
+        typeof node.type,
+        'string',
+        `Schema at ${pathLabel} must have a single string "type"`
+      );
+      if (node.type === 'array') {
+        assert.ok(
+          node.items && typeof node.items === 'object',
+          `Array schema at ${pathLabel} must define "items"`
+        );
+        checkSchemaNode(
+          node.items as Record<string, unknown>,
+          `${pathLabel}.items`
+        );
+      }
+      if (node.type === 'object') {
+        const props = node.properties as Record<string, unknown> | undefined;
+        assert.ok(
+          props &&
+            typeof props === 'object' &&
+            Object.keys(props).length > 0,
+          `Object schema at ${pathLabel} must define non-empty "properties"`
+        );
+        for (const [key, child] of Object.entries(props)) {
+          checkSchemaNode(
+            child as Record<string, unknown>,
+            `${pathLabel}.${key}`
+          );
+        }
+      }
+    };
+
+    for (const def of [...PERSONAL_AGENT_TOOLS, ...AGENT_TOOL_DEFINITIONS]) {
+      checkSchemaNode(
+        def.function.parameters as Record<string, unknown>,
+        def.function.name
+      );
+    }
+  });
+
+  it('sanitizes outbound agent history and formats compact coach inline LaTeX/Markdown', () => {
+    const sanitized = sanitizeAgentOutboundHistory([
+      { role: 'user', content: '【今日汇报 2026-12-28】' },
+      {
+        role: 'assistant',
+        content: '执行受阻：请求参数不被上游接口接受（HTTP 400）'
+      },
+      {
+        role: 'assistant',
+        content: '执行受阻：请求参数不被上游接口接受（HTTP 400）'
+      },
+      { role: 'user', content: '重新审稿一下' }
+    ]);
+    assert.equal(sanitized.length, 1);
+    assert.equal(sanitized[0].role, 'user');
+    assert.ok(
+      typeof sanitized[0].content === 'string' &&
+        sanitized[0].content.includes('【今日汇报 2026-12-28】') &&
+        sanitized[0].content.includes('重新审稿一下')
+    );
+
+    const formatted = formatCoachCompactText(
+      '高数·§3.4 分部递推 + §3.6 双奇点判敛与 $\\Gamma$ 函数（`E021`-`E026` 清账）'
+    );
+    assert.equal(
+      formatted,
+      '高数·§3.4 分部递推 + §3.6 双奇点判敛与 Γ 函数（E021-E026 清账）'
+    );
   });
 });

@@ -28,6 +28,8 @@ export interface LlmToolCall {
     name: string;
     arguments: string;
   };
+  /** 上游模型扩展字段（如 Gemini 2.5/3 OpenAI 兼容模式回传必填的 extra_content.google.thought_signature） */
+  extra_content?: Record<string, unknown>;
 }
 
 export type AgentToolName =

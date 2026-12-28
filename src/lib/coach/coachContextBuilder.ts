@@ -434,3 +434,56 @@ export function buildEveningReportDraft(params: {
   );
   return lines.join('\n');
 }
+
+const COMPACT_INLINE_LATEX_SYMBOLS: ReadonlyArray<[RegExp, string]> = [
+  [/\\Gamma(?![a-zA-Z])/g, 'Γ'],
+  [/\\Delta(?![a-zA-Z])/g, 'Δ'],
+  [/\\Sigma(?![a-zA-Z])/g, 'Σ'],
+  [/\\Pi(?![a-zA-Z])/g, 'Π'],
+  [/\\Lambda(?![a-zA-Z])/g, 'Λ'],
+  [/\\Omega(?![a-zA-Z])/g, 'Ω'],
+  [/\\alpha(?![a-zA-Z])/g, 'α'],
+  [/\\beta(?![a-zA-Z])/g, 'β'],
+  [/\\gamma(?![a-zA-Z])/g, 'γ'],
+  [/\\delta(?![a-zA-Z])/g, 'δ'],
+  [/\\(?:var)?epsilon(?![a-zA-Z])/g, 'ε'],
+  [/\\lambda(?![a-zA-Z])/g, 'λ'],
+  [/\\mu(?![a-zA-Z])/g, 'μ'],
+  [/\\pi(?![a-zA-Z])/g, 'π'],
+  [/\\sigma(?![a-zA-Z])/g, 'σ'],
+  [/\\theta(?![a-zA-Z])/g, 'θ'],
+  [/\\(?:var)?phi(?![a-zA-Z])/g, 'φ'],
+  [/\\omega(?![a-zA-Z])/g, 'ω'],
+  [/\\infty(?![a-zA-Z])/g, '∞'],
+  [/\\leq?(?![a-zA-Z])/g, '≤'],
+  [/\\geq?(?![a-zA-Z])/g, '≥'],
+  [/\\neq(?![a-zA-Z])/g, '≠'],
+  [/\\(?:to|rightarrow)(?![a-zA-Z])/g, '→'],
+  [/\\times(?![a-zA-Z])/g, '×'],
+  [/\\cdot(?![a-zA-Z])/g, '·'],
+  [/\\pm(?![a-zA-Z])/g, '±']
+];
+
+/**
+ * 清理教练侧栏紧凑卡片中的行内 Markdown 符号与常见 LaTeX 希腊字母，
+ * 避免 `$\Gamma$` / `` `E021` `` 原样露出影响阅读。
+ */
+export function formatCoachCompactText(raw: string): string {
+  if (!raw) return '';
+  let text = raw
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1');
+
+  text = text.replace(/\$([^$\n]{1,64})\$/g, (_full, inner: string) => {
+    let cleaned = inner.trim();
+    for (const [pattern, symbol] of COMPACT_INLINE_LATEX_SYMBOLS) {
+      cleaned = cleaned.replace(pattern, symbol);
+    }
+    return cleaned.includes('\\') ? inner.trim() : cleaned;
+  });
+
+  for (const [pattern, symbol] of COMPACT_INLINE_LATEX_SYMBOLS) {
+    text = text.replace(pattern, symbol);
+  }
+  return text.trim();
+}

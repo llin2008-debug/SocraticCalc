@@ -36,6 +36,8 @@ export interface ChatMessage {
   tool_calls?: LlmToolCall[];
   tool_call_id?: string;
   name?: string;
+  /** 可选上游扩展元数据（如 Gemini extra_content） */
+  extra_content?: Record<string, unknown>;
 }
 
 export interface LlmRequestOptions {
@@ -72,6 +74,7 @@ export interface LlmResponse {
   toolCalls?: LlmToolCall[];
   finishReason?: string;
   toolsDegraded?: boolean;
+  extraContent?: Record<string, unknown>;
 }
 
 export type LlmErrorCode =
@@ -122,6 +125,7 @@ interface RawOpenAIToolCall {
     name?: unknown;
     arguments?: unknown;
   };
+  extra_content?: unknown;
 }
 
 interface RawOpenAIChoice {
@@ -131,12 +135,14 @@ interface RawOpenAIChoice {
     reasoning_content?: unknown;
     reasoning?: unknown;
     tool_calls?: unknown;
+    extra_content?: unknown;
   };
   delta?: {
     content?: unknown;
     reasoning_content?: unknown;
     reasoning?: unknown;
     tool_calls?: unknown;
+    extra_content?: unknown;
   };
 }
 
@@ -348,6 +354,53 @@ export function truncateToolResultContent(raw: string, maxChars: number): string
   return `${raw.slice(0, Math.max(100, limit - suffix.length))}${suffix}`;
 }
 
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+/**
+ * 深度合并上游透传的 extra_content（如 Gemini 的 extra_content.google.thought_signature），
+ * 防止流式后续空块覆盖已捕获的签名字段。
+ */
+function mergeExtraContent(
+  base: Record<string, unknown> | undefined,
+  incoming: unknown
+): Record<string, unknown> | undefined {
+  if (!isPlainRecord(incoming)) return base;
+  const out: Record<string, unknown> = base ? { ...base } : {};
+  for (const [key, value] of Object.entries(incoming)) {
+    if (value === undefined) continue;
+    if (isPlainRecord(value) && isPlainRecord(out[key])) {
+      out[key] = mergeExtraContent(
+        out[key] as Record<string, unknown>,
+        value
+      );
+    } else if (
+      typeof value === 'string' &&
+      value.length === 0 &&
+      typeof out[key] === 'string' &&
+      (out[key] as string).length > 0
+    ) {
+      continue;
+    } else {
+      out[key] = value;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : base;
+}
+
+function hasToolHistoryInMessages(
+  messages: ReadonlyArray<ChatMessage>
+): boolean {
+  return messages.some(
+    (m) =>
+      m.role === 'tool' ||
+      (m.role === 'assistant' &&
+        Array.isArray(m.tool_calls) &&
+        m.tool_calls.length > 0)
+  );
+}
+
 function parseNonStreamToolCalls(rawToolCalls: unknown): LlmToolCall[] {
   if (!Array.isArray(rawToolCalls)) return [];
   const parsed: LlmToolCall[] = [];
@@ -368,13 +421,15 @@ function parseNonStreamToolCalls(rawToolCalls: unknown): LlmToolCall[] {
       typeof tc.id === 'string' && tc.id.trim()
         ? tc.id.trim()
         : `call_${Date.now()}_${i}`;
+    const extraContent = mergeExtraContent(undefined, tc.extra_content);
     parsed.push({
       id,
       type: 'function',
       function: {
         name: fnName,
         arguments: rawArgs
-      }
+      },
+      ...(extraContent ? { extra_content: extraContent } : {})
     });
   }
   return parsed;
@@ -384,6 +439,7 @@ interface StreamingToolCallDraft {
   id: string;
   name: string;
   arguments: string;
+  extra_content?: Record<string, unknown>;
 }
 
 interface SseLineState {
@@ -396,7 +452,10 @@ interface SseLineState {
   usage?: LlmUsage;
   done: boolean;
   finishReason?: string;
-  toolCallDrafts: Map<number, StreamingToolCallDraft>;
+  extraContent?: Record<string, unknown>;
+  toolCallDrafts: StreamingToolCallDraft[];
+  toolCallSlotById: Map<string, number>;
+  toolCallSlotByIndex: Map<number, number>;
 }
 
 function mergeStreamingToolCallDeltas(
@@ -408,34 +467,107 @@ function mergeStreamingToolCallDeltas(
     const entry = rawDeltas[i];
     if (!entry || typeof entry !== 'object') continue;
     const tc = entry as RawOpenAIToolCall;
-    const idx =
-      typeof tc.index === 'number' && Number.isInteger(tc.index) && tc.index >= 0
-        ? tc.index
-        : i;
-    const existing = state.toolCallDrafts.get(idx) ?? {
-      id: '',
-      name: '',
-      arguments: ''
-    };
-    if (typeof tc.id === 'string' && tc.id.trim()) {
-      existing.id = tc.id.trim();
+    const hasExplicitIndex =
+      typeof tc.index === 'number' &&
+      Number.isInteger(tc.index) &&
+      tc.index >= 0;
+    const rawIdx = hasExplicitIndex ? (tc.index as number) : i;
+    const trimmedId = typeof tc.id === 'string' ? tc.id.trim() : '';
+    const deltaName =
+      typeof tc.function?.name === 'string' ? tc.function.name : '';
+    const deltaArgs =
+      typeof tc.function?.arguments === 'string'
+        ? tc.function.arguments
+        : tc.function?.arguments !== undefined &&
+            tc.function?.arguments !== null
+          ? JSON.stringify(tc.function.arguments)
+          : '';
+
+    let slotIdx: number;
+    if (trimmedId) {
+      const existingById = state.toolCallSlotById.get(trimmedId);
+      if (existingById !== undefined) {
+        slotIdx = existingById;
+      } else {
+        const indexedSlot = hasExplicitIndex
+          ? state.toolCallSlotByIndex.get(rawIdx)
+          : undefined;
+        const indexedDraft =
+          indexedSlot !== undefined
+            ? state.toolCallDrafts[indexedSlot]
+            : undefined;
+        // 仅当该槽位尚未绑定 id 且尚未写入 arguments 时才复用；否则开启独立槽位，避免 Gemini 缺失 index 或重复 index: 0 拼接多个工具调用
+        if (
+          indexedSlot !== undefined &&
+          indexedDraft &&
+          !indexedDraft.id &&
+          !(indexedDraft.name && indexedDraft.arguments && deltaName)
+        ) {
+          slotIdx = indexedSlot;
+        } else {
+          slotIdx = state.toolCallDrafts.length;
+          state.toolCallDrafts.push({ id: '', name: '', arguments: '' });
+        }
+        state.toolCallSlotById.set(trimmedId, slotIdx);
+      }
+      if (hasExplicitIndex) {
+        state.toolCallSlotByIndex.set(rawIdx, slotIdx);
+      }
+    } else {
+      const indexedSlot = state.toolCallSlotByIndex.get(rawIdx);
+      const indexedDraft =
+        indexedSlot !== undefined
+          ? state.toolCallDrafts[indexedSlot]
+          : undefined;
+      // 防拼接守卫：arguments 已开始后又出现新的 function.name，说明上游无 id 复用同一 index 发起了下一个并行工具调用
+      if (
+        indexedDraft &&
+        indexedDraft.name.length > 0 &&
+        indexedDraft.arguments.length > 0 &&
+        deltaName.length > 0
+      ) {
+        slotIdx = state.toolCallDrafts.length;
+        state.toolCallDrafts.push({ id: '', name: '', arguments: '' });
+        state.toolCallSlotByIndex.set(rawIdx, slotIdx);
+      } else if (indexedSlot !== undefined) {
+        slotIdx = indexedSlot;
+      } else {
+        slotIdx = state.toolCallDrafts.length;
+        state.toolCallDrafts.push({ id: '', name: '', arguments: '' });
+        state.toolCallSlotByIndex.set(rawIdx, slotIdx);
+      }
     }
-    if (typeof tc.function?.name === 'string' && tc.function.name) {
-      existing.name += tc.function.name;
+
+    const draft = state.toolCallDrafts[slotIdx];
+    if (trimmedId && !draft.id) {
+      draft.id = trimmedId;
     }
-    if (typeof tc.function?.arguments === 'string' && tc.function.arguments) {
-      existing.arguments += tc.function.arguments;
+    if (deltaName) {
+      // 兼容部分网关在每片参数增量上重复携带完整 function.name
+      const isRepeatedSameName =
+        Boolean(trimmedId && draft.id === trimmedId) &&
+        draft.name === deltaName &&
+        (deltaName.length >= 3 || draft.arguments.length > 0);
+      if (!isRepeatedSameName) {
+        draft.name += deltaName;
+      }
     }
-    state.toolCallDrafts.set(idx, existing);
+    if (deltaArgs) {
+      draft.arguments += deltaArgs;
+    }
+    if (tc.extra_content !== undefined) {
+      draft.extra_content = mergeExtraContent(
+        draft.extra_content,
+        tc.extra_content
+      );
+    }
   }
 }
 
 function finalizeStreamingToolCalls(state: SseLineState): LlmToolCall[] {
-  const entries = Array.from(state.toolCallDrafts.entries()).sort(
-    (a, b) => a[0] - b[0]
-  );
   const out: LlmToolCall[] = [];
-  for (const [idx, draft] of entries) {
+  for (let idx = 0; idx < state.toolCallDrafts.length; idx += 1) {
+    const draft = state.toolCallDrafts[idx];
     const name = draft.name.trim();
     if (!name) continue;
     out.push({
@@ -444,7 +576,8 @@ function finalizeStreamingToolCalls(state: SseLineState): LlmToolCall[] {
       function: {
         name,
         arguments: draft.arguments || '{}'
-      }
+      },
+      ...(draft.extra_content ? { extra_content: draft.extra_content } : {})
     });
   }
   return out;
@@ -554,6 +687,18 @@ function consumeSingleSseLine(
           onDelta?.(cDelta, state.accumulated);
         }
       }
+    }
+
+    if (firstChoice?.delta?.extra_content !== undefined) {
+      state.extraContent = mergeExtraContent(
+        state.extraContent,
+        firstChoice.delta.extra_content
+      );
+    } else if (firstChoice?.message?.extra_content !== undefined) {
+      state.extraContent = mergeExtraContent(
+        state.extraContent,
+        firstChoice.message.extra_content
+      );
     }
 
     if (firstChoice?.delta?.tool_calls !== undefined) {
@@ -826,6 +971,7 @@ export async function sendChatCompletion(
     cleanup();
   }
 
+  const canDegradeTools = hasTools && !hasToolHistoryInMessages(messages);
   let parsed: RawOpenAIResponse | unknown;
   try {
     parsed = rawText ? JSON.parse(rawText) : {};
@@ -837,7 +983,7 @@ export async function sendChatCompletion(
           reasoningEffort: null
         });
       }
-      if (hasTools && isToolsUnsupportedStatus(response.status)) {
+      if (canDegradeTools && isToolsUnsupportedStatus(response.status)) {
         const retryRes = await sendChatCompletion(config, messages, {
           ...options,
           tools: undefined,
@@ -861,7 +1007,7 @@ export async function sendChatCompletion(
         reasoningEffort: null
       });
     }
-    if (hasTools && isToolsUnsupportedStatus(response.status)) {
+    if (canDegradeTools && isToolsUnsupportedStatus(response.status)) {
       const retryRes = await sendChatCompletion(config, messages, {
         ...options,
         tools: undefined,
@@ -894,6 +1040,10 @@ export async function sendChatCompletion(
     typeof firstChoice?.finish_reason === 'string'
       ? firstChoice.finish_reason
       : undefined;
+  const extraContent = mergeExtraContent(
+    undefined,
+    firstChoice?.message?.extra_content
+  );
 
   return {
     content: split.content,
@@ -902,7 +1052,8 @@ export async function sendChatCompletion(
     hasChoices,
     usage: parseUsageFromRaw(openAiBody.usage),
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
-    ...(finishReason ? { finishReason } : {})
+    ...(finishReason ? { finishReason } : {}),
+    ...(extraContent ? { extraContent } : {})
   };
 }
 
@@ -937,10 +1088,13 @@ export async function sendChatCompletionStream(
     resolvedModel: trimmedModel,
     hasChoices: false,
     done: false,
-    toolCallDrafts: new Map<number, StreamingToolCallDraft>()
+    toolCallDrafts: [],
+    toolCallSlotById: new Map<string, number>(),
+    toolCallSlotByIndex: new Map<number, number>()
   };
 
   const hasTools = Array.isArray(options.tools) && options.tools.length > 0;
+  const canDegradeTools = hasTools && !hasToolHistoryInMessages(messages);
   const effectiveReasoningEffort = getApiReasoningEffort(options.reasoningEffort);
   const endpoint = getApiEndpoint('/api/chat');
   try {
@@ -982,7 +1136,7 @@ export async function sendChatCompletionStream(
           reasoningEffort: null
         });
       }
-      if (hasTools && isToolsUnsupportedStatus(response.status)) {
+      if (canDegradeTools && isToolsUnsupportedStatus(response.status)) {
         cleanup();
         const retryRes = await sendChatCompletionStream(config, messages, {
           ...options,
@@ -1033,7 +1187,8 @@ export async function sendChatCompletionStream(
           hasChoices: state.hasChoices,
           usage: state.usage,
           ...(streamedTools.length > 0 ? { toolCalls: streamedTools } : {}),
-          ...(state.finishReason ? { finishReason: state.finishReason } : {})
+          ...(state.finishReason ? { finishReason: state.finishReason } : {}),
+          ...(state.extraContent ? { extraContent: state.extraContent } : {})
         };
       }
 
@@ -1069,6 +1224,10 @@ export async function sendChatCompletionStream(
         typeof firstChoice?.finish_reason === 'string'
           ? firstChoice.finish_reason
           : undefined;
+      const extraContent = mergeExtraContent(
+        undefined,
+        firstChoice?.message?.extra_content
+      );
 
       if (split.reasoning.length > 0) {
         options.onReasoningDelta?.(split.reasoning, split.reasoning);
@@ -1084,7 +1243,8 @@ export async function sendChatCompletionStream(
         hasChoices,
         usage: parseUsageFromRaw(openAiBody.usage),
         ...(toolCalls.length > 0 ? { toolCalls } : {}),
-        ...(finishReason ? { finishReason } : {})
+        ...(finishReason ? { finishReason } : {}),
+        ...(extraContent ? { extraContent } : {})
       };
     }
 
@@ -1154,7 +1314,8 @@ export async function sendChatCompletionStream(
       hasChoices: state.hasChoices,
       usage: state.usage,
       ...(finalToolCalls.length > 0 ? { toolCalls: finalToolCalls } : {}),
-      ...(state.finishReason ? { finishReason: state.finishReason } : {})
+      ...(state.finishReason ? { finishReason: state.finishReason } : {}),
+      ...(state.extraContent ? { extraContent: state.extraContent } : {})
     };
   } catch (error) {
     if (error instanceof LlmServiceError) {

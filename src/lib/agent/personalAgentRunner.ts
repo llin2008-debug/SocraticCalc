@@ -42,7 +42,10 @@ import {
   buildUserMessageContentWithAttachments,
   type PendingAgentAttachment
 } from './attachmentParser';
-import { preparePersonalAgentContext } from './personalAgentContext';
+import {
+  preparePersonalAgentContext,
+  sanitizeAgentOutboundHistory
+} from './personalAgentContext';
 import {
   executePersonalAgentTool,
   PERSONAL_AGENT_TOOLS,
@@ -76,6 +79,25 @@ export interface RunPersonalAgentTurnResult {
 }
 
 const MAX_PERSONAL_AGENT_STEPS = 6;
+
+function ensureHistorySafeBeforeUserTurn(
+  history: ReadonlyArray<ChatMessage>
+): ChatMessage[] {
+  const sanitized = sanitizeAgentOutboundHistory(history);
+  if (
+    sanitized.length > 0 &&
+    sanitized[sanitized.length - 1].role === 'user'
+  ) {
+    return [
+      ...sanitized,
+      {
+        role: 'assistant',
+        content: '（上一轮请求因网络或接口异常未完成，请按用户最新指令继续处理。）'
+      }
+    ];
+  }
+  return sanitized;
+}
 
 export async function runPersonalAgentTurn(
   params: RunPersonalAgentTurnParams
@@ -122,10 +144,12 @@ export async function runPersonalAgentTurn(
       highPressureMode: coachOptions?.highPressureMode
     });
 
-    const coachHistory: ChatMessage[] = history.slice(-14).map((m) => ({
-      role: m.role,
-      content: m.text
-    }));
+    const coachHistory = ensureHistorySafeBeforeUserTurn(
+      history.slice(-14).map((m) => ({
+        role: m.role,
+        content: m.text
+      }))
+    );
     const userContent = buildUserMessageContentWithAttachments(
       userInput,
       params.attachments
@@ -168,7 +192,12 @@ export async function runPersonalAgentTurn(
 
       coachMessages = [
         ...coachMessages,
-        { role: 'assistant', content: res.content || null, tool_calls: toolCalls }
+        {
+          role: 'assistant',
+          content: res.content || null,
+          tool_calls: toolCalls,
+          ...(res.extraContent ? { extra_content: res.extraContent } : {})
+        }
       ];
 
       for (const tc of toolCalls) {
@@ -287,7 +316,7 @@ export async function runPersonalAgentTurn(
 
   let messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt },
-    ...prepared.apiHistory,
+    ...ensureHistorySafeBeforeUserTurn(prepared.apiHistory),
     { role: 'user', content: userContent }
   ];
 
@@ -337,7 +366,8 @@ export async function runPersonalAgentTurn(
       {
         role: 'assistant',
         content: res.content || null,
-        tool_calls: toolCalls
+        tool_calls: toolCalls,
+        ...(res.extraContent ? { extra_content: res.extraContent } : {})
       }
     ];
 

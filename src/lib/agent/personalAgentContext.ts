@@ -95,6 +95,50 @@ function getMsgDateKey(iso: string): string {
   return '';
 }
 
+const PURE_ERROR_ASSISTANT_REGEX =
+  /^(?:执行受阻：[\s\S]*|执行失败，请稍后重试。|已停止本次处理。)$/;
+
+function isPureFailureAssistantText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  return PURE_ERROR_ASSISTANT_REGEX.test(trimmed);
+}
+
+/**
+ * 清洗发往上游模型的纯文本历史消息（绝不改动本地持久化与 UI 展示）：
+ * - 过滤空白消息与纯「执行受阻/失败」占位回复，防止历史报错污染上下文
+ * - 合并相邻同角色消息，避免重试/同步合并产生的连续同角色消息触发严格网关 400
+ */
+export function sanitizeAgentOutboundHistory(
+  rawHistory: ReadonlyArray<ChatMessage>
+): ChatMessage[] {
+  const cleaned: ChatMessage[] = [];
+  for (const msg of rawHistory) {
+    if (typeof msg.content !== 'string') {
+      cleaned.push(msg);
+      continue;
+    }
+    const trimmed = msg.content.trim();
+    if (!trimmed) continue;
+    if (msg.role === 'assistant' && isPureFailureAssistantText(trimmed)) {
+      continue;
+    }
+    const prev = cleaned[cleaned.length - 1];
+    if (
+      prev &&
+      prev.role === msg.role &&
+      typeof prev.content === 'string' &&
+      !prev.tool_calls &&
+      !msg.tool_calls
+    ) {
+      prev.content = `${prev.content}\n\n${trimmed}`;
+    } else {
+      cleaned.push({ ...msg, content: trimmed });
+    }
+  }
+  return cleaned;
+}
+
 /**
  * 构造发送给模型的瘦身历史上下文与增量滚动摘要（无损保留全部 UI 展示记录）
  */
@@ -148,7 +192,7 @@ export function preparePersonalAgentContext(params: {
     Math.max(nextSummarizedCount, total - PERSONAL_AGENT_WINDOW_SIZE)
   );
 
-  const apiHistory: ChatMessage[] = windowSlice.map((m) => {
+  const rawApiHistory: ChatMessage[] = windowSlice.map((m) => {
     if (m.role === 'user') {
       const attTag =
         m.attachments && m.attachments.length > 0
@@ -156,10 +200,15 @@ export function preparePersonalAgentContext(params: {
           : '';
       return { role: 'user', content: `${attTag}${m.text}` };
     }
+    if (isPureFailureAssistantText(m.text)) {
+      return { role: 'assistant', content: '' };
+    }
     const digest = buildCompactToolDigest(m.toolEvents);
     const body = digest ? `${digest}\n${m.text}` : m.text;
     return { role: 'assistant', content: body };
   });
+
+  const apiHistory = sanitizeAgentOutboundHistory(rawApiHistory);
 
   return {
     apiHistory,

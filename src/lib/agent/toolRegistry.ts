@@ -241,8 +241,9 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
             description: '已启用的 widget 插件 ID（如 builtin-widget-function-plot）'
           },
           props: {
-            type: 'object',
-            description: '可选初始参数对象（JSON UTF-8 ≤ 2 KB）'
+            type: 'string',
+            description:
+              '可选初始参数 JSON 对象字符串（UTF-8 ≤ 2 KB，如 "{\"expr\":\"sin(x)\"}"）'
           },
           title: {
             type: 'string',
@@ -311,14 +312,28 @@ export const AGENT_TOOL_DEFINITIONS: ReadonlyArray<LlmToolDefinition> = [
           expected: { type: 'string', description: 'derivative 期望导数 f\'(x)' },
           integrand: { type: 'string', description: '被积函数' },
           antiderivative: { type: 'string', description: '原函数（自动兼容 + C）' },
-          lower: { type: ['number', 'string'], description: '定积分下限（如 0 或 "pi/6"）' },
-          upper: { type: ['number', 'string'], description: '定积分上限（如 1 或 "pi"）' },
-          expectedValue: { type: ['number', 'string'], description: '定积分期望值（如 0.5 或 "pi/4"）' },
+          lower: {
+            type: 'string',
+            description: '定积分下限（数值或表达式字符串，如 "0"、"pi/6"）'
+          },
+          upper: {
+            type: 'string',
+            description: '定积分上限（数值或表达式字符串，如 "1"、"pi"）'
+          },
+          expectedValue: {
+            type: 'string',
+            description: '定积分或行列式期望值（如 "0.5"、"pi/4"、"-2"）'
+          },
           lhs: { type: 'string', description: '方程左侧表达式' },
           rhs: { type: 'string', description: '方程右侧表达式（默认 "0"）' },
-          root: { type: ['number', 'string'], description: '方程候选根（如 1.414 或 "sqrt(2)"）' },
+          root: {
+            type: 'string',
+            description: '方程候选根（如 "1.414"、"sqrt(2)"）'
+          },
           matrix: {
-            description: 'matrix_det 模式的 2×2 或 3×3 方阵（二维数组如 [[1,2],[3,4]] 或 LaTeX 矩阵）'
+            type: 'string',
+            description:
+              'matrix_det 模式的 2×2 或 3×3 方阵（JSON 二维数组字符串如 "[[1,2],[3,4]]"、分号格式或 LaTeX 矩阵）'
           },
           domain: {
             type: 'array',
@@ -891,44 +906,62 @@ export async function executeAgentToolCall(
 
       let safeProps: Record<string, unknown> | undefined;
       if (args.props !== undefined) {
-        if (
-          !args.props ||
-          typeof args.props !== 'object' ||
-          Array.isArray(args.props)
-        ) {
-          return finish(
-            { ok: false, error: 'props 必须是 JSON 对象。' },
-            { status: 'error', summary: '组件参数 props 必须是对象。' }
-          );
-        }
-        if (containsForbiddenKeysOrDeepNesting(args.props)) {
-          return finish(
-            {
-              ok: false,
-              error: '安全校验拦截：props 包含保留键或嵌套层级过深。'
-            },
-            {
-              status: 'error',
-              summary: '组件参数 props 未通过原型污染安全检查。'
+        let parsedProps: unknown = args.props;
+        if (typeof parsedProps === 'string') {
+          const trimmedProps = parsedProps.trim();
+          if (trimmedProps) {
+            try {
+              parsedProps = JSON.parse(trimmedProps);
+            } catch {
+              return finish(
+                { ok: false, error: 'props JSON 字符串解析失败，必须是合法 JSON 对象。' },
+                { status: 'error', summary: '组件参数 props JSON 解析失败。' }
+              );
             }
-          );
+          } else {
+            parsedProps = undefined;
+          }
         }
-        const propsBytes = new TextEncoder().encode(
-          JSON.stringify(args.props)
-        ).byteLength;
-        if (propsBytes > MAX_WIDGET_DEFAULT_PROPS_BYTES) {
-          return finish(
-            {
-              ok: false,
-              error: `props 体积超出上限（${propsBytes} > ${MAX_WIDGET_DEFAULT_PROPS_BYTES} 字节）。`
-            },
-            {
-              status: 'error',
-              summary: `组件参数 props 超出 2 KB 上限（${propsBytes} 字节）。`
-            }
-          );
+        if (parsedProps !== undefined) {
+          if (
+            !parsedProps ||
+            typeof parsedProps !== 'object' ||
+            Array.isArray(parsedProps)
+          ) {
+            return finish(
+              { ok: false, error: 'props 必须是 JSON 对象。' },
+              { status: 'error', summary: '组件参数 props 必须是对象。' }
+            );
+          }
+          if (containsForbiddenKeysOrDeepNesting(parsedProps)) {
+            return finish(
+              {
+                ok: false,
+                error: '安全校验拦截：props 包含保留键或嵌套层级过深。'
+              },
+              {
+                status: 'error',
+                summary: '组件参数 props 未通过原型污染安全检查。'
+              }
+            );
+          }
+          const propsBytes = new TextEncoder().encode(
+            JSON.stringify(parsedProps)
+          ).byteLength;
+          if (propsBytes > MAX_WIDGET_DEFAULT_PROPS_BYTES) {
+            return finish(
+              {
+                ok: false,
+                error: `props 体积超出上限（${propsBytes} > ${MAX_WIDGET_DEFAULT_PROPS_BYTES} 字节）。`
+              },
+              {
+                status: 'error',
+                summary: `组件参数 props 超出 2 KB 上限（${propsBytes} 字节）。`
+              }
+            );
+          }
+          safeProps = parsedProps as Record<string, unknown>;
         }
-        safeProps = args.props as Record<string, unknown>;
       }
 
       const title =
