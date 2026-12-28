@@ -41,6 +41,13 @@ import {
 } from '../../lib/prompts/socratic';
 import { runAgentTurn } from '../../lib/agent/agentRunner';
 import {
+  loadTutorGuidanceMode,
+  saveTutorGuidanceMode,
+  TUTOR_GUIDANCE_MODE_EVENT,
+  TUTOR_GUIDANCE_MODE_OPTIONS,
+  type TutorGuidanceMode
+} from '../../lib/prompts/tutorModeStorage';
+import {
   clearCompactionCache,
   compactConversationHistory
 } from '../../lib/agent/contextCompactor';
@@ -852,6 +859,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const isVisibleRef = useRef(isVisible);
   isVisibleRef.current = isVisible;
   const prevVisibleRef = useRef(isVisible);
+  const [tutorMode, setTutorMode] = useState<TutorGuidanceMode>(() =>
+    loadTutorGuidanceMode()
+  );
+
+  useEffect(() => {
+    const onTutorModeSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<TutorGuidanceMode>).detail;
+      if (detail) {
+        setTutorMode(detail);
+      } else {
+        setTutorMode(loadTutorGuidanceMode());
+      }
+    };
+    window.addEventListener(TUTOR_GUIDANCE_MODE_EVENT, onTutorModeSync);
+    return () =>
+      window.removeEventListener(TUTOR_GUIDANCE_MODE_EVENT, onTutorModeSync);
+  }, []);
+
+  const handleChangeTutorMode = useCallback(
+    (nextMode: TutorGuidanceMode) => {
+      setTutorMode(nextMode);
+      saveTutorGuidanceMode(nextMode);
+      onStorageMutated?.();
+    },
+    [onStorageMutated]
+  );
   const [examContext, setExamContext] = useState<{
     examSet: ExamSet;
     questions: QuestionItem[];
@@ -1795,6 +1828,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             ragHints,
             memoryInjectionEnabled,
             flashcardEnabled,
+            tutorMode,
             signal: controller.signal,
             onDelta: handleStreamDelta,
             onReasoningDelta: handleReasoningDelta,
@@ -3220,6 +3254,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           ragHints: [],
           memoryInjectionEnabled,
           flashcardEnabled,
+          tutorMode,
           signal: controller.signal,
           onDelta: (_d, accumulated) => {
             if (controller.signal.aborted) return;
@@ -4233,6 +4268,39 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 <span className="whitespace-nowrap">导出</span>
               </button>
 
+              {/* 解题辅导模式三档显式切换（温和引导 / 直接详解 / 严格防剧透） */}
+              {activeSession.sessionKind !== 'creator' && (
+                <div
+                  role="radiogroup"
+                  aria-label="解题辅导模式"
+                  data-tutor-mode-switch="true"
+                  className="inline-flex shrink-0 items-center rounded-lg border border-ink/10 bg-surface/75 p-0.5 text-[11px]"
+                >
+                  {TUTOR_GUIDANCE_MODE_OPTIONS.map((opt) => {
+                    const active = tutorMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        data-tutor-mode-option={opt.id}
+                        title={opt.description}
+                        onClick={() => handleChangeTutorMode(opt.id)}
+                        className={`rounded-md px-2 py-0.5 font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-canvas text-accent shadow-xs ring-1 ring-ink/[0.06]'
+                            : 'text-muted hover:text-ink'
+                        }`}
+                      >
+                        <span className="hidden sm:inline">{opt.label}</span>
+                        <span className="sm:hidden">{opt.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* Gem 导师下拉选择器 */}
               <div ref={gemMenuRef} className="relative">
                 <button
@@ -4811,7 +4879,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         onContinueInterruptedMessage={(m) =>
                           void handleContinueInterruptedMessage(m)
                         }
-                        onUnlockFullSolution={handleUnlockFullSolution}
+                        onUnlockFullSolution={
+                          tutorMode === 'direct'
+                            ? undefined
+                            : handleUnlockFullSolution
+                        }
                         onStartEditUserMessage={handleStartEditUserMessage}
                         onChangeEditingDraft={setEditingDraft}
                         onCancelEditUserMessage={handleCancelEditUserMessage}
@@ -5100,32 +5172,37 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
           )}
 
-          {/* 按需浮现的轻量解题动作条（去彩色边框块，改用极轻纯底胶囊） */}
+          {/* 按需浮现的轻量解题动作条（直接详解模式下自动隐藏防剧透逃生按钮，仅保留变式检测） */}
           {activeSession.messages.length > 0 &&
-            activeSession.sessionKind !== 'creator' && (
+            activeSession.sessionKind !== 'creator' &&
+            (tutorMode !== 'direct' || hasAssistantReply) && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={escapeButtonsDisabled}
-                  onClick={() => handleQuickAction('STRONG_HINT')}
-                  title="获取当前步骤方法名与起手变形（不剧透答案）"
-                  className="inline-flex items-center gap-1 rounded-full bg-surface/85 px-2.5 py-1 text-xs font-medium text-ink/80 transition-colors hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-600/85 dark:text-amber-400" />
-                  <span>给个强提示</span>
-                </button>
+                {tutorMode !== 'direct' && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={escapeButtonsDisabled}
+                      onClick={() => handleQuickAction('STRONG_HINT')}
+                      title="获取当前步骤方法名与起手变形（不剧透答案）"
+                      className="inline-flex items-center gap-1 rounded-full bg-surface/85 px-2.5 py-1 text-xs font-medium text-ink/80 transition-colors hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-600/85 dark:text-amber-400" />
+                      <span>给个强提示</span>
+                    </button>
 
-                <button
-                  type="button"
-                  disabled={escapeButtonsDisabled}
-                  onClick={() => handleQuickAction('SHOW_STEP')}
-                  title="仅演示当前卡住的这一步，随后把下一步交给你"
-                  className="inline-flex items-center gap-1 rounded-full bg-surface/85 px-2.5 py-1 text-xs font-medium text-ink/80 transition-colors hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  <StepForward className="h-3.5 w-3.5 shrink-0 text-muted" />
-                  <span>看当前步解析</span>
-                </button>
+                    <button
+                      type="button"
+                      disabled={escapeButtonsDisabled}
+                      onClick={() => handleQuickAction('SHOW_STEP')}
+                      title="仅演示当前卡住的这一步，随后把下一步交给你"
+                      className="inline-flex items-center gap-1 rounded-full bg-surface/85 px-2.5 py-1 text-xs font-medium text-ink/80 transition-colors hover:bg-accent-soft hover:text-accent disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <StepForward className="h-3.5 w-3.5 shrink-0 text-muted" />
+                      <span>看当前步解析</span>
+                    </button>
+                  </>
+                )}
 
                 {hasAssistantReply && (
                   <button

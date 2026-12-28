@@ -37,6 +37,7 @@ import {
   saveCoachJournal
 } from '../coach/coachRepo';
 import { buildPersonalAgentSystemPrompt } from '../prompts/personalAgent';
+import { mergeMultiStepContentParts } from './agentRunner';
 import {
   buildUserMessageContentWithAttachments,
   getAttachmentKindLabel,
@@ -682,6 +683,7 @@ export async function runPersonalAgentTurn(
     ];
 
     const allEvents: PersonalAgentToolEvent[] = [];
+    const coachContentParts: string[] = [];
     let finalContent = '';
 
     for (let step = 1; step <= MAX_PERSONAL_AGENT_STEPS; step += 1) {
@@ -693,14 +695,20 @@ export async function runPersonalAgentTurn(
           signal,
           tools: [...PERSONAL_AGENT_TOOLS],
           toolChoice: 'auto',
-          onDelta: (_d, accumulated) => onDelta?.(accumulated)
+          onDelta: (_d, accumulated) =>
+            onDelta?.(mergeMultiStepContentParts(coachContentParts, accumulated))
         }
       );
 
       const toolCalls = res.toolCalls ?? [];
       if (toolCalls.length === 0 || res.toolsDegraded) {
-        finalContent = res.content;
+        finalContent = mergeMultiStepContentParts(coachContentParts, res.content);
         break;
+      }
+
+      if (res.content.trim()) {
+        coachContentParts.push(res.content.trim());
+        onDelta?.(mergeMultiStepContentParts(coachContentParts));
       }
 
       coachMessages = [
@@ -709,13 +717,29 @@ export async function runPersonalAgentTurn(
       ];
 
       for (const tc of toolCalls) {
+        const pendingId = `pending_${tc.id}`;
+        allEvents.push({
+          id: pendingId,
+          toolName: tc.function.name,
+          level: 'L2',
+          label: `正在执行 ${tc.function.name}…`,
+          status: 'running',
+          summary: '执行中…'
+        });
+        onEventsUpdate?.([...allEvents]);
+
         const exec = await executePersonalAgentTool(
           tc.function.name,
           tc.function.arguments,
           bridge,
           { fullAutoMode }
         );
-        allEvents.push(exec.event);
+        const idx = allEvents.findIndex((e) => e.id === pendingId);
+        if (idx !== -1) {
+          allEvents[idx] = exec.event;
+        } else {
+          allEvents.push(exec.event);
+        }
         onEventsUpdate?.([...allEvents]);
         coachMessages = [
           ...coachMessages,
@@ -735,12 +759,14 @@ export async function runPersonalAgentTurn(
           {
             temperature: 0.3,
             signal,
-            onDelta: (_d, accumulated) => onDelta?.(accumulated)
+            onDelta: (_d, accumulated) =>
+              onDelta?.(mergeMultiStepContentParts(coachContentParts, accumulated))
           }
         );
-        finalContent = closing.content;
-      } else {
-        onDelta?.('');
+        finalContent = mergeMultiStepContentParts(
+          coachContentParts,
+          closing.content
+        );
       }
     }
 
@@ -815,6 +841,7 @@ export async function runPersonalAgentTurn(
   ];
 
   const allEvents: PersonalAgentToolEvent[] = [];
+  const contentParts: string[] = [];
   let finalContent = '';
 
   for (let step = 1; step <= MAX_PERSONAL_AGENT_STEPS; step += 1) {
@@ -826,7 +853,7 @@ export async function runPersonalAgentTurn(
         tools: [...PERSONAL_AGENT_TOOLS],
         toolChoice: 'auto',
         onDelta: (_d, accumulated) => {
-          onDelta?.(accumulated);
+          onDelta?.(mergeMultiStepContentParts(contentParts, accumulated));
         }
       });
     } catch (err) {
@@ -845,8 +872,13 @@ export async function runPersonalAgentTurn(
 
     const toolCalls = res.toolCalls ?? [];
     if (toolCalls.length === 0 || res.toolsDegraded) {
-      finalContent = res.content;
+      finalContent = mergeMultiStepContentParts(contentParts, res.content);
       break;
+    }
+
+    if (res.content.trim()) {
+      contentParts.push(res.content.trim());
+      onDelta?.(mergeMultiStepContentParts(contentParts));
     }
 
     messages = [
@@ -908,12 +940,11 @@ export async function runPersonalAgentTurn(
         {
           temperature: 0.4,
           signal,
-          onDelta: (_d, accumulated) => onDelta?.(accumulated)
+          onDelta: (_d, accumulated) =>
+            onDelta?.(mergeMultiStepContentParts(contentParts, accumulated))
         }
       );
-      finalContent = closing.content;
-    } else {
-      onDelta?.('');
+      finalContent = mergeMultiStepContentParts(contentParts, closing.content);
     }
   }
 

@@ -1,15 +1,19 @@
 /**
  * PersonalAgent 气泡内工具调用事件卡片列表（含 L3 待确认内联卡片与 L2 撤销按钮）
+ * - 常规工具事件默认折叠为单行轻量胶囊（执行中仅在胶囊内展示当前进度，避免一长串刷屏）
+ * - L3 待确认操作卡片始终外露在折叠区外，确保不会漏点确认
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
   Loader2,
-  Undo2
+  Undo2,
+  Wrench
 } from 'lucide-react';
 import type { PersonalAgentHostBridge } from '../../lib/agent/personalAgentTools';
 import type { PersonalAgentToolEvent } from '../../types/personalAgent';
@@ -32,10 +36,142 @@ export const AgentToolEventsList: React.FC<AgentToolEventsListProps> = ({
   onConfirmEvent,
   onDismissConfirm,
   onUndoEvent
-}) => (
-  <div className="mb-2 space-y-1.5">
-    {events.map((ev) => {
-      if (ev.status === 'awaiting_confirm' && ev.confirm && msgId) {
+}) => {
+  const [expanded, setExpanded] = useState(false);
+
+  if (!events || events.length === 0) return null;
+
+  const awaitingConfirmEvents = events.filter(
+    (ev) => ev.status === 'awaiting_confirm' && Boolean(ev.confirm) && Boolean(msgId)
+  );
+  const regularEvents = events.filter(
+    (ev) => !(ev.status === 'awaiting_confirm' && Boolean(ev.confirm) && Boolean(msgId))
+  );
+
+  const runningEvent = regularEvents.find((ev) => ev.status === 'running');
+  const errorCount = regularEvents.filter((ev) => ev.status === 'error').length;
+  const doneCount = regularEvents.filter(
+    (ev) => ev.status === 'done' || ev.status === 'confirmed'
+  ).length;
+  const undoableCount = msgId
+    ? regularEvents.filter((ev) => Boolean(ev.undo) && ev.status === 'done').length
+    : 0;
+
+  return (
+    <div className="mb-2 space-y-1.5">
+      {regularEvents.length > 0 && (
+        <div data-agent-tool-group="true">
+          <button
+            type="button"
+            data-agent-tool-group-toggle="true"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-ink/12 bg-surface/75 px-2.5 py-1 text-[11px] font-medium text-ink/85 transition-colors hover:border-accent/35 hover:bg-surface"
+          >
+            {runningEvent ? (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-accent" />
+            ) : errorCount > 0 ? (
+              <AlertTriangle className="h-3 w-3 shrink-0 text-rose-500" />
+            ) : (
+              <Wrench className="h-3 w-3 shrink-0 text-accent" />
+            )}
+            <span className="truncate">
+              {runningEvent
+                ? `${runningEvent.label}（${doneCount}/${regularEvents.length}）`
+                : regularEvents.length === 1
+                  ? `已调用 1 项工具 · ${regularEvents[0].label}`
+                  : `已调用 ${regularEvents.length} 项工具（成功 ${doneCount}/${regularEvents.length}）`}
+            </span>
+            {errorCount > 0 && (
+              <span className="shrink-0 rounded-md bg-rose-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:text-rose-300">
+                {errorCount} 异常
+              </span>
+            )}
+            {undoableCount > 0 && !expanded && (
+              <span className="shrink-0 text-[10px] text-muted">可撤销</span>
+            )}
+            <ChevronDown
+              className={`h-3 w-3 shrink-0 text-muted transition-transform duration-200 ${
+                expanded ? 'rotate-180' : 'rotate-0'
+              }`}
+            />
+          </button>
+
+          {expanded && (
+            <div className="mt-1.5 space-y-1.5 rounded-xl border border-ink/10 bg-surface/50 p-2">
+              {regularEvents.map((ev) => (
+                <div
+                  key={ev.id}
+                  data-agent-tool-event={ev.toolName}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-canvas/80 px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 text-ink/85">
+                    {ev.status === 'running' ? (
+                      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-accent" />
+                    ) : ev.status === 'error' ? (
+                      <AlertTriangle className="h-3 w-3 shrink-0 text-rose-500" />
+                    ) : (
+                      <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--success)]" />
+                    )}
+                    <span className="truncate font-medium">{ev.label}</span>
+                    {ev.autoExecuted && (
+                      <span
+                        data-agent-auto-executed-badge="true"
+                        className="shrink-0 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300"
+                      >
+                        已自动执行
+                      </span>
+                    )}
+                    <span className="truncate text-muted">· {ev.summary}</span>
+                  </span>
+
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {ev.navigateTo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (ev.navigateTo?.sessionId) {
+                            bridge.onSelectSession(ev.navigateTo.sessionId);
+                          } else if (ev.navigateTo?.tab) {
+                            bridge.onNavigateTab(ev.navigateTo.tab);
+                          }
+                        }}
+                        className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-accent-soft"
+                      >
+                        <span>{ev.navigateTo.label}</span>
+                        <ArrowRight className="h-2.5 w-2.5" />
+                      </button>
+                    )}
+                    {ev.undo && ev.status === 'done' && msgId && (
+                      <button
+                        type="button"
+                        data-agent-undo-btn="true"
+                        onClick={() => onUndoEvent(msgId, ev)}
+                        className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+                      >
+                        <Undo2 className="h-2.5 w-2.5" />
+                        <span>撤销</span>
+                      </button>
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {awaitingConfirmEvents.map((ev) => {
+        if (!ev.confirm || !msgId) return null;
+        const isPositiveAction =
+          ev.confirm.kind === 'trigger_study_guide' ||
+          ev.confirm.kind === 'rollover_coach_week';
+        const acceptLabel =
+          ev.confirm.kind === 'trigger_study_guide'
+            ? '确认跳转生成'
+            : ev.confirm.kind === 'rollover_coach_week'
+              ? '确认封存并滚周'
+              : '确认删除';
         return (
           <div
             key={ev.id}
@@ -108,17 +244,13 @@ export const AgentToolEventsList: React.FC<AgentToolEventsListProps> = ({
                     disabled={busyPendingAction}
                     onClick={() => onConfirmEvent(msgId, ev)}
                     className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-white shadow-sm transition-colors disabled:opacity-50 ${
-                      ev.confirm.kind === 'trigger_study_guide'
+                      isPositiveAction
                         ? 'sc-btn-primary'
                         : 'bg-rose-600 hover:bg-rose-700'
                     }`}
                   >
                     <Check className="h-3 w-3" />
-                    <span>
-                      {ev.confirm.kind === 'trigger_study_guide'
-                        ? '确认跳转生成'
-                        : '确认删除'}
-                    </span>
+                    <span>{acceptLabel}</span>
                   </button>
                   <button
                     type="button"
@@ -134,65 +266,7 @@ export const AgentToolEventsList: React.FC<AgentToolEventsListProps> = ({
             </div>
           </div>
         );
-      }
-
-      return (
-        <div
-          key={ev.id}
-          data-agent-tool-event={ev.toolName}
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface/65 px-2.5 py-1.5 text-[11px]"
-        >
-          <span className="flex min-w-0 items-center gap-1.5 text-ink/85">
-            {ev.status === 'running' ? (
-              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-accent" />
-            ) : ev.status === 'error' ? (
-              <AlertTriangle className="h-3 w-3 shrink-0 text-rose-500" />
-            ) : (
-              <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--success)]" />
-            )}
-            <span className="truncate font-medium">{ev.label}</span>
-            {ev.autoExecuted && (
-              <span
-                data-agent-auto-executed-badge="true"
-                className="shrink-0 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300"
-              >
-                已自动执行
-              </span>
-            )}
-            <span className="truncate text-muted">· {ev.summary}</span>
-          </span>
-
-          <span className="flex shrink-0 items-center gap-1.5">
-            {ev.navigateTo && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (ev.navigateTo?.sessionId) {
-                    bridge.onSelectSession(ev.navigateTo.sessionId);
-                  } else if (ev.navigateTo?.tab) {
-                    bridge.onNavigateTab(ev.navigateTo.tab);
-                  }
-                }}
-                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-accent-soft"
-              >
-                <span>{ev.navigateTo.label}</span>
-                <ArrowRight className="h-2.5 w-2.5" />
-              </button>
-            )}
-            {ev.undo && ev.status === 'done' && msgId && (
-              <button
-                type="button"
-                data-agent-undo-btn="true"
-                onClick={() => onUndoEvent(msgId, ev)}
-                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-medium text-muted transition-colors hover:bg-canvas hover:text-ink"
-              >
-                <Undo2 className="h-2.5 w-2.5" />
-                <span>撤销</span>
-              </button>
-            )}
-          </span>
-        </div>
-      );
-    })}
-  </div>
-);
+      })}
+    </div>
+  );
+};

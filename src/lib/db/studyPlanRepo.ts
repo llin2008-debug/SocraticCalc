@@ -108,6 +108,10 @@ function sanitizeAgentMetaObject(raw: unknown): PersonalAgentThreadMeta {
       Number.isFinite(obj.summarizedCount)
         ? Math.max(0, Math.floor(obj.summarizedCount))
         : 0,
+    clearedAt:
+      typeof obj.clearedAt === 'string' && obj.clearedAt.trim()
+        ? obj.clearedAt.trim()
+        : undefined,
     updatedAt:
       typeof obj.updatedAt === 'string'
         ? obj.updatedAt
@@ -471,30 +475,44 @@ export async function savePersonalAgentThread(
   } satisfies ThreadFallbackEnvelope);
 
   const ready = await ensureDexieReady();
-  if (!ready.ok || ready.fallbackToLocalStorage) {
-    return;
+  if (ready.ok && !ready.fallbackToLocalStorage) {
+    try {
+      await db.pluginData.put({
+        pluginId: PERSONAL_AGENT_PLUGIN_ID,
+        key: PERSONAL_AGENT_THREAD_KEY,
+        value: trimmed,
+        updatedAt: nowIso
+      });
+    } catch {
+      // IndexedDB 异常时依赖 localStorage 镜像继续持久化
+    }
   }
   try {
-    await db.pluginData.put({
-      pluginId: PERSONAL_AGENT_PLUGIN_ID,
-      key: PERSONAL_AGENT_THREAD_KEY,
-      value: trimmed,
-      updatedAt: nowIso
-    });
+    const { enqueueSyncDirty } = await import('../sync/syncStorage');
+    await enqueueSyncDirty([
+      {
+        domain: 'coach_thread',
+        recordId: 'general_thread',
+        deleted: false,
+        updatedAt: nowIso
+      }
+    ]);
   } catch {
-    // IndexedDB 异常时依赖 localStorage 镜像继续持久化
+    // 忽略同步脏队列异常，不阻塞本地对话落盘
   }
 }
 
 export async function clearPersonalAgentThread(): Promise<void> {
-  await savePersonalAgentThread([]);
+  const clearedAt = new Date().toISOString();
   const prevMeta = await loadPersonalAgentMeta();
   await savePersonalAgentMeta({
     ...prevMeta,
     unreadBriefing: false,
     contextSummary: '',
-    summarizedCount: 0
+    summarizedCount: 0,
+    clearedAt
   });
+  await savePersonalAgentThread([]);
 }
 
 function createEmptyAgentMeta(): PersonalAgentThreadMeta {
@@ -556,6 +574,19 @@ export async function savePersonalAgentMeta(
     } catch {
       // 忽略异常，已有 localStorage 镜像保底
     }
+  }
+  try {
+    const { enqueueSyncDirty } = await import('../sync/syncStorage');
+    await enqueueSyncDirty([
+      {
+        domain: 'coach_thread',
+        recordId: 'general_meta',
+        deleted: false,
+        updatedAt: next.updatedAt
+      }
+    ]);
+  } catch {
+    // 忽略同步脏队列异常
   }
   return next;
 }

@@ -24,6 +24,7 @@ import {
   buildSocraticSystemPrompt,
   type ActiveGemPromptConfig
 } from '../prompts/socratic';
+import type { TutorGuidanceMode } from '../prompts/tutorModeStorage';
 import { getQuotaLimits } from '../search/searchConfigStorage';
 import {
   compactConversationHistory,
@@ -48,6 +49,7 @@ export interface RunAgentTurnParams {
   ragHints: string[];
   memoryInjectionEnabled: boolean;
   flashcardEnabled: boolean;
+  tutorMode?: TutorGuidanceMode;
   signal: AbortSignal;
   onDelta?: (delta: string, accumulated: string) => void;
   onReasoningDelta?: (delta: string, accumulated: string) => void;
@@ -63,6 +65,33 @@ export interface RunAgentTurnParams {
  * - 达步数上限（轻量 8 / 标准 15）仍返回 tool_calls 时，剥离 tools 做一次收尾流式总结
  * - 400 / 422 / 501 不支持 tools 时由 llm.ts 自动精准降级并标记 toolsDegraded
  */
+/**
+ * 合并多步 Tool-Calling 产生的分段正文，避免工具调用打断后吞掉前序输出
+ * - 自动过滤空段；若后续步重复输出了完全相同的末尾段则去重
+ */
+export function mergeMultiStepContentParts(
+  previousParts: ReadonlyArray<string>,
+  currentStepText?: string
+): string {
+  const cleanPrev: string[] = [];
+  for (const raw of previousParts) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (cleanPrev.length > 0 && cleanPrev[cleanPrev.length - 1] === trimmed) {
+      continue;
+    }
+    cleanPrev.push(trimmed);
+  }
+  const curr = currentStepText?.trim() ?? '';
+  if (!curr) {
+    return cleanPrev.join('\n\n');
+  }
+  if (cleanPrev.length > 0 && cleanPrev[cleanPrev.length - 1] === curr) {
+    return cleanPrev.join('\n\n');
+  }
+  return [...cleanPrev, curr].join('\n\n');
+}
+
 export async function runAgentTurn(
   params: RunAgentTurnParams
 ): Promise<AgentRunResult> {
@@ -79,6 +108,7 @@ export async function runAgentTurn(
     ragHints,
     memoryInjectionEnabled,
     flashcardEnabled,
+    tutorMode,
     signal,
     onDelta,
     onReasoningDelta,
@@ -125,7 +155,8 @@ export async function runAgentTurn(
     sessionKind,
     ragHints,
     memoryNotes,
-    agentToolsActive: toolsEnabled
+    agentToolsActive: toolsEnabled,
+    tutorMode
   });
 
   // 3) 二级会话上下文压缩（纳入 systemPrompt 与 tools 估算 Token，无损 UI 展示与 Dexie 记录）
@@ -156,7 +187,8 @@ export async function runAgentTurn(
           ragHints,
           memoryNotes,
           conversationSummary: compaction.summary,
-          agentToolsActive: toolsEnabled
+          agentToolsActive: toolsEnabled,
+          tutorMode
         })
       : baseSystemPrompt;
 
@@ -194,6 +226,7 @@ export async function runAgentTurn(
 
   const allTraces: AgentToolTraceEntry[] = [];
   let toolsDegraded = false;
+  const contentParts: string[] = [];
   let finalContent = '';
   const reasoningParts: string[] = [];
   const formatReasoningParts = (currentStepText?: string): string => {
@@ -227,7 +260,14 @@ export async function runAgentTurn(
         signal,
         tools: [...AGENT_TOOL_DEFINITIONS],
         toolChoice: 'auto',
-        onDelta,
+        onDelta: onDelta
+          ? (delta, stepAccumulated) => {
+              onDelta(
+                delta,
+                mergeMultiStepContentParts(contentParts, stepAccumulated)
+              );
+            }
+          : undefined,
         onReasoningDelta: onReasoningDelta
           ? (delta, stepAccumulated) => {
               onReasoningDelta(delta, formatReasoningParts(stepAccumulated));
@@ -248,8 +288,13 @@ export async function runAgentTurn(
 
     const toolCalls = response.toolCalls ?? [];
     if (toolCalls.length === 0 || toolsDegraded) {
-      finalContent = response.content;
+      finalContent = mergeMultiStepContentParts(contentParts, response.content);
       break;
+    }
+
+    if (response.content.trim()) {
+      contentParts.push(response.content.trim());
+      onDelta?.('', mergeMultiStepContentParts(contentParts));
     }
 
     // 记录本步 assistant 的 tool_calls 消息
@@ -332,13 +377,22 @@ export async function runAgentTurn(
           {
             role: 'user',
             content:
-              '工具调用已达到本轮上限，请基于以上已获取结果用简洁苏格拉底引导口吻向学生总结并提出下一步小问题（严禁直接剧透最终答案）。'
+              tutorMode === 'direct'
+                ? '工具调用已达到本轮上限，请基于以上已获取结果直接向学生清晰总结完整推导与结论。'
+                : '工具调用已达到本轮上限，请基于以上已获取结果简洁总结当前进展并给出清晰的下一步指引。'
           }
         ],
         {
           temperature: 0.45,
           signal,
-          onDelta,
+          onDelta: onDelta
+            ? (delta, stepAccumulated) => {
+                onDelta(
+                  delta,
+                  mergeMultiStepContentParts(contentParts, stepAccumulated)
+                );
+              }
+            : undefined,
           onReasoningDelta: onReasoningDelta
             ? (delta, stepAccumulated) => {
                 onReasoningDelta(delta, formatReasoningParts(stepAccumulated));
@@ -346,13 +400,10 @@ export async function runAgentTurn(
             : undefined
         }
       );
-      finalContent = closingRes.content;
+      finalContent = mergeMultiStepContentParts(contentParts, closingRes.content);
       if (closingRes.reasoning?.trim()) {
         reasoningParts.push(closingRes.reasoning.trim());
       }
-    } else {
-      // 清空下一轮流式输出前的占位文本
-      onDelta?.('', '');
     }
   }
 

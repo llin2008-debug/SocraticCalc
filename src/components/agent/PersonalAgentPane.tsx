@@ -204,6 +204,18 @@ function formatDateDividerLabel(dateKey: string, todayKey: string): string {
   return `${year}年${Number(month)}月${Number(day)}日`;
 }
 
+function computeThreadQuickFingerprint(
+  list: ReadonlyArray<PersonalAgentMessage>
+): string {
+  if (list.length === 0) return 'empty';
+  return list
+    .map(
+      (m) =>
+        `${m.id}:${m.text.length}:${m.toolEvents?.map((e) => `${e.id}:${e.status}`).join(',') ?? ''}`
+    )
+    .join('|');
+}
+
 export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   open,
   expanded,
@@ -457,10 +469,11 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       if (cancelled) return;
       setStudyPlan(loadedPlan);
       setThreadMeta(loadedMeta);
-      // 仅在非发送中且外部新增了消息（如每日简报写入）时同步线程，避免并发写回被旧快照覆写
+      // 非发送中时按轻量指纹核对外部变化（含远端同步合入、编辑、清空），避免仅按长度判断导致同步不刷新
       if (
         !isSendingRef.current &&
-        loadedThread.length > messagesRef.current.length
+        computeThreadQuickFingerprint(loadedThread) !==
+          computeThreadQuickFingerprint(messagesRef.current)
       ) {
         setMessages(loadedThread);
       }
@@ -534,10 +547,14 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
     }
   }, [pendingBarExpanded, pendingConfirmEntries.length]);
 
-  const persistMessages = useCallback(async (next: PersonalAgentMessage[]) => {
-    setMessages(next);
-    await savePersonalAgentThread(next);
-  }, []);
+  const persistMessages = useCallback(
+    async (next: PersonalAgentMessage[]) => {
+      setMessages(next);
+      await savePersonalAgentThread(next);
+      bridge.onDataMutated();
+    },
+    [bridge]
+  );
 
   const persistActiveTrackMessages = useCallback(
     async (
@@ -669,6 +686,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       setIsSending(true);
       setStreamText('');
       setStreamEvents([]);
+      let latestStreamText = '';
+      let latestStreamEvents: PersonalAgentToolEvent[] = [];
 
       try {
         const res = await runPersonalAgentTurn({
@@ -685,8 +704,14 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               ? { highPressureMode, targetDate: tomorrowKey }
               : undefined,
           fullAutoMode,
-          onDelta: (acc) => setStreamText(acc),
-          onEventsUpdate: (evs) => setStreamEvents(evs)
+          onDelta: (acc) => {
+            latestStreamText = acc;
+            setStreamText(acc);
+          },
+          onEventsUpdate: (evs) => {
+            latestStreamEvents = evs;
+            setStreamEvents(evs);
+          }
         });
 
         const assistantMsg: PersonalAgentMessage = {
@@ -712,16 +737,30 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
         await refreshPlan();
       } catch (err) {
         const aborted = controller.signal.aborted;
+        const partialText = latestStreamText.trim();
+        const retainedEvents = latestStreamEvents
+          .filter((ev) => ev.status !== 'running')
+          .map((ev) => ev);
+        const statusTail = aborted
+          ? '（已手动停止本次处理）'
+          : err instanceof Error
+            ? `（执行受阻：${err.message}）`
+            : '（执行失败，请稍后重试）';
+        const fallbackText = aborted
+          ? '已停止本次处理。'
+          : err instanceof Error
+            ? `执行受阻：${err.message}`
+            : '执行失败，请稍后重试。';
         const errMsg: PersonalAgentMessage = {
           id: `pa_e_${Date.now()}`,
           role: 'assistant',
-          text: aborted
-            ? '已停止本次处理。'
-            : err instanceof Error
-              ? `执行受阻：${err.message}`
-              : '执行失败，请稍后重试。',
-          agentName: profile.name,
+          text: partialText ? `${partialText}\n\n${statusTail}` : fallbackText,
+          agentName:
+            effectiveTrack === 'coach'
+              ? `本周教练 ${effectiveWeekMeta?.weekCode ?? ''}`
+              : profile.name,
           agentBadge: profile.badge,
+          toolEvents: retainedEvents.length > 0 ? retainedEvents : undefined,
           createdAt: new Date().toISOString()
         };
         if (effectiveTrack === 'coach') {
@@ -1048,6 +1087,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
       contextSummary: '',
       summarizedCount: 0
     }));
+    bridge.onDataMutated();
   };
 
   const handleCompactNow = async () => {

@@ -126,13 +126,13 @@ export const AgentToolTraceCard: React.FC<AgentToolTraceCardProps> = React.memo(
     onConfirmPluginInstall,
     onDismissPluginInstall
   }) => {
-    const hasActiveOrPending = toolTrace.some(
+    const hasPendingConfirm = toolTrace.some(
       (t) =>
-        t.status === 'running' ||
         t.status === 'pending_confirm' ||
         t.pendingInstall?.status === 'pending'
     );
-    const [expanded, setExpanded] = useState(hasActiveOrPending);
+    const runningStep = toolTrace.find((t) => t.status === 'running');
+    const [expanded, setExpanded] = useState(false);
     const [expandedJsonIds, setExpandedJsonIds] = useState<Record<string, boolean>>({});
     const [widgetSourceTabs, setWidgetSourceTabs] = useState<
       Record<string, 'html' | 'css' | 'js' | 'raw'>
@@ -140,7 +140,7 @@ export const AgentToolTraceCard: React.FC<AgentToolTraceCardProps> = React.memo(
 
     if (!toolTrace || toolTrace.length === 0) return null;
 
-    const isOpen = expanded || hasActiveOrPending;
+    const isOpen = expanded || hasPendingConfirm;
     const okCount = toolTrace.filter(
       (t) =>
         t.status === 'success' ||
@@ -161,15 +161,17 @@ export const AgentToolTraceCard: React.FC<AgentToolTraceCardProps> = React.memo(
           onClick={() => setExpanded((prev) => !prev)}
           className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-ink/15 bg-surface/80 px-2.5 py-1 text-[11px] font-medium text-ink/85 transition-colors hover:border-accent/35 hover:bg-surface"
         >
-          {toolTrace.some((t) => t.status === 'running') ? (
+          {runningStep ? (
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
           ) : (
             <Wrench className="h-3.5 w-3.5 shrink-0 text-accent" />
           )}
           <span className="truncate">
-            Agent 工具执行记录（{okCount}/{toolTrace.length} 步）
+            {runningStep
+              ? `${runningStep.label}（${okCount}/${toolTrace.length} 步）`
+              : `Agent 工具执行记录（${okCount}/${toolTrace.length} 步）`}
           </span>
-          {hasActiveOrPending && (
+          {hasPendingConfirm && (
             <span className="shrink-0 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
               待处理
             </span>

@@ -17,6 +17,17 @@ import type { ChatSession } from '../src/components/chat/chatStorage';
 import { fetchAssetWithDedupe } from '../src/lib/db/assets.ts';
 import { sanitizeSettingsForBackup } from '../src/lib/db/backup.ts';
 import { resetDexieReadyForReload } from '../src/lib/db/migration.ts';
+import { mergeMultiStepContentParts } from '../src/lib/agent/agentRunner.ts';
+import {
+  clearPersonalAgentThread,
+  loadPersonalAgentThread,
+  savePersonalAgentThread
+} from '../src/lib/db/studyPlanRepo.ts';
+import { buildSocraticSystemPrompt } from '../src/lib/prompts/socratic.ts';
+import {
+  loadTutorGuidanceMode,
+  saveTutorGuidanceMode
+} from '../src/lib/prompts/tutorModeStorage.ts';
 import { loadActiveExamLocksSync } from '../src/lib/coach/examLockGuard.ts';
 import {
   assertNoForbiddenSecrets,
@@ -1017,6 +1028,136 @@ describe('Cloudflare D1 Sync API (atomic seq, pagination, blob limit, CORS, 503)
         store.get('socraticcalc_coach_week_thread_msgs_v1') || '{}'
       ) as Record<string, PersonalAgentMessage[]>;
       assert.equal(lsThreads.W52?.length, 2);
+    } finally {
+      (globalThis as Record<string, unknown>).window = prevWin;
+      resetDexieReadyForReload();
+    }
+  });
+
+  it('preserves multi-step tool output, syncs general PersonalAgent thread with clearedAt anti-resurrection, and supports 3-tier tutor guidance modes', async () => {
+    // 1. 多步工具调用正文拼接不吞字、重复末尾段自动去重
+    assert.equal(
+      mergeMultiStepContentParts(
+        ['我先帮你查一下今日日程和到期回炉。'],
+        '已经查好了，今天还有 2 个学习盒未完成。'
+      ),
+      '我先帮你查一下今日日程和到期回炉。\n\n已经查好了，今天还有 2 个学习盒未完成。'
+    );
+    assert.equal(
+      mergeMultiStepContentParts(['相同段落'], '相同段落'),
+      '相同段落'
+    );
+    assert.equal(
+      mergeMultiStepContentParts(['工具前输出', ''], ''),
+      '工具前输出'
+    );
+
+    // 2. 解题辅导模式三档 Prompt 校验（balanced / direct / strict）
+    const balancedPrompt = buildSocraticSystemPrompt({
+      subject: 'calculus',
+      tutorMode: 'balanced',
+      agentToolsActive: true
+    });
+    assert.match(balancedPrompt, /温和引导/);
+    assert.match(balancedPrompt, /自适应步长/);
+
+    const directPrompt = buildSocraticSystemPrompt({
+      subject: 'linalg',
+      tutorMode: 'direct',
+      agentToolsActive: true
+    });
+    assert.match(directPrompt, /直接详解/);
+    assert.match(directPrompt, /直给完整推导与最终答案/);
+
+    const strictDefaultPrompt = buildSocraticSystemPrompt({
+      subject: 'calculus'
+    });
+    assert.match(strictDefaultPrompt, /绝对防剧透/);
+
+    // 3. 日常 PersonalAgent 对话跨端同步 + clearedAt 防清空复活 + tutor_mode 跨端同步
+    const store = new Map<string, string>();
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    (globalThis as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, String(v)),
+        removeItem: (k: string) => store.delete(k),
+        clear: () => store.clear(),
+        key: (i: number) => Array.from(store.keys())[i] ?? null,
+        get length() {
+          return store.size;
+        }
+      },
+      dispatchEvent: () => true
+    };
+    resetDexieReadyForReload();
+
+    try {
+      const m1: PersonalAgentMessage = {
+        id: 'pa_1',
+        role: 'user',
+        text: 'PC 端提问',
+        createdAt: '2026-12-20T08:00:00.000Z'
+      };
+      await savePersonalAgentThread([m1]);
+
+      // 合并远端手机新增消息
+      const m2: PersonalAgentMessage = {
+        id: 'pa_2',
+        role: 'assistant',
+        text: '手机端回复',
+        createdAt: '2026-12-20T08:05:00.000Z'
+      };
+      const mergedRes = await applyRemoteSyncRecord({
+        domain: 'coach_thread',
+        recordId: 'general_thread',
+        updatedAt: '2026-12-20T08:05:00.000Z',
+        deleted: false,
+        value: { messages: [m1, m2] },
+        tombstones: {}
+      });
+      assert.equal(mergedRes.changedLocal, true);
+      const afterMerge = await loadPersonalAgentThread();
+      assert.equal(afterMerge.length, 2);
+
+      // 本地清空后记录 clearedAt，再次拉取含旧消息的远端快照不得让旧消息复活，但晚于 clearedAt 的新消息应保留
+      await clearPersonalAgentThread();
+      const clearedList = await loadPersonalAgentThread();
+      assert.equal(clearedList.length, 0);
+
+      const futureMsg: PersonalAgentMessage = {
+        id: 'pa_3',
+        role: 'user',
+        text: '清空后新发的消息',
+        createdAt: '2099-01-01T00:00:00.000Z'
+      };
+      await applyRemoteSyncRecord({
+        domain: 'coach_thread',
+        recordId: 'general_thread',
+        updatedAt: '2099-01-01T00:00:00.000Z',
+        deleted: false,
+        value: { messages: [m1, m2, futureMsg] },
+        tombstones: {}
+      });
+      const afterAntiResurrect = await loadPersonalAgentThread();
+      assert.deepEqual(
+        afterAntiResurrect.map((m) => m.id),
+        ['pa_3']
+      );
+
+      // tutor_mode 跨端同步落盘
+      saveTutorGuidanceMode('balanced');
+      assert.equal(loadTutorGuidanceMode(), 'balanced');
+      const modeSyncRes = await applyRemoteSyncRecord({
+        domain: 'profile',
+        recordId: 'tutor_mode',
+        updatedAt: '2026-12-28T09:00:00.000Z',
+        deleted: false,
+        value: { mode: 'direct' },
+        tombstones: {}
+      });
+      assert.equal(modeSyncRes.changedLocal, true);
+      assert.equal(loadTutorGuidanceMode(), 'direct');
     } finally {
       (globalThis as Record<string, unknown>).window = prevWin;
       resetDexieReadyForReload();

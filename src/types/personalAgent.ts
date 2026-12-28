@@ -318,6 +318,8 @@ export interface PersonalAgentThreadMeta {
   unreadBriefing: boolean;
   contextSummary: string;
   summarizedCount: number;
+  /** 最近一次手动清空日常对话的时间戳，用于跨端同步过滤早于此时间的旧消息防复活 */
+  clearedAt?: string;
   updatedAt: string;
 }
 

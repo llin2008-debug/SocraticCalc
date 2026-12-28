@@ -25,6 +25,7 @@ import type { MistakeItem } from '../../types/mistake';
 import type {
   DailyTodoItem,
   PersonalAgentMessage,
+  PersonalAgentThreadMeta,
   StudyDeadlineItem
 } from '../../types/personalAgent';
 import type { AppearanceConfig } from '../../types/personalization';
@@ -52,13 +53,27 @@ import {
   STUDY_GUIDE_PLUGIN_ID,
   type SavedStudyGuideRecord
 } from '../db/studyGuideRepo';
-import { loadStudyPlan, saveStudyPlan } from '../db/studyPlanRepo';
+import {
+  loadPersonalAgentMeta,
+  loadPersonalAgentThread,
+  loadStudyPlan,
+  PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY,
+  PERSONAL_AGENT_META_KEY,
+  PERSONAL_AGENT_PLUGIN_ID,
+  PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY,
+  PERSONAL_AGENT_THREAD_KEY,
+  saveStudyPlan
+} from '../db/studyPlanRepo';
 import {
   FLASHCARD_KEY_PREFIX,
   FLASHCARD_PLUGIN_ID
 } from '../plugins/flashcardService';
 import { normalizeExamDocument } from '../rag/examStorage';
 import { normalizeSubjects, saveSubjects } from '../subjects/subjectStorage';
+import {
+  sanitizeTutorGuidanceMode,
+  saveTutorGuidanceMode
+} from '../prompts/tutorModeStorage';
 import { saveAppearanceConfig } from '../theme/appearanceStorage';
 import {
   isFreshDefaultCoachJournal,
@@ -950,6 +965,221 @@ async function applyCoachThreadRecord(
     };
   }
 
+  if (recordId === 'general_thread') {
+    const [existingMsgs, existingMeta] = await Promise.all([
+      loadPersonalAgentThread(),
+      loadPersonalAgentMeta()
+    ]);
+    const existingUpdatedAt =
+      [
+        existingMsgs[existingMsgs.length - 1]?.createdAt || '',
+        existingMeta.clearedAt || '',
+        existingMeta.updatedAt || ''
+      ]
+        .filter(Boolean)
+        .sort()
+        .pop() || '';
+    const remoteObj =
+      !deleted && value && typeof value === 'object'
+        ? (value as {
+            messages?: PersonalAgentMessage[];
+            clearedAt?: string;
+          })
+        : null;
+    const remoteMsgs = Array.isArray(remoteObj?.messages)
+      ? remoteObj.messages
+      : null;
+    const remoteClearedAt =
+      typeof remoteObj?.clearedAt === 'string' && remoteObj.clearedAt.trim()
+        ? remoteObj.clearedAt.trim()
+        : undefined;
+    const localClearedAt = existingMeta.clearedAt;
+    const effectiveClearedAt =
+      [localClearedAt || '', remoteClearedAt || ''].filter(Boolean).sort().pop() ||
+      undefined;
+
+    const localWrap =
+      preferRemoteIfFreshLocal && existingMsgs.length === 0 && !localClearedAt
+        ? null
+        : existingMsgs.length > 0 || Boolean(localClearedAt)
+          ? { value: existingMsgs, updatedAt: existingUpdatedAt, deleted: false }
+          : ctx.makeLocalDeletedWrap<PersonalAgentMessage[]>();
+
+    const outcome = mergePersonalAgentMessagesRecord(localWrap, {
+      value: remoteMsgs,
+      updatedAt,
+      deleted: deleted || !remoteMsgs
+    });
+
+    const filterCleared = (list: PersonalAgentMessage[]): PersonalAgentMessage[] => {
+      if (!effectiveClearedAt) return list;
+      const cutoffMs = Date.parse(effectiveClearedAt);
+      if (!Number.isFinite(cutoffMs)) return list;
+      return list.filter((m) => {
+        const ts = Date.parse(m.createdAt || '');
+        return !Number.isFinite(ts) || ts > cutoffMs;
+      });
+    };
+
+    const mergedMsgs = filterCleared(
+      outcome.deleted || !outcome.value ? [] : outcome.value
+    ).slice(-60);
+
+    const effectivePayload = {
+      messages: mergedMsgs,
+      ...(effectiveClearedAt ? { clearedAt: effectiveClearedAt } : {})
+    };
+    const prevPayload = {
+      messages: existingMsgs,
+      ...(localClearedAt ? { clearedAt: localClearedAt } : {})
+    };
+    const changedLocal =
+      computeRecordFingerprint(effectivePayload) !==
+      computeRecordFingerprint(prevPayload);
+
+    if (changedLocal) {
+      delete tombstones[compKey];
+      writeLsJson(PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY, {
+        messages: mergedMsgs,
+        updatedAt: outcome.updatedAt
+      });
+      if (useDexie) {
+        await db.pluginData.put({
+          pluginId: PERSONAL_AGENT_PLUGIN_ID,
+          key: PERSONAL_AGENT_THREAD_KEY,
+          value: mergedMsgs,
+          updatedAt: outcome.updatedAt
+        });
+      }
+      if (effectiveClearedAt && effectiveClearedAt !== localClearedAt) {
+        const nextMeta: PersonalAgentThreadMeta = {
+          ...existingMeta,
+          clearedAt: effectiveClearedAt,
+          updatedAt: outcome.updatedAt
+        };
+        writeLsJson(PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY, nextMeta);
+        if (useDexie) {
+          await db.pluginData.put({
+            pluginId: PERSONAL_AGENT_PLUGIN_ID,
+            key: PERSONAL_AGENT_META_KEY,
+            value: nextMeta,
+            updatedAt: outcome.updatedAt
+          });
+        }
+      }
+    }
+
+    const remoteFingerprint = remoteObj
+      ? computeRecordFingerprint({
+          messages: remoteMsgs ?? [],
+          ...(remoteClearedAt ? { clearedAt: remoteClearedAt } : {})
+        })
+      : '';
+    const mergedFingerprint = computeRecordFingerprint(effectivePayload);
+
+    return {
+      changedLocal,
+      needsPushBack:
+        outcome.needsPushBack ||
+        (Boolean(mergedFingerprint) && mergedFingerprint !== remoteFingerprint),
+      resultingFingerprint: mergedFingerprint,
+      resultingUpdatedAt: outcome.updatedAt,
+      resultingDeleted: false
+    };
+  }
+
+  if (recordId === 'general_meta') {
+    const existingMeta = await loadPersonalAgentMeta();
+    const isFreshMeta =
+      !existingMeta.contextSummary &&
+      !existingMeta.clearedAt &&
+      !existingMeta.lastBriefingDate;
+    const localWrap =
+      preferRemoteIfFreshLocal && isFreshMeta
+        ? null
+        : !isFreshMeta
+          ? { value: existingMeta, updatedAt: existingMeta.updatedAt, deleted: false }
+          : ctx.makeLocalDeletedWrap<PersonalAgentThreadMeta>();
+    const remoteMeta =
+      !deleted && value && typeof value === 'object'
+        ? (value as PersonalAgentThreadMeta)
+        : null;
+    const outcome = mergeLwwRecord(localWrap, {
+      value: remoteMeta,
+      updatedAt,
+      deleted: deleted || !remoteMeta
+    });
+
+    if (outcome.deleted || !outcome.value) {
+      return {
+        changedLocal: false,
+        needsPushBack: outcome.needsPushBack,
+        resultingUpdatedAt: outcome.updatedAt,
+        resultingDeleted: false
+      };
+    }
+
+    const maxClearedAt =
+      [existingMeta.clearedAt || '', remoteMeta?.clearedAt || '']
+        .filter(Boolean)
+        .sort()
+        .pop() || undefined;
+    const mergedMeta: PersonalAgentThreadMeta = {
+      ...outcome.value,
+      ...(maxClearedAt ? { clearedAt: maxClearedAt } : {})
+    };
+    const changedLocal =
+      computeRecordFingerprint(mergedMeta) !==
+      computeRecordFingerprint(existingMeta);
+
+    if (changedLocal) {
+      delete tombstones[compKey];
+      writeLsJson(PERSONAL_AGENT_META_FALLBACK_STORAGE_KEY, mergedMeta);
+      if (useDexie) {
+        await db.pluginData.put({
+          pluginId: PERSONAL_AGENT_PLUGIN_ID,
+          key: PERSONAL_AGENT_META_KEY,
+          value: mergedMeta,
+          updatedAt: mergedMeta.updatedAt || updatedAt
+        });
+      }
+      if (maxClearedAt && maxClearedAt !== existingMeta.clearedAt) {
+        const cutoffMs = Date.parse(maxClearedAt);
+        if (Number.isFinite(cutoffMs)) {
+          const curMsgs = await loadPersonalAgentThread();
+          const pruned = curMsgs.filter((m) => {
+            const ts = Date.parse(m.createdAt || '');
+            return !Number.isFinite(ts) || ts > cutoffMs;
+          });
+          if (pruned.length !== curMsgs.length) {
+            writeLsJson(PERSONAL_AGENT_THREAD_FALLBACK_STORAGE_KEY, {
+              messages: pruned,
+              updatedAt: maxClearedAt
+            });
+            if (useDexie) {
+              await db.pluginData.put({
+                pluginId: PERSONAL_AGENT_PLUGIN_ID,
+                key: PERSONAL_AGENT_THREAD_KEY,
+                value: pruned,
+                updatedAt: maxClearedAt
+              });
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      changedLocal,
+      needsPushBack:
+        outcome.needsPushBack ||
+        (Boolean(maxClearedAt) && maxClearedAt !== remoteMeta?.clearedAt),
+      resultingFingerprint: computeRecordFingerprint(mergedMeta),
+      resultingUpdatedAt: mergedMeta.updatedAt || updatedAt,
+      resultingDeleted: false
+    };
+  }
+
   return null;
 }
 
@@ -1254,6 +1484,19 @@ function applyProfileRecord(
       resultingFingerprint: computeRecordFingerprint(
         sanitizeSettingsForBackup(loadAppSettings())
       ),
+      resultingUpdatedAt: updatedAt,
+      resultingDeleted: false
+    };
+  }
+
+  if (recordId === 'tutor_mode') {
+    const rawMode = (value as { mode?: unknown })?.mode;
+    const cleanMode = sanitizeTutorGuidanceMode(rawMode);
+    saveTutorGuidanceMode(cleanMode);
+    return {
+      changedLocal: true,
+      needsPushBack: false,
+      resultingFingerprint: computeRecordFingerprint({ mode: cleanMode }),
       resultingUpdatedAt: updatedAt,
       resultingDeleted: false
     };

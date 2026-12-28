@@ -22,6 +22,7 @@ import type {
   DailyTodoItem,
   PersonalAgentMessage,
   PersonalAgentProfile,
+  PersonalAgentThreadMeta,
   StudyDeadlineItem
 } from '../../types/personalAgent';
 import type { AppearanceConfig } from '../../types/personalization';
@@ -44,9 +45,17 @@ import {
   listSavedStudyGuides,
   type SavedStudyGuideRecord
 } from '../db/studyGuideRepo';
-import { loadStudyPlan } from '../db/studyPlanRepo';
+import {
+  loadPersonalAgentMeta,
+  loadPersonalAgentThread,
+  loadStudyPlan
+} from '../db/studyPlanRepo';
 import { listFlashcards } from '../plugins/flashcardService';
 import { loadSubjects } from '../subjects/subjectStorage';
+import {
+  loadTutorGuidanceMode,
+  type TutorGuidanceMode
+} from '../prompts/tutorModeStorage';
 import { loadAppearanceConfig } from '../theme/appearanceStorage';
 import { compactDirtyQueue } from './mergeEngine';
 import {
@@ -103,10 +112,20 @@ export interface RawLocalDataBundle {
     }>;
     updatedAt: string;
   } | null;
+  personalAgentThread?: {
+    messages: PersonalAgentMessage[];
+    clearedAt?: string;
+    updatedAt: string;
+  } | null;
+  personalAgentMeta?: {
+    meta: PersonalAgentThreadMeta;
+    updatedAt: string;
+  } | null;
   personalAgentProfile: PersonalAgentProfile;
   appearance: AppearanceConfig;
   subjects: SubjectDefinition[];
   sanitizedSettings: SanitizedBackupSettings;
+  tutorMode?: TutorGuidanceMode;
 }
 
 /**
@@ -216,6 +235,38 @@ export function decomposeLocalBundleToSyncRecords(
     );
   }
 
+  if (
+    bundle.personalAgentThread &&
+    (bundle.personalAgentThread.messages.length > 0 ||
+      Boolean(bundle.personalAgentThread.clearedAt))
+  ) {
+    push(
+      'coach_thread',
+      'general_thread',
+      bundle.personalAgentThread.updatedAt,
+      {
+        messages: bundle.personalAgentThread.messages,
+        ...(bundle.personalAgentThread.clearedAt
+          ? { clearedAt: bundle.personalAgentThread.clearedAt }
+          : {})
+      }
+    );
+  }
+
+  if (
+    bundle.personalAgentMeta &&
+    (Boolean(bundle.personalAgentMeta.meta.contextSummary) ||
+      Boolean(bundle.personalAgentMeta.meta.clearedAt) ||
+      Boolean(bundle.personalAgentMeta.meta.lastBriefingDate))
+  ) {
+    push(
+      'coach_thread',
+      'general_meta',
+      bundle.personalAgentMeta.updatedAt,
+      bundle.personalAgentMeta.meta
+    );
+  }
+
   // 配置与偏好域（严格脱敏，绝不含任何 API Key）
   push(
     'profile',
@@ -231,6 +282,11 @@ export function decomposeLocalBundleToSyncRecords(
     '1970-01-01T00:00:00.000Z',
     bundle.sanitizedSettings
   );
+  if (bundle.tutorMode) {
+    push('profile', 'tutor_mode', '1970-01-01T00:00:00.000Z', {
+      mode: bundle.tutorMode
+    });
+  }
 
   return out;
 }
@@ -301,10 +357,15 @@ export async function collectLocalSyncRecords(): Promise<
   const studyPlan = await loadStudyPlan();
   const flashcards = await listFlashcards();
   const studyGuides = await listSavedStudyGuides();
+  const [generalAgentMessages, generalAgentMeta] = await Promise.all([
+    loadPersonalAgentThread(),
+    loadPersonalAgentMeta()
+  ]);
   const sanitizedSettings = sanitizeSettingsForBackup(loadAppSettings());
   const personalAgentProfile = loadPersonalAgentProfile();
   const appearance = loadAppearanceConfig();
   const subjects = loadSubjects();
+  const tutorMode = loadTutorGuidanceMode();
 
   let sessions: SessionRecord[] = [];
   let memories: MemoryRecord[] = [];
@@ -463,6 +524,14 @@ export async function collectLocalSyncRecords(): Promise<
     }
   }
 
+  const lastGeneralMsgTs =
+    generalAgentMessages[generalAgentMessages.length - 1]?.createdAt || '';
+  const generalThreadUpdatedAt =
+    [lastGeneralMsgTs, generalAgentMeta.clearedAt || '', generalAgentMeta.updatedAt || '']
+      .filter(Boolean)
+      .sort()
+      .pop() || new Date().toISOString();
+
   return decomposeLocalBundleToSyncRecords({
     sessions,
     mistakes: syncedMistakes,
@@ -479,9 +548,27 @@ export async function collectLocalSyncRecords(): Promise<
     coachWeekThreads,
     coachWeekThreadMeta,
     coachArchivedWeeks,
+    personalAgentThread:
+      generalAgentMessages.length > 0 || Boolean(generalAgentMeta.clearedAt)
+        ? {
+            messages: generalAgentMessages,
+            clearedAt: generalAgentMeta.clearedAt,
+            updatedAt: generalThreadUpdatedAt
+          }
+        : null,
+    personalAgentMeta:
+      Boolean(generalAgentMeta.contextSummary) ||
+      Boolean(generalAgentMeta.clearedAt) ||
+      Boolean(generalAgentMeta.lastBriefingDate)
+        ? {
+            meta: generalAgentMeta,
+            updatedAt: generalAgentMeta.updatedAt
+          }
+        : null,
     personalAgentProfile,
     appearance,
     subjects,
-    sanitizedSettings
+    sanitizedSettings,
+    tutorMode
   });
 }
