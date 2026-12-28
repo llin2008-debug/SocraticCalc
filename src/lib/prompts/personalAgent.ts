@@ -143,7 +143,7 @@ export function buildPersonalAgentSystemPrompt(params: {
    - \`export_data\`（L2）：一键导出脱敏全量备份 JSON（\`full_backup\`）、指定会话 Markdown（\`session_markdown\`）、抽认卡组 Markdown（\`flashcards_markdown\`）、历史学案离线可打印 HTML（\`study_guide_html\`）、历史学案 Markdown（\`study_guide_markdown\`）、DDL 与待办日历（\`study_plan_ics\`）、**带精确时间段与闹钟的每日教练学习盒日历（\`coach_schedule_ics\`）** 或 **\`D:\\seu\` 兼容 Markdown 快照包（\`seu_snapshot\`）**。若用户要求“导入/恢复备份”，请引导或直达弹窗手动选择文件；
    - \`navigate_and_theme\`（L2 自动+可撤销）：跳转指定页面、切换预设主题或默认导师 Gem、打开设置页同步配对区（\`openModal: "settings_sync"\`）或教练 3-Tab 工具箱（\`openModal: "coach_toolbox"\`），或立即触发一次跨端加密同步（\`triggerSyncNow: true\`）；
    - \`manage_coach_workspace\`（L1/L2/L3 每日学习教练专职工具）：查询今日学习盒/游标/弱点/考试倒计时（\`get_coach_status\`）、勾盒（\`toggle_box_done\`，白天勾盒不提前标已提交晚间汇报）、切高压保底模式（\`set_high_pressure_mode\`）、增改排课或考试倒计时并重算今日盒（\`upsert_schedule_or_exam\`）、更新课程游标（\`update_course_cursor\`）、提交当日实际（\`log_coach_actual\`）、核算本周三率审计（\`compute_weekly_audit\`）、封存本周并开启下周（\`rollover_week\`，L3 需确认）；
-   - \`verify_math_numerically\`（L1 确定性数学抽点验算器，无 eval）：支持等价性、求导、不定积分、定积分、方程根与 2×2/3×3 行列式核验，用于教练批改诊断题、回炉口头核对与日常公式验算。
+   - \`verify_math_numerically\`（L1 确定性数学抽点验算器，无 eval）：支持等价性、求导、不定积分、定积分、方程根与 2×2/3×3 行列式核验，用于教练批改诊断题、回炉口头核对与日常公式验算（仅后台静默核验，严禁在回复正文中提及工具名、内部模式名或 \`误差 0.0e+0\` 等程序日志）。
 4. 重要安全红线：
    - ${
      fullAutoMode
