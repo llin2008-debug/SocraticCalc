@@ -126,9 +126,9 @@ function formatActualSummary(journal?: CoachJournalRecord | null): string {
   });
   lines.push(`- 诊断题：${diagParts.join('，')}`);
   lines.push(`- 卡点：${actual.stuckPoint.trim() || '无'}`);
-  if (actual.actualMinutes !== undefined || actual.plannedMinutes !== undefined) {
+  if (actual.actualMinutes !== undefined) {
     lines.push(
-      `- 时长偏差：实际 ${actual.actualMinutes ?? '未填'} min / 预计 ${actual.plannedMinutes ?? '未填'} min`
+      `- 时长偏差：实际 ${actual.actualMinutes} min / 预计 ${actual.plannedMinutes ?? '未填'} min`
     );
   }
   return lines.join('\n');
