@@ -154,7 +154,52 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     {}
   );
   const [syncPopoverOpen, setSyncPopoverOpen] = useState(false);
+  const [confirmDeleteSessionId, setConfirmDeleteSessionId] = useState<
+    string | null
+  >(null);
   const syncPopoverContainerRef = useRef<HTMLDivElement | null>(null);
+  const confirmDeleteRowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!confirmDeleteSessionId) return;
+    const exists = sessions.some((s) => s.id === confirmDeleteSessionId);
+    if (!exists) {
+      setConfirmDeleteSessionId(null);
+    }
+  }, [confirmDeleteSessionId, sessions]);
+
+  useEffect(() => {
+    setConfirmDeleteSessionId(null);
+  }, [activeSessionId, activeTab, archivedOnly, selectedSubjectId]);
+
+  useEffect(() => {
+    if (!confirmDeleteSessionId) return;
+    const handleOutside = (event: MouseEvent | TouchEvent) => {
+      if (
+        confirmDeleteRowRef.current &&
+        !confirmDeleteRowRef.current.contains(event.target as Node)
+      ) {
+        setConfirmDeleteSessionId(null);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setConfirmDeleteSessionId(null);
+      }
+    };
+    const timer = window.setTimeout(() => {
+      setConfirmDeleteSessionId(null);
+    }, 6000);
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [confirmDeleteSessionId]);
 
   useEffect(() => {
     if (!syncPopoverOpen) return;
@@ -289,9 +334,53 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   const renderSessionRow = (session: ChatSession) => {
     const isSelected = activeTab === 'chat' && session.id === activeSessionId;
     const isGenerating = session.id === sendingSessionId;
+    const isConfirmingDelete = confirmDeleteSessionId === session.id;
     const timeStr = formatRelativeCompact(
       sortBy === 'createdAt' ? session.createdAt : session.updatedAt
     );
+
+    if (isConfirmingDelete) {
+      return (
+        <div
+          key={session.id}
+          ref={confirmDeleteRowRef}
+          data-session-row={session.id}
+          data-session-delete-confirm={session.id}
+          role="alertdialog"
+          aria-label={`确认删除会话：${session.title}`}
+          className="space-y-1.5 rounded-xl border border-rose-500/35 bg-rose-500/[0.06] p-2"
+        >
+          <p className="truncate text-[11px] font-medium text-ink">
+            确认删除「{session.title}」？
+          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              data-session-delete-cancel={session.id}
+              onClick={(e) => {
+                e.stopPropagation();
+                setConfirmDeleteSessionId(null);
+              }}
+              className="sc-pressable inline-flex min-h-[30px] items-center justify-center rounded-lg border border-ink/15 bg-canvas px-2 text-[11px] font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              data-session-delete-accept={session.id}
+              onClick={(e) => {
+                e.stopPropagation();
+                setConfirmDeleteSessionId(null);
+                onDeleteSession(session.id);
+              }}
+              className="sc-pressable inline-flex min-h-[30px] items-center justify-center rounded-lg bg-rose-600 px-2 text-[11px] font-semibold text-white transition-colors hover:bg-rose-700"
+            >
+              确认删除
+            </button>
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div
@@ -363,13 +452,14 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
 
         <button
           type="button"
+          data-delete-session-btn={session.id}
           aria-label={`删除会话：${session.title}`}
           title="删除会话"
           onClick={(e) => {
             e.stopPropagation();
-            onDeleteSession(session.id);
+            setConfirmDeleteSessionId(session.id);
           }}
-          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-muted opacity-65 transition-all hover:bg-rose-500/15 hover:text-rose-600 focus:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 dark:hover:text-rose-400"
+          className="sc-pressable inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-muted opacity-65 transition-all hover:bg-rose-500/15 hover:text-rose-600 focus:opacity-100 lg:opacity-0 lg:group-hover:opacity-100 dark:hover:text-rose-400"
         >
           <Trash2 className="h-3 w-3" />
         </button>

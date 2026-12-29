@@ -102,9 +102,17 @@ export function mergeCoachJournalRecord(
   const remoteOutputMs = parseIsoTimestamp(r.coachOutput?.generatedAt);
   const useLocalOutput = Boolean(l.coachOutput) && localOutputMs > remoteOutputMs;
 
+  const localPromptMs = parseIsoTimestamp(l.diagnosticPrompt?.createdAt);
+  const remotePromptMs = parseIsoTimestamp(r.diagnosticPrompt?.createdAt);
+  const useLocalPrompt =
+    Boolean(l.diagnosticPrompt) && localPromptMs > remotePromptMs;
+
   const winningPlanSource = useLocalPlan ? l : r;
   const winningActualSource = useLocalActual ? l : r;
   const winningOutput = useLocalOutput ? l.coachOutput : r.coachOutput ?? l.coachOutput;
+  const winningPrompt = useLocalPrompt
+    ? l.diagnosticPrompt
+    : r.diagnosticPrompt ?? l.diagnosticPrompt;
 
   // 将获胜的 actual.boxResults 对齐到获胜的 planBoxes，避免新增/调整盒子后丢失勾选状态
   const actualMap = new Map<string, CoachBoxActual>();
@@ -120,8 +128,11 @@ export function mergeCoachJournalRecord(
   );
 
   const mergedUpdatedAt = maxIso(
-    maxIso(winningPlanSource.planUpdatedAt, winningActualSource.actual.updatedAt),
-    winningOutput?.generatedAt
+    maxIso(
+      maxIso(winningPlanSource.planUpdatedAt, winningActualSource.actual.updatedAt),
+      winningOutput?.generatedAt
+    ),
+    winningPrompt?.createdAt
   );
 
   const merged: CoachJournalRecord = {
@@ -141,11 +152,17 @@ export function mergeCoachJournalRecord(
       )
     },
     coachOutput: winningOutput,
+    ...(winningPrompt ? { diagnosticPrompt: winningPrompt } : {}),
     updatedAt: mergedUpdatedAt
   };
 
-  const allLocal = useLocalPlan && useLocalActual && (!r.coachOutput || useLocalOutput);
-  const allRemote = !useLocalPlan && !useLocalActual && !useLocalOutput;
+  const allLocal =
+    useLocalPlan &&
+    useLocalActual &&
+    (!r.coachOutput || useLocalOutput) &&
+    (!r.diagnosticPrompt || useLocalPrompt);
+  const allRemote =
+    !useLocalPlan && !useLocalActual && !useLocalOutput && !useLocalPrompt;
 
   if (allRemote) {
     return {
@@ -390,6 +407,7 @@ export function isFreshDefaultCoachJournal(
 ): boolean {
   if (!journal) return true;
   if (journal.coachOutput) return false;
+  if (journal.diagnosticPrompt) return false;
   if (journal.actual.submitted) return false;
   if (journal.actual.stuckPoint.trim()) return false;
   if (journal.actual.highPressureFallback) return false;

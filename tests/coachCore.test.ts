@@ -20,6 +20,8 @@ import {
   generateDailyBoxes,
   parseCoachReportOutput,
   resolveDiagnosticCardInitialState,
+  resolveDiagnosticCardInitialStateWithFallback,
+  resolveDiagnosticTargetDateKey,
   selectDueReviewMistakes
 } from '../src/lib/coach/boxScheduler.ts';
 import {
@@ -46,10 +48,12 @@ import {
   listMistakeCoachMetas,
   resolveHomeAdaptivePill,
   saveActiveCoachWeekThreadMeta,
+  saveCoachDiagnosticPromptForDate,
   saveCoachExamLocks,
   saveCoachJournal,
   saveCoachWeaknesses,
   saveCoachWeekThreadMessages,
+  submitCoachDiagnosticsForDate,
   upsertMistakeCoachMetas
 } from '../src/lib/coach/coachRepo.ts';
 import {
@@ -1996,6 +2000,167 @@ describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & ada
       assert.equal(rolled.nextMeta.summarizedCount, 0);
     } finally {
       (globalThis as { window?: unknown }).window = prevWindow;
+    }
+  });
+
+  it('resolves diagnostic target date accurately and supports legacy fallback reads', () => {
+    // 1. 显式解析【YYYY-MM-DD计划】
+    assert.equal(
+      resolveDiagnosticTargetDateKey('【2026-12-29计划】\n\n【诊断题】...', '2026-12-28'),
+      '2026-12-29'
+    );
+    // 2. 跨午夜 00:10 汇报仍按正文计划日期归属，不被误推到次次日
+    assert.equal(
+      resolveDiagnosticTargetDateKey('【2026-12-29 计划】\n\n内容', '2026-12-29'),
+      '2026-12-29'
+    );
+    // 3. 解析不到或非法日期时兜底 messageDateKey + 1
+    assert.equal(
+      resolveDiagnosticTargetDateKey('无标题诊断输出', '2026-12-28'),
+      '2026-12-29'
+    );
+    assert.equal(
+      resolveDiagnosticTargetDateKey('【2026-02-31计划】\n内容', '2026-12-28'),
+      '2026-12-29'
+    );
+
+    // 4. 历史兼容读取：目标日未命中时只读回退旧逻辑写在前一日的记录，不串到同日新卡
+    const legacyDiags = [
+      { index: 1 as const, score: 9, maxScore: 10, mode: 'independent' as const },
+      { index: 2 as const, score: 8, maxScore: 10, mode: 'independent' as const }
+    ];
+    const legacyActual = {
+      boxResults: [],
+      diagnostics: legacyDiags,
+      diagnosticMessageId: 'msg_old_1',
+      diagnosticsByMessageId: {
+        msg_old_1: {
+          diagnostics: legacyDiags,
+          stuckPoint: '旧逻辑错位记录',
+          savedAt: '2026-12-28T22:00:00.000Z'
+        }
+      },
+      stuckPoint: '旧逻辑错位记录',
+      submitted: true,
+      updatedAt: '2026-12-28T22:00:00.000Z'
+    };
+    const emptyTarget = {
+      boxResults: [],
+      diagnostics: [
+        { index: 1 as const, score: null, maxScore: 10, mode: 'not_done' as const },
+        { index: 2 as const, score: null, maxScore: 10, mode: 'not_done' as const }
+      ],
+      stuckPoint: '',
+      submitted: false,
+      updatedAt: '2026-12-29T08:00:00.000Z'
+    };
+    assert.deepEqual(
+      resolveDiagnosticCardInitialStateWithFallback({
+        messageId: 'msg_old_1',
+        firstDiagnosticMessageIdOfDate: 'msg_old_1',
+        targetActual: emptyTarget,
+        legacyActual
+      }),
+      { initialDiagnostics: legacyDiags, initialStuckPoint: '旧逻辑错位记录' }
+    );
+    assert.deepEqual(
+      resolveDiagnosticCardInitialStateWithFallback({
+        messageId: 'msg_new_2',
+        firstDiagnosticMessageIdOfDate: 'msg_old_1',
+        targetActual: emptyTarget,
+        legacyActual
+      }),
+      {}
+    );
+  });
+
+  it('persists diagnosticPrompt snapshot and keeps actual.submitted unchanged when submitting diagnostics', async () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+        clear: () => store.clear()
+      },
+      dispatchEvent: () => true
+    };
+    resetDexieReadyForReload();
+
+    try {
+      const targetDate = '2026-12-29';
+      const diagText = [
+        `【${targetDate}计划】`,
+        '',
+        '【诊断题】闭卷 10 分钟',
+        '1. 求积分 $\\int_0^1 x\\,dx$',
+        '',
+        COACH_ANSWER_SEPARATOR,
+        '',
+        '1. - 答案：$1/2$'
+      ].join('\n');
+
+      // 写入诊断题快照
+      const savedSnap = await saveCoachDiagnosticPromptForDate({
+        targetDate,
+        messageId: 'diag_msg_1',
+        rawText: diagText,
+        createdAt: '2026-12-28T21:30:00.000Z'
+      });
+      assert.equal(savedSnap.diagnosticPrompt?.messageId, 'diag_msg_1');
+      assert.equal(savedSnap.diagnosticPrompt?.rawText, diagText);
+
+      // 更旧时间的消息不得覆盖最新诊断快照
+      const afterOlder = await saveCoachDiagnosticPromptForDate({
+        targetDate,
+        messageId: 'diag_msg_0',
+        rawText: 'older',
+        createdAt: '2026-12-28T20:00:00.000Z'
+      });
+      assert.equal(afterOlder.diagnosticPrompt?.messageId, 'diag_msg_1');
+
+      // 白天提交诊断成绩：保留 submitted: false 不误杀晚间汇报提醒
+      const afterSubmit = await submitCoachDiagnosticsForDate({
+        journalDate: targetDate,
+        messageId: 'diag_msg_1',
+        diagnostics: [
+          { index: 1, score: 10, maxScore: 10, mode: 'independent' },
+          { index: 2, score: 8, maxScore: 10, mode: 'independent' }
+        ],
+        stuckPoint: '无明显卡点'
+      });
+      assert.equal(afterSubmit.actual.submitted, false);
+      assert.equal(afterSubmit.actual.diagnosticMessageId, 'diag_msg_1');
+
+      // 周审计仍 100% 计入严格独立诊断率
+      const audit = computeWeeklyAuditSummary({
+        weekCode: 'W53',
+        startDate: '2026-12-28',
+        endDate: '2027-01-03',
+        journals: [afterSubmit],
+        mistakeMetas: []
+      });
+      assert.equal(audit.diagIndependentScore, 18);
+      assert.equal(audit.diagIndependentMax, 20);
+      assert.equal(audit.diagIndependentRate, 0.9);
+      assert.equal(audit.diagMet, true);
+
+      // 主页 21:10 晚间汇报提醒仍正常触发
+      const pill = resolveHomeAdaptivePill({
+        now: new Date(2026, 11, 29, 21, 10, 0),
+        todayJournal: afterSubmit,
+        weekPlan: createDefaultCoachWeekPlan(targetDate),
+        schedule: createDefaultCoachSchedule()
+      });
+      assert.equal(pill?.kind, 'evening_report');
+    } finally {
+      (globalThis as { window?: unknown }).window = prevWindow;
+      resetDexieReadyForReload();
     }
   });
 });

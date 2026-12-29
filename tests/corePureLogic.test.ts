@@ -59,6 +59,11 @@ import {
   migrateLegacyThemeId,
   normalizeCustomFontScope
 } from '../src/lib/theme/appearanceStorage.ts';
+import {
+  hydrateCustomFontFromDexie,
+  resetCustomFontLoaderForTests
+} from '../src/lib/theme/customFontLoader.ts';
+import { shouldUseMobileCaptureMenu } from '../src/lib/ui/mobileFocusGuard.ts';
 import { normalizeMathQuerySynonyms } from '../src/lib/search/cnMathTerms.ts';
 import { splitThinkBlocks } from '../src/lib/llm/reasoning.ts';
 import { verifyMathNumerically } from '../src/lib/agent/mathVerifier.ts';
@@ -69,6 +74,7 @@ import {
   chunkExamWithAiOrFallback
 } from '../src/lib/rag/aiExamChunker.ts';
 import {
+  AGENT_ATTACHMENT_ACCEPT,
   buildUserMessageContentWithAttachments,
   clearAttachmentFullTextStash,
   detectUnsupportedFormatGuidance,
@@ -3910,6 +3916,85 @@ describe('appearanceStorage customFontScope', () => {
       assert.equal(style.props.has('--font-display'), false);
       assert.equal(style.props.has('--font-ui'), false);
       assert.ok(!style.props.get('--font-reading')?.includes('SocraticCustomFont'));
+    });
+
+    it('hydrates custom font lazily on cold start, dedupes/caches repeated calls, and unregisters on empty id', async () => {
+      resetCustomFontLoaderForTests();
+      const loadedFaces: Array<{ family: string; status: string }> = [];
+      let loadCalls = 0;
+
+      const prevFontFace = (globalThis as { FontFace?: unknown }).FontFace;
+      const prevDocument = (globalThis as { document?: unknown }).document;
+      (globalThis as { FontFace?: unknown }).FontFace = class FakeFontFace {
+        family: string;
+        status = 'unloaded';
+        constructor(family: string, _source: ArrayBuffer) {
+          this.family = family;
+        }
+        async load() {
+          loadCalls += 1;
+          this.status = 'loaded';
+          return this;
+        }
+      };
+      (globalThis as { document?: unknown }).document = {
+        fonts: {
+          [Symbol.iterator]: () => loadedFaces[Symbol.iterator](),
+          add: (face: { family: string; status: string }) => {
+            loadedFaces.push(face);
+          },
+          delete: (face: { family: string; status: string }) => {
+            const idx = loadedFaces.indexOf(face);
+            if (idx >= 0) loadedFaces.splice(idx, 1);
+          }
+        }
+      };
+
+      try {
+        // 无 IndexedDB 的 Node 环境下两次失败优雅降级返回 false（不抛异常）
+        const missing = await hydrateCustomFontFromDexie('missing-asset-id', {
+          retryDelayMs: 0
+        });
+        assert.equal(missing, false);
+        assert.equal(loadCalls, 0);
+
+        // 模拟已注册字体后的空 ID 清理逻辑
+        loadedFaces.push({ family: 'SocraticCustomFont', status: 'loaded' });
+        const cleared = await hydrateCustomFontFromDexie(undefined);
+        assert.equal(cleared, false);
+        assert.equal(loadedFaces.length, 0);
+      } finally {
+        (globalThis as { FontFace?: unknown }).FontFace = prevFontFace;
+        (globalThis as { document?: unknown }).document = prevDocument;
+        resetCustomFontLoaderForTests();
+      }
+    });
+  });
+
+  describe('mobile media capture menu detection', () => {
+    it('shows capture menu on narrow or coarse-pointer devices and stays direct on desktop fine pointer', () => {
+      assert.equal(
+        shouldUseMobileCaptureMenu({
+          innerWidth: 375,
+          matchMedia: () => ({ matches: false })
+        }),
+        true
+      );
+      assert.equal(
+        shouldUseMobileCaptureMenu({
+          innerWidth: 1440,
+          matchMedia: (q) => ({ matches: q === '(pointer: coarse)' })
+        }),
+        true
+      );
+      assert.equal(
+        shouldUseMobileCaptureMenu({
+          innerWidth: 1440,
+          matchMedia: () => ({ matches: false })
+        }),
+        false
+      );
+      assert.ok(AGENT_ATTACHMENT_ACCEPT.includes('image/*'));
     });
   });
 });

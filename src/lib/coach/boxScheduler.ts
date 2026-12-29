@@ -21,6 +21,7 @@ import type {
   CoachWeekday,
   MistakeCoachMeta
 } from '../../types/coach';
+import { addDaysToDateKey } from '../db/studyPlanRepo';
 
 export const CN_WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'] as const;
 
@@ -714,6 +715,69 @@ export function resolveDiagnosticCardInitialState(params: {
       initialDiagnostics: actual.diagnostics,
       initialStuckPoint: actual.stuckPoint
     };
+  }
+
+  return {};
+}
+
+/**
+ * 解析诊断题真正归属的目标日期 YYYY-MM-DD：
+ * - 优先从正文解析 `【YYYY-MM-DD计划】`（兼容偶发空格）并校验年月日合法性；
+ * - 解析不到时兜底返回 `addDaysToDateKey(messageDateKey, 1)`，避免昨夜或跨午夜生成错位。
+ */
+export function resolveDiagnosticTargetDateKey(
+  rawText: string,
+  messageDateKey: string
+): string {
+  const match = /【(\d{4})-(\d{2})-(\d{2})\s*计划】/.exec(rawText);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const dt = new Date(Date.UTC(year, month - 1, day));
+    if (
+      dt.getUTCFullYear() === year &&
+      dt.getUTCMonth() === month - 1 &&
+      dt.getUTCDate() === day
+    ) {
+      return `${match[1]}-${match[2]}-${match[3]}`;
+    }
+  }
+  return addDaysToDateKey(messageDateKey, 1);
+}
+
+/**
+ * 按消息 ID 解析某张 CoachDiagnosticCard 的已保存诊断成绩回显（兼容旧逻辑错位历史数据）：
+ * - 先在目标日期 `targetActual` 查找；
+ * - 若未命中且提供了 `legacyActual`（前一日旧记录），仅做只读回退读取，不连带剧透后续新卡。
+ */
+export function resolveDiagnosticCardInitialStateWithFallback(params: {
+  messageId: string;
+  firstDiagnosticMessageIdOfDate?: string;
+  targetActual?: CoachJournalActual | null;
+  legacyActual?: CoachJournalActual | null;
+}): {
+  initialDiagnostics?: CoachDiagnosticActual[];
+  initialStuckPoint?: string;
+} {
+  const { messageId, firstDiagnosticMessageIdOfDate, targetActual, legacyActual } =
+    params;
+
+  const fromTarget = resolveDiagnosticCardInitialState({
+    messageId,
+    firstDiagnosticMessageIdOfDate,
+    actual: targetActual
+  });
+  if (fromTarget.initialDiagnostics) {
+    return fromTarget;
+  }
+
+  if (legacyActual && legacyActual !== targetActual) {
+    return resolveDiagnosticCardInitialState({
+      messageId,
+      firstDiagnosticMessageIdOfDate,
+      actual: legacyActual
+    });
   }
 
   return {};

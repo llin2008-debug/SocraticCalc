@@ -49,7 +49,11 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
+  const [confirmDeleteSessionId, setConfirmDeleteSessionId] = useState<
+    string | null
+  >(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const confirmDeleteRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!editingSessionId) return;
@@ -60,10 +64,15 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
     if (!open) {
       setEditingSessionId(null);
       setEditingTitle('');
+      setConfirmDeleteSessionId(null);
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (confirmDeleteSessionId) {
+          setConfirmDeleteSessionId(null);
+          return;
+        }
         if (editingSessionId) {
           setEditingSessionId(null);
           setEditingTitle('');
@@ -74,7 +83,29 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [editingSessionId, open, onClose]);
+  }, [confirmDeleteSessionId, editingSessionId, open, onClose]);
+
+  useEffect(() => {
+    if (!confirmDeleteSessionId) return;
+    const handleOutside = (event: MouseEvent | TouchEvent) => {
+      if (
+        confirmDeleteRef.current &&
+        !confirmDeleteRef.current.contains(event.target as Node)
+      ) {
+        setConfirmDeleteSessionId(null);
+      }
+    };
+    const timer = window.setTimeout(() => {
+      setConfirmDeleteSessionId(null);
+    }, 6000);
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [confirmDeleteSessionId]);
 
   if (!open) {
     return null;
@@ -217,6 +248,7 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                 const isActive = session.id === activeSessionId;
                 const isGenerating = session.id === sendingSessionId;
                 const isEditing = session.id === editingSessionId;
+                const isConfirmingDelete = confirmDeleteSessionId === session.id;
                 const isFinished = session.messages.some(
                   (m) => m.role === 'assistant' && m.readyForQuiz
                 );
@@ -231,6 +263,41 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                     : subjectMeta.id === 'calculus'
                       ? 'bg-accent-soft text-accent ring-1 ring-inset ring-accent/25'
                       : 'bg-surface text-ink/80 ring-1 ring-inset ring-ink/15';
+                if (isConfirmingDelete) {
+                  return (
+                    <div
+                      key={session.id}
+                      ref={confirmDeleteRef}
+                      data-drawer-delete-confirm={session.id}
+                      role="alertdialog"
+                      aria-label={`确认删除会话：${session.title}`}
+                      className="space-y-2 rounded-2xl border border-rose-500/35 bg-rose-500/[0.06] p-3"
+                    >
+                      <p className="truncate text-xs font-medium text-ink">
+                        确认删除「{session.title}」？
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSessionId(null)}
+                          className="sc-pressable inline-flex min-h-[32px] items-center justify-center rounded-xl border border-ink/15 bg-canvas px-3 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteSessionId(null);
+                            onDeleteSession(session.id);
+                          }}
+                          className="sc-pressable inline-flex min-h-[32px] items-center justify-center rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-rose-700"
+                        >
+                          确认删除
+                        </button>
+                      </div>
+                    </div>
+                  );
+                }
                 return (
                   <div
                     key={session.id}
@@ -341,8 +408,11 @@ export const SessionDrawer: React.FC<SessionDrawerProps> = ({
                             type="button"
                             aria-label={`删除会话：${session.title}`}
                             title="删除会话"
-                            onClick={() => onDeleteSession(session.id)}
-                            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-rose-500/15 hover:text-rose-600"
+                            onClick={() => {
+                              setEditingSessionId(null);
+                              setConfirmDeleteSessionId(session.id);
+                            }}
+                            className="sc-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-rose-500/15 hover:text-rose-600"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>

@@ -3,7 +3,10 @@ import {
   getAssetRecord,
   saveBlobAsAsset
 } from '../db/assets';
-import { ensureDexieReady } from '../db/migration';
+import {
+  ensureDexieReady,
+  resetDexieReadyForReload
+} from '../db/migration';
 
 export const CUSTOM_FONT_FACE_NAME = 'SocraticCustomFont';
 export const MAX_CUSTOM_FONT_BYTES = 20 * 1024 * 1024;
@@ -16,6 +19,13 @@ const ALLOWED_FONT_EXTENSIONS = new Map<string, string>([
 ]);
 
 let loadedFontAssetId: string | null = null;
+let inFlightHydration: { assetId: string; promise: Promise<boolean> } | null =
+  null;
+
+export function resetCustomFontLoaderForTests(): void {
+  loadedFontAssetId = null;
+  inFlightHydration = null;
+}
 
 /**
  * 清洗用户输入的本机字体名，剔除 CSS 注入字符与注释标记，仅保留安全字体名称文本
@@ -137,10 +147,13 @@ export async function uploadCustomFontFile(
 }
 
 /**
- * 应用水合后从 Dexie 异步加载并注册已保存的自定义字体（失败静默降级不报错）
+ * 应用冷启动水合后从 Dexie 异步加载并注册已保存的自定义字体：
+ * - 并发调用按 assetId 去重；已加载且 document.fonts 校验通过时直接幂等返回
+ * - 针对 PWA 冷启动 IndexedDB 偶发未就绪增加 1 次轻量延迟重试（默认 300ms）
  */
 export async function hydrateCustomFontFromDexie(
-  assetId?: string
+  assetId?: string,
+  options: { retryDelayMs?: number } = {}
 ): Promise<boolean> {
   const trimmedId = assetId?.trim();
   if (!trimmedId) {
@@ -154,21 +167,72 @@ export async function hydrateCustomFontFromDexie(
     return true;
   }
 
-  try {
-    const ready = await ensureDexieReady();
-    if (!ready.ok || ready.fallbackToLocalStorage) {
-      return false;
+  if (inFlightHydration && inFlightHydration.assetId === trimmedId) {
+    return inFlightHydration.promise;
+  }
+
+  const retryDelayMs =
+    typeof options.retryDelayMs === 'number' && options.retryDelayMs >= 0
+      ? options.retryDelayMs
+      : 300;
+
+  const task = (async (): Promise<boolean> => {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        if (attempt > 0) {
+          if (retryDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+          }
+          resetDexieReadyForReload();
+        }
+        const ready = await ensureDexieReady();
+        if (!ready.ok || ready.fallbackToLocalStorage) {
+          if (attempt === 0) continue;
+          console.warn(
+            `[customFontLoader] IndexedDB 未就绪，跳过自定义字体恢复：${trimmedId}`
+          );
+          return false;
+        }
+        const record = await getAssetRecord(trimmedId);
+        if (!record) {
+          if (attempt === 0) continue;
+          console.warn(
+            `[customFontLoader] 未在本地资产库找到自定义字体：${trimmedId}`
+          );
+          return false;
+        }
+        const buffer = await record.blob.arrayBuffer();
+        await registerFontFaceFromBuffer(buffer);
+        if (hasRegisteredCustomFontFace()) {
+          loadedFontAssetId = trimmedId;
+          return true;
+        }
+        if (attempt === 1) {
+          console.warn(
+            `[customFontLoader] 自定义字体注册后校验未通过：${trimmedId}`
+          );
+          return false;
+        }
+      } catch (err) {
+        if (attempt === 1) {
+          console.warn(
+            `[customFontLoader] 自定义字体冷启动加载失败（${trimmedId}）：`,
+            err
+          );
+          return false;
+        }
+      }
     }
-    const record = await getAssetRecord(trimmedId);
-    if (!record) {
-      return false;
-    }
-    const buffer = await record.blob.arrayBuffer();
-    await registerFontFaceFromBuffer(buffer);
-    loadedFontAssetId = trimmedId;
-    return true;
-  } catch {
     return false;
+  })();
+
+  inFlightHydration = { assetId: trimmedId, promise: task };
+  try {
+    return await task;
+  } finally {
+    if (inFlightHydration?.promise === task) {
+      inFlightHydration = null;
+    }
   }
 }
 

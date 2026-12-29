@@ -11,6 +11,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
   Flame,
   Lock,
   Play,
@@ -18,6 +19,7 @@ import {
   ShieldAlert,
   SlidersHorizontal
 } from 'lucide-react';
+import { resolveDiagnosticCardInitialState } from '../../lib/coach/boxScheduler';
 import { formatCoachCompactText } from '../../lib/coach/coachContextBuilder';
 import type {
   CoachJournalRecord,
@@ -38,6 +40,7 @@ export interface CoachPlanSectionProps {
   onStepCourseCursor: (subjectId: string) => void;
   onToggleHighPressure: (next: boolean) => void;
   onOpenReviewModal: () => void;
+  onOpenDiagnosticModal?: () => void;
   onOpenImportModal: () => void;
   onExportCoachIcs: () => void;
   onTriggerEveningReport: () => void;
@@ -61,6 +64,7 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
   onStepCourseCursor,
   onToggleHighPressure,
   onOpenReviewModal,
+  onOpenDiagnosticModal,
   onOpenImportModal,
   onExportCoachIcs,
   onTriggerEveningReport,
@@ -165,6 +169,79 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
           )}
         </div>
       )}
+
+      {/* 今日闭卷诊断入口（由教练轨自动同步至目标日期 Journal.diagnosticPrompt） */}
+      {todayJournal?.diagnosticPrompt && onOpenDiagnosticModal && (() => {
+        const prompt = todayJournal.diagnosticPrompt;
+        const initState = resolveDiagnosticCardInitialState({
+          messageId: prompt.messageId,
+          firstDiagnosticMessageIdOfDate: prompt.messageId,
+          actual: todayJournal.actual
+        });
+        const savedDiags = initState.initialDiagnostics;
+        const isCompleted = Boolean(
+          savedDiags?.some((d) => d.score !== null || d.mode !== 'not_done')
+        );
+        const totalScore = isCompleted
+          ? savedDiags!.reduce((sum, d) => sum + (d.score ?? 0), 0)
+          : 0;
+        const totalMax = isCompleted
+          ? savedDiags!.reduce((sum, d) => sum + d.maxScore, 0)
+          : 20;
+
+        return (
+          <div
+            data-coach-diagnostic-entry="true"
+            className="flex items-center justify-between gap-2 rounded-xl border border-ink/10 bg-canvas px-2.5 py-2 text-xs"
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <ClipboardCheck
+                className={`mt-0.5 h-4 w-4 shrink-0 ${
+                  isCompleted
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-accent'
+                }`}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium text-ink">
+                    今日闭卷诊断（10 分钟）
+                  </span>
+                  {isCompleted && (
+                    <span
+                      data-coach-diagnostic-score-badge="true"
+                      className="tabular-nums rounded-full bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+                    >
+                      ✓ 已完成 {totalScore}/{totalMax}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                  {isCompleted
+                    ? '成绩已同步至教练实绩，可点击查看解析或修改'
+                    : '闭卷计时作答，提交自动同步至教练轨'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-coach-open-diagnostic-btn="true"
+              onClick={onOpenDiagnosticModal}
+              className="sc-pressable inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent-soft px-2 py-1 text-[10px] font-semibold text-accent hover:bg-accent/15"
+            >
+              {isCompleted ? (
+                <span>查看/修改</span>
+              ) : (
+                <>
+                  <Play className="h-2.5 w-2.5" />
+                  <span>开始诊断</span>
+                </>
+              )}
+            </button>
+          </div>
+        );
+      })()}
 
       {/* 确定性今日盒子列表 */}
       {boxes.length === 0 ? (

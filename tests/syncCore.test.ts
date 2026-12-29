@@ -273,6 +273,66 @@ describe('Domain-partitioned conflict-free mergeEngine', () => {
     assert.equal(res.value.actual.stuckPoint, '分部积分选 u 绕远');
   });
 
+  it('merges CoachJournal diagnosticPrompt independently and marks journal as non-fresh', () => {
+    const baseJournal: CoachJournalRecord = {
+      date: '2026-12-29',
+      weekdayLabel: '二',
+      tier: 'B',
+      bottleneckSnapshot: '',
+      planBoxes: [],
+      elasticSlots: [],
+      planUpdatedAt: '2026-12-28T20:00:00.000Z',
+      actual: {
+        boxResults: [],
+        diagnostics: [{ index: 1, score: null, maxScore: 10, mode: 'not_done' }],
+        stuckPoint: '',
+        submitted: false,
+        updatedAt: '2026-12-28T20:00:00.000Z'
+      },
+      updatedAt: '2026-12-28T20:00:00.000Z'
+    };
+
+    const withPromptLocal: CoachJournalRecord = {
+      ...baseJournal,
+      diagnosticPrompt: {
+        messageId: 'pa_a_2',
+        rawText: '【2026-12-29计划】\n新诊断',
+        createdAt: '2026-12-28T22:00:00.000Z'
+      },
+      updatedAt: '2026-12-28T22:00:00.000Z'
+    };
+    const withNewerActualRemote: CoachJournalRecord = {
+      ...baseJournal,
+      diagnosticPrompt: {
+        messageId: 'pa_a_1',
+        rawText: '【2026-12-29计划】\n旧诊断',
+        createdAt: '2026-12-28T21:00:00.000Z'
+      },
+      actual: {
+        ...baseJournal.actual,
+        diagnostics: [{ index: 1, score: 10, maxScore: 10, mode: 'independent' }],
+        updatedAt: '2026-12-29T10:00:00.000Z'
+      },
+      updatedAt: '2026-12-29T10:00:00.000Z'
+    };
+
+    assert.equal(isFreshDefaultCoachJournal(baseJournal), true);
+    assert.equal(isFreshDefaultCoachJournal(withPromptLocal), false);
+
+    const res = mergeCoachJournalRecord(
+      { value: withPromptLocal, updatedAt: withPromptLocal.updatedAt, deleted: false },
+      {
+        value: withNewerActualRemote,
+        updatedAt: withNewerActualRemote.updatedAt,
+        deleted: false
+      }
+    );
+    assert.equal(res.winner, 'merged');
+    assert.equal(res.needsPushBack, true);
+    assert.equal(res.value?.diagnosticPrompt?.messageId, 'pa_a_2');
+    assert.equal(res.value?.actual.diagnostics[0].score, 10);
+  });
+
   it('protects MistakeCoachMeta independentPasses monotonically and merges Flashcard SM-2 by lastReviewedAt', () => {
     const localMeta: MistakeCoachMeta = {
       mistakeId: 'm1',

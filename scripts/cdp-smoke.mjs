@@ -397,6 +397,17 @@ async function run() {
     assert(mobileHomeOverflow <= 376, `移动端首页存在横向溢出: ${mobileHomeOverflow}`);
     checks.push(`mobile:home-no-overflow(${mobileHomeOverflow}px)`);
 
+    // 校验移动端主页「拍题 / PDF」弹出拍照 + 相册双项悬浮菜单
+    await cdp.eval(`document.querySelector('[data-home-media-btn="true"]').click()`);
+    await cdp.waitFor(
+      `document.querySelector('[data-media-capture-popover="true"] [data-media-capture-camera="true"]') && document.querySelector('[data-media-capture-popover="true"] [data-media-capture-picker="true"]')`,
+      '移动端主页拍照悬浮菜单展开'
+    );
+    await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await sleep(80);
+    await cdp.eval(`document.body.click()`);
+    checks.push('mobile:home-camera-capture-popover');
+
     // 校验 home 顶栏无重复小字且新建按钮为主色
     const mobileHomeTopbar = await cdp.eval(`(() => {
       const hasTitle = Boolean(document.querySelector('[data-mobile-topbar-title="true"]'));
@@ -588,6 +599,23 @@ async function run() {
       `document.querySelector('[data-mobile-drawer="true"] [data-sidebar-session="smoke_session_matrix"]')`,
       '侧栏出现烟测矩阵会话'
     );
+    // 校验侧栏删除会话行内二次确认（点击删除不直接删除，点击取消后复位）
+    await cdp.eval(
+      `document.querySelector('[data-mobile-drawer="true"] [data-delete-session-btn="smoke_session_matrix"]').click()`
+    );
+    await cdp.waitFor(
+      `document.querySelector('[data-mobile-drawer="true"] [data-session-delete-confirm="smoke_session_matrix"]')`,
+      '侧栏出现行内删除二次确认'
+    );
+    await cdp.eval(
+      `document.querySelector('[data-mobile-drawer="true"] [data-session-delete-cancel="smoke_session_matrix"]').click()`
+    );
+    await cdp.waitFor(
+      `!document.querySelector('[data-mobile-drawer="true"] [data-session-delete-confirm="smoke_session_matrix"]') && document.querySelector('[data-mobile-drawer="true"] [data-sidebar-session="smoke_session_matrix"]')`,
+      '取消删除后会话保留且复位'
+    );
+    checks.push('mobile:sidebar-inline-delete-confirm');
+
     await cdp.eval(
       `document.querySelector('[data-mobile-drawer="true"] [data-sidebar-session="smoke_session_matrix"]').click()`
     );

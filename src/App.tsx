@@ -85,6 +85,7 @@ import {
   loadAppearanceConfig,
   saveAppearanceConfig
 } from './lib/theme/appearanceStorage';
+import { hydrateCustomFontFromDexie } from './lib/theme/customFontLoader';
 import type {
   ExamSetWithStats,
   PendingExamQuestionLaunch
@@ -246,6 +247,7 @@ export default function App() {
     null
   );
   const [coachReviewModalOpen, setCoachReviewModalOpen] = useState(false);
+  const [coachDiagnosticModalOpen, setCoachDiagnosticModalOpen] = useState(false);
   const [coachToolboxOpen, setCoachToolboxOpen] = useState(false);
   const [personalizationOpen, setPersonalizationOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -757,6 +759,29 @@ export default function App() {
     saveAppearanceConfig(appearance, customThemes);
   }, [appearance, customThemes, pluginsHydrated]);
 
+  const appearanceRef = useRef(appearance);
+  appearanceRef.current = appearance;
+  const customThemesRef = useRef(customThemes);
+  customThemesRef.current = customThemes;
+
+  // PWA 冷启动自动从 IndexedDB 恢复已上传的自定义字体（不依赖打开外观面板）
+  useEffect(() => {
+    let cancelled = false;
+    void hydrateCustomFontFromDexie(appearance.customFontAssetId).then(
+      (loaded) => {
+        if (!cancelled && loaded) {
+          applyAppearanceToDocument(
+            appearanceRef.current,
+            customThemesRef.current
+          );
+        }
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [appearance.customFontAssetId, storageRevision]);
+
   // 关闭抽认卡插件时，若当前正停留在抽认卡 Tab 则自动切回对话
   useEffect(() => {
     if (!appearance.flashcardPluginEnabled && activeTab === 'flashcards') {
@@ -1246,11 +1271,14 @@ export default function App() {
     personalizationOpen ||
     personalAgentDrawerOpen ||
     coachReviewModalOpen ||
+    coachDiagnosticModalOpen ||
     coachToolboxOpen ||
     mobileSidebarOpen;
 
   const handleCloseTopOverlay = useCallback(() => {
-    if (coachReviewModalOpen) {
+    if (coachDiagnosticModalOpen) {
+      setCoachDiagnosticModalOpen(false);
+    } else if (coachReviewModalOpen) {
       setCoachReviewModalOpen(false);
     } else if (coachToolboxOpen) {
       setCoachToolboxOpen(false);
@@ -1267,6 +1295,7 @@ export default function App() {
       setMobileSidebarOpen(false);
     }
   }, [
+    coachDiagnosticModalOpen,
     coachReviewModalOpen,
     coachToolboxOpen,
     mobileSidebarOpen,
@@ -1613,6 +1642,7 @@ export default function App() {
                 onConsumeRequestedPlanOpen={() => setRequestedAgentPlanOpen(null)}
                 onOpenPlanPage={() => navigateToTab('plan')}
                 onOpenReviewModal={() => setCoachReviewModalOpen(true)}
+                onOpenDiagnosticModal={() => setCoachDiagnosticModalOpen(true)}
                 onOpenToolboxModal={() => setCoachToolboxOpen(true)}
                 onToggleExpanded={() => {
                   const targetTab =
@@ -1903,6 +1933,7 @@ export default function App() {
                   navigateToTab('plan');
                 }}
                 onOpenReviewModal={() => setCoachReviewModalOpen(true)}
+                onOpenDiagnosticModal={() => setCoachDiagnosticModalOpen(true)}
                 onOpenToolboxModal={() => setCoachToolboxOpen(true)}
                 onToggleExpanded={() => {
                   setPersonalAgentDrawerOpen(false);
@@ -1938,13 +1969,15 @@ export default function App() {
         }}
       />
 
-      {(coachReviewModalOpen || coachToolboxOpen) && (
+      {(coachReviewModalOpen || coachDiagnosticModalOpen || coachToolboxOpen) && (
         <React.Suspense fallback={null}>
           <LazySharedCoachModals
             reviewOpen={coachReviewModalOpen}
+            diagnosticOpen={coachDiagnosticModalOpen}
             toolboxOpen={coachToolboxOpen}
             planRevision={combinedAuxRevision}
             onCloseReview={() => setCoachReviewModalOpen(false)}
+            onCloseDiagnostic={() => setCoachDiagnosticModalOpen(false)}
             onCloseToolbox={() => setCoachToolboxOpen(false)}
             onDataMutated={() => {
               setAuxDataRevision((prev) => prev + 1);

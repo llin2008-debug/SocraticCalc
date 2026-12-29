@@ -79,6 +79,7 @@ export interface AgentPlanPageProps {
   planRevision: number;
   bridge: PersonalAgentHostBridge;
   onOpenReviewModal: () => void;
+  onOpenDiagnosticModal?: () => void;
   onOpenToolboxModal: () => void;
   onStartEveningReport: (draft: string) => void;
   onOpenAgent: (track?: 'general' | 'coach') => void;
@@ -108,6 +109,7 @@ interface AgentPlanViewProps {
   studyPlan: StudyPlanData;
   onStudyPlanChange: (next: StudyPlanData) => void;
   onOpenReviewModal: () => void;
+  onOpenDiagnosticModal?: () => void;
   onOpenToolboxModal: () => void;
   onStartEveningReport: (draft: string) => void;
   onOpenAgent: (track?: 'general' | 'coach') => void;
@@ -124,6 +126,7 @@ const AgentPlanView: React.FC<AgentPlanViewProps> = ({
   studyPlan,
   onStudyPlanChange,
   onOpenReviewModal,
+  onOpenDiagnosticModal,
   onOpenToolboxModal,
   onStartEveningReport,
   onOpenAgent,
@@ -551,6 +554,7 @@ const AgentPlanView: React.FC<AgentPlanViewProps> = ({
       onStepCourseCursor={(subjId) => void coach.handleStepCourseCursor(subjId)}
       onToggleHighPressure={coach.setHighPressureMode}
       onOpenReviewModal={onOpenReviewModal}
+      onOpenDiagnosticModal={onOpenDiagnosticModal}
       onOpenImportModal={onOpenToolboxModal}
       onExportCoachIcs={() => void handleExportCoachIcs()}
       onTriggerEveningReport={() =>
@@ -732,6 +736,7 @@ const StandaloneAgentPlanPage: React.FC<AgentPlanPageProps> = ({
   planRevision,
   bridge,
   onOpenReviewModal,
+  onOpenDiagnosticModal,
   onOpenToolboxModal,
   onStartEveningReport,
   onOpenAgent,
@@ -775,6 +780,7 @@ const StandaloneAgentPlanPage: React.FC<AgentPlanPageProps> = ({
       studyPlan={studyPlan}
       onStudyPlanChange={setStudyPlan}
       onOpenReviewModal={onOpenReviewModal}
+      onOpenDiagnosticModal={onOpenDiagnosticModal}
       onOpenToolboxModal={onOpenToolboxModal}
       onStartEveningReport={onStartEveningReport}
       onOpenAgent={onOpenAgent}

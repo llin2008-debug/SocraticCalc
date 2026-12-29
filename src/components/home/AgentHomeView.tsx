@@ -26,6 +26,8 @@ import type { GemPlugin } from '../../types/plugin';
 import { SUBJECT_LABELS, type ChatSession } from '../chat/chatStorage';
 import type { SubjectDefinition } from '../../types/subject';
 import { resolveSubjectMeta } from '../../lib/subjects/subjectStorage';
+import { shouldUseMobileCaptureMenu } from '../../lib/ui/mobileFocusGuard';
+import { MobileMediaCapturePopover } from '../common/MobileMediaCapturePopover';
 
 export const DAILY_REVIEW_SKIP_STORAGE_KEY =
   'socraticcalc_daily_review_skip_v1';
@@ -118,7 +120,10 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
     left: number;
     maxHeight: number;
   } | null>(null);
+  const [captureMenuOpen, setCaptureMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaBtnRef = useRef<HTMLButtonElement | null>(null);
   const promptTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isComposingRef = useRef(false);
   const gemTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -274,7 +279,7 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const file = Array.from(e.target.files ?? [])[0];
     e.target.value = '';
     if (!file) return;
     onUploadMedia(file, selectedGemId);
@@ -415,16 +420,42 @@ export const AgentHomeView: React.FC<AgentHomeViewProps> = ({
               className="hidden"
               onChange={handleFileChange}
             />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={handleFileChange}
+            />
             <button
+              ref={mediaBtnRef}
               type="button"
               data-home-media-btn="true"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
+              aria-haspopup="menu"
+              aria-expanded={captureMenuOpen}
+              onClick={() => {
+                if (shouldUseMobileCaptureMenu()) {
+                  setCaptureMenuOpen((prev) => !prev);
+                } else {
+                  fileInputRef.current?.click();
+                }
+              }}
+              className="sc-pressable inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-surface hover:text-ink"
               title="拍照传题或导入 PDF 切题"
             >
               <ImagePlus className="h-3.5 w-3.5" />
               <span>拍题 / PDF</span>
             </button>
+            <MobileMediaCapturePopover
+              open={captureMenuOpen}
+              anchorRef={mediaBtnRef}
+              placement="bottom"
+              pickerLabel="相册 / PDF"
+              onSelectCamera={() => cameraInputRef.current?.click()}
+              onSelectPicker={() => fileInputRef.current?.click()}
+              onClose={() => setCaptureMenuOpen(false)}
+            />
 
             {enabledGems.length > 0 && selectedGem && (
               <div className="relative inline-flex items-center">

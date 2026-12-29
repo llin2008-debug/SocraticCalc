@@ -214,6 +214,12 @@ export interface CoachParsedOutput {
   generatedAt: string;
 }
 
+export interface CoachDiagnosticPromptSnapshot {
+  messageId: string;
+  rawText: string;
+  createdAt: string;
+}
+
 export interface CoachJournalRecord {
   /** YYYY-MM-DD */
   date: string;
@@ -226,6 +232,8 @@ export interface CoachJournalRecord {
   planUpdatedAt: string;
   actual: CoachJournalActual;
   coachOutput?: CoachParsedOutput;
+  /** 目标日期的闭卷诊断题快照（可选，向后兼容旧记录与 E2EE 同步，不升级 SCHEMA_VERSION） */
+  diagnosticPrompt?: CoachDiagnosticPromptSnapshot;
   updatedAt: string;
 }
 

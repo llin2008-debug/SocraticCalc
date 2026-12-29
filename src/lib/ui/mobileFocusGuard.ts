@@ -5,6 +5,7 @@
  */
 
 export const MOBILE_TOUCH_BREAKPOINT_PX = 768;
+export const MOBILE_CAPTURE_BREAKPOINT_PX = 1024;
 
 export interface ViewportMatchEnv {
   innerWidth?: number;
@@ -22,6 +23,41 @@ export function isMobileTouchViewport(env?: ViewportMatchEnv): boolean {
         ? window.innerWidth
         : 1024;
   if (width < MOBILE_TOUCH_BREAKPOINT_PX) {
+    return true;
+  }
+
+  const mm =
+    env?.matchMedia ??
+    (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia.bind(window)
+      : undefined);
+
+  if (mm) {
+    try {
+      if (mm('(pointer: coarse)').matches) {
+        return true;
+      }
+    } catch {
+      // 忽略受限环境 matchMedia 异常
+    }
+  }
+
+  return false;
+}
+
+/**
+ * 判断传图/附件入口是否应弹出移动端「拍照 / 相册」双项悬浮菜单：
+ * - 命中视口宽度 < 1024px (< lg) 或 `(pointer: coarse)` 触控设备时返回 true；
+ * - 桌面宽屏精细指针设备返回 false，保持单击直开文件选择器。
+ */
+export function shouldUseMobileCaptureMenu(env?: ViewportMatchEnv): boolean {
+  const width =
+    typeof env?.innerWidth === 'number'
+      ? env.innerWidth
+      : typeof window !== 'undefined'
+        ? window.innerWidth
+        : 1024;
+  if (width < MOBILE_CAPTURE_BREAKPOINT_PX) {
     return true;
   }
 

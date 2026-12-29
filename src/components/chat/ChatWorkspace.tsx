@@ -62,8 +62,10 @@ import {
 } from '../../lib/search/searchConfigStorage';
 import {
   focusElementIfDesktop,
-  shouldAllowAutoFocus
+  shouldAllowAutoFocus,
+  shouldUseMobileCaptureMenu
 } from '../../lib/ui/mobileFocusGuard';
+import { MobileMediaCapturePopover } from '../common/MobileMediaCapturePopover';
 import {
   classifySubjectStrongMatch,
   loadSubjects,
@@ -2828,8 +2830,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   handleImageFileRef.current = handleImageFile;
 
+  const [captureMenuOpen, setCaptureMenuOpen] = useState(false);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadBtnRef = useRef<HTMLButtonElement | null>(null);
   const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+    const file = Array.from(event.target.files ?? [])[0];
     event.target.value = '';
     if (file) {
       void handleImageFile(file, 'upload');
@@ -5316,6 +5321,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               onChange={handleFileInputChange}
               className="hidden"
             />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleFileInputChange}
+              className="hidden"
+            />
 
             <textarea
               ref={textareaRef}
@@ -5369,15 +5382,34 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
               <div className="flex items-center gap-1">
                 <button
+                  ref={uploadBtnRef}
                   type="button"
+                  data-chat-upload-btn="true"
                   aria-label="上传题目截图"
+                  aria-haspopup="menu"
+                  aria-expanded={captureMenuOpen}
                   title="上传题目图片（支持 Ctrl+V 粘贴截图或拖拽入框）"
                   disabled={isCompressingImage || isSendingAny}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:w-9"
+                  onClick={() => {
+                    if (shouldUseMobileCaptureMenu()) {
+                      setCaptureMenuOpen((prev) => !prev);
+                    } else {
+                      fileInputRef.current?.click();
+                    }
+                  }}
+                  className="sc-pressable inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-ink/5 hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 sm:h-9 sm:w-9"
                 >
                   <ImagePlus className="h-4 w-4" />
                 </button>
+                <MobileMediaCapturePopover
+                  open={captureMenuOpen}
+                  anchorRef={uploadBtnRef}
+                  placement="top"
+                  pickerLabel="相册选图"
+                  onSelectCamera={() => cameraInputRef.current?.click()}
+                  onSelectPicker={() => fileInputRef.current?.click()}
+                  onClose={() => setCaptureMenuOpen(false)}
+                />
 
                 <button
                   type="button"

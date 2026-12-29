@@ -6,6 +6,7 @@
  */
 
 import type {
+  CoachDiagnosticActual,
   CoachErrorCategory,
   CoachExamLockEntry,
   CoachJournalRecord,
@@ -643,6 +644,83 @@ export async function refreshAndSaveCoachJournal(
 ): Promise<CoachJournalRecord> {
   const refreshed = await ensureCoachJournalForDate(targetDate);
   return saveCoachJournal(refreshed);
+}
+
+/**
+ * 统一提交目标日期的闭卷诊断题成绩：
+ * - 保留原 `actual.submitted` 不提前置 `true`，确保白天做完诊断后当晚 21:00 仍提醒晚间汇报
+ * - 周审计与晚间汇报上下文均独立读取 diagnostics，不受 submitted 标记影响
+ */
+export async function submitCoachDiagnosticsForDate(params: {
+  diagnostics: CoachDiagnosticActual[];
+  stuckPoint?: string;
+  journalDate: string;
+  messageId?: string;
+}): Promise<CoachJournalRecord> {
+  const { diagnostics, stuckPoint, journalDate, messageId } = params;
+  const journal = await ensureCoachJournalForDate(journalDate);
+  const nowIso = new Date().toISOString();
+  const nextByMsg = messageId
+    ? {
+        ...(journal.actual.diagnosticsByMessageId ?? {}),
+        [messageId]: {
+          diagnostics,
+          ...(stuckPoint ? { stuckPoint } : {}),
+          savedAt: nowIso
+        }
+      }
+    : journal.actual.diagnosticsByMessageId;
+
+  return saveCoachJournal({
+    ...journal,
+    actual: {
+      ...journal.actual,
+      diagnostics,
+      ...(messageId ? { diagnosticMessageId: messageId } : {}),
+      ...(nextByMsg ? { diagnosticsByMessageId: nextByMsg } : {}),
+      stuckPoint: stuckPoint || journal.actual.stuckPoint,
+      submitted: journal.actual.submitted,
+      updatedAt: nowIso
+    }
+  });
+}
+
+/**
+ * 将某套诊断题快照持久化至对应目标日期 `CoachJournalRecord.diagnosticPrompt`
+ * - 同日多套诊断题以 `createdAt` 最新者为准；相同消息且内容未变则幂等跳过写盘
+ */
+export async function saveCoachDiagnosticPromptForDate(params: {
+  targetDate: string;
+  messageId: string;
+  rawText: string;
+  createdAt: string;
+}): Promise<CoachJournalRecord> {
+  const { targetDate, messageId, rawText, createdAt } = params;
+  const journal = await ensureCoachJournalForDate(targetDate);
+  const existing = journal.diagnosticPrompt;
+  if (existing) {
+    if (existing.messageId === messageId && existing.rawText === rawText) {
+      return journal;
+    }
+    const existingMs = Date.parse(existing.createdAt);
+    const nextMs = Date.parse(createdAt);
+    if (
+      Number.isFinite(existingMs) &&
+      Number.isFinite(nextMs) &&
+      existingMs > nextMs
+    ) {
+      return journal;
+    }
+  }
+
+  return saveCoachJournal({
+    ...journal,
+    diagnosticPrompt: {
+      messageId,
+      rawText,
+      createdAt
+    }
+  });
 }
 
 // ---------------- 4. 「本周教练 Wxx」双轨独立线程与周日自动封存滚周 ----------------

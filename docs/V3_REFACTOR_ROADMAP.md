@@ -102,3 +102,24 @@
   - **长期记忆（`MemoryPanelView.tsx`）**：移动端精简配额括号说明与 `安全边界` 段落；搜索框与学科筛选收入 `.sc-collapse` 折叠面板（带激活计数角标），保留类型 Tab 与 `新增记忆` 直达；开关/按钮补 `.sc-pressable`，提示条补 `.sc-popover-enter`。
   - **创造工坊（`CreatorStudioView.tsx`）**：移动端隐藏副标题冗长的三段 KB 配额参数（桌面保留完整显示），分区 Tab 与 `新增学习方向` 补 `.sc-pressable`，提示条补 `.sc-popover-enter`。
 - **验收标准**：`npm run typecheck`、`npm test`、`npm run build` 与扩展后的 `node scripts/cdp-smoke.mjs`（含 375px 下 `rag`、`flashcards`、`memory`、`studio` 零横向溢出、长期记忆折叠筛选及外观弹层作用域三段开关）全部 0 报错通过。
+
+## Phase 4.7：移动端实测 5 项修复与体验升级
+
+- [x] **任务 1：修复诊断题日期归属错位 Bug**
+  - `src/lib/coach/boxScheduler.ts` 新增 `resolveDiagnosticTargetDateKey(rawText, messageDateKey)`（优先解析 `【YYYY-MM-DD计划】` 并校验日期合法性，兜底 `addDaysToDateKey(messageDateKey, 1)`）与 `resolveDiagnosticCardInitialStateWithFallback`（目标日未命中时仅只读回退旧逻辑写在前一日的记录，不串到同日新卡）。
+  - `src/components/agent/CoachDiagnosticCard.tsx` 提交按钮与已保存徽章显式标注目标日期（`写入/更新 MM-DD 实际` / `已同步写入 MM-DD 实际`）。
+  - `src/lib/coach/coachRepo.ts` 抽出 `submitCoachDiagnosticsForDate`，提交诊断分保留原 `actual.submitted` 不提前置 `true`（避免白天做完诊断后当晚 21:00 主页跳过晚间汇报提醒）。
+- [x] **任务 2：同步诊断题至计划页「今日学习盒」与专注弹窗**
+  - `src/types/coach.ts` 新增向后兼容可选字段 `CoachJournalRecord.diagnosticPrompt`（不升级 `SCHEMA_VERSION`）；`src/lib/sync/mergeEngine.ts` 补齐 `diagnosticPrompt` 独立时间戳合并与 `isFreshDefaultCoachJournal` 识别。
+  - `src/lib/coach/coachRepo.ts`、`useCoachTrack.ts`、`PersonalAgentPane.tsx` 实时落盘并自动补写今日缺失的 `diagnosticPrompt` 快照。
+  - `CoachPlanSection.tsx` 在「今日学习盒」新增「今日闭卷诊断（10 分钟）」入口（未完成显示 `▷ 开始诊断`，已完成显示总分徽章），点击唤起 `CoachDiagnosticModal.tsx`（挂入 `SharedCoachModals.tsx` 按需懒加载，复用 `CoachDiagnosticCard` `diagnosticOnly` 专注模式）并与教练轨双向同步。
+- [x] **任务 3：修复 PWA 冷启动自定义字体不加载**
+  - `src/lib/theme/customFontLoader.ts` 增加并发去重、1 次 300ms 延迟重试、`document.fonts` 校验通过才标记已加载与可读 `console.warn` 日志。
+  - `src/App.tsx` 顶层挂载冷启动自动水合（不依赖打开 `PersonalizationPopover`），加载完成后立即按当前 `customFontScope` 重新调用 `applyAppearanceToDocument`。
+- [x] **任务 4：删除对话行内防误删二次确认**
+  - `src/components/layout/AppSidebar.tsx`（桌面与移动端抽屉）与 `src/components/chat/SessionDrawer.tsx` 均改为行内紧凑二次确认（等宽 `取消` + 红色 `确认删除`，带 `.sc-pressable` 与外部点击 / `Escape` / 切页 / 6s 自动复位），不使用阻塞式 `window.confirm()`。
+- [x] **任务 5：复用原传图入口支持手机直连相机拍照（零新增按钮/图标）**
+  - `src/lib/ui/mobileFocusGuard.ts` 新增 `shouldUseMobileCaptureMenu`（`< 1024px` 或 `pointer: coarse`）；新建 `src/components/common/MobileMediaCapturePopover.tsx`（Portal 边界夹紧 + `.sc-popover-enter`）。
+  - 覆盖解题对话（`ChatWorkspace.tsx`）、个人助手 `agent`（`PersonalAgentPane.tsx` + `AGENT_ATTACHMENT_ACCEPT` 补 `image/*`）、今日主页（`AgentHomeView.tsx`）三处入口，保留桌面端单击直开文件选择器，并在所有文件回调遵循先 `Array.from(files)` 再清空 `e.target.value`。
+  - `ExamCropWorkbench.tsx` 保留现有独立「拍照切题」按钮；`ExamBankView.tsx` 仅文本导入不改。
+- **验收标准**：`npm run typecheck`、`npm test`、`npm run build` 及 `node scripts/cdp-smoke.mjs`（含主页拍照菜单、侧栏行内删会话二次确认）全部 0 报错通过，独立 commit 并推送 `origin/v3-personal`。

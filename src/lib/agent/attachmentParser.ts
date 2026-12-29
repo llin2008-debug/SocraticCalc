@@ -29,7 +29,7 @@ export const MAX_LLM_TEXT_EXCERPT_CHARS = 12000;
 const MAX_STASH_ENTRIES = 12;
 
 export const AGENT_ATTACHMENT_ACCEPT =
-  '.md,.markdown,.txt,.tex,.ics,.pdf,.csv,.tsv,.html,.htm,.json,image/png,image/jpeg,image/webp,image/gif';
+  'image/*,.md,.markdown,.txt,.tex,.ics,.pdf,.csv,.tsv,.html,.htm,.json,image/png,image/jpeg,image/webp,image/gif';
 
 export interface PendingAgentAttachment extends PersonalAgentAttachmentMeta {
   /** 注入本轮模型上下文的精简/结构化文本 */

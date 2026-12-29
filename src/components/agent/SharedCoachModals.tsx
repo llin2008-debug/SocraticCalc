@@ -8,19 +8,32 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { selectDueReviewMistakes } from '../../lib/coach/boxScheduler';
 import { applyMistakeReviewOutcome } from '../../lib/coach/coachAuditEngine';
 import {
+  ensureCoachJournalForDate,
   listMistakeCoachMetas,
   loadCoachJournal,
   loadCoachSchedule,
   saveCoachJournal,
+  scheduleMistakeForCoachReview,
+  submitCoachDiagnosticsForDate,
   upsertMistakeCoachMetas
 } from '../../lib/coach/coachRepo';
 import { getLocalDateKey } from '../../lib/db/studyPlanRepo';
-import { loadMistakesWithSync } from '../../services/mistakeStorage';
-import type { CoachAttemptMode, MistakeCoachMeta } from '../../types/coach';
+import { addMistake, loadMistakesWithSync } from '../../services/mistakeStorage';
+import type {
+  CoachAttemptMode,
+  CoachDiagnosticActual,
+  CoachJournalRecord,
+  MistakeCoachMeta
+} from '../../types/coach';
 import type { CoachReviewItem } from './CoachReviewModal';
 
 const LazyCoachReviewModal = React.lazy(() =>
   import('./CoachReviewModal').then((m) => ({ default: m.CoachReviewModal }))
+);
+const LazyCoachDiagnosticModal = React.lazy(() =>
+  import('./CoachDiagnosticModal').then((m) => ({
+    default: m.CoachDiagnosticModal
+  }))
 );
 const LazyCoachSeuImportModal = React.lazy(() =>
   import('./CoachSeuImportModal').then((m) => ({
@@ -30,22 +43,31 @@ const LazyCoachSeuImportModal = React.lazy(() =>
 
 export interface SharedCoachModalsProps {
   reviewOpen: boolean;
+  diagnosticOpen: boolean;
   toolboxOpen: boolean;
   planRevision: number;
   onCloseReview: () => void;
+  onCloseDiagnostic: () => void;
   onCloseToolbox: () => void;
   onDataMutated: () => void;
 }
 
 export const SharedCoachModals: React.FC<SharedCoachModalsProps> = ({
   reviewOpen,
+  diagnosticOpen,
   toolboxOpen,
   planRevision,
   onCloseReview,
+  onCloseDiagnostic,
   onCloseToolbox,
   onDataMutated
 }) => {
   const [dueReviewItems, setDueReviewItems] = useState<CoachReviewItem[]>([]);
+  const [diagnosticJournal, setDiagnosticJournal] =
+    useState<CoachJournalRecord | null>(null);
+  const [diagnosticDateKey, setDiagnosticDateKey] = useState<string>(() =>
+    getLocalDateKey()
+  );
 
   const loadDueReviews = useCallback(async () => {
     const todayKey = getLocalDateKey();
@@ -67,6 +89,70 @@ export const SharedCoachModals: React.FC<SharedCoachModalsProps> = ({
     if (!reviewOpen) return;
     void loadDueReviews();
   }, [reviewOpen, planRevision, loadDueReviews]);
+
+  const loadTodayDiagnostic = useCallback(async () => {
+    const todayKey = getLocalDateKey();
+    setDiagnosticDateKey(todayKey);
+    const journal = await ensureCoachJournalForDate(todayKey);
+    setDiagnosticJournal(journal);
+  }, []);
+
+  useEffect(() => {
+    if (!diagnosticOpen) return;
+    void loadTodayDiagnostic();
+  }, [diagnosticOpen, planRevision, loadTodayDiagnostic]);
+
+  const handleSubmitDiagnostics = useCallback(
+    async (
+      diagnostics: CoachDiagnosticActual[],
+      stuckPoint?: string,
+      journalDate = diagnosticDateKey,
+      messageId?: string
+    ) => {
+      const updated = await submitCoachDiagnosticsForDate({
+        diagnostics,
+        stuckPoint,
+        journalDate,
+        messageId
+      });
+      setDiagnosticJournal(updated);
+      onDataMutated();
+    },
+    [diagnosticDateKey, onDataMutated]
+  );
+
+  const handleQuickAddDiagnosticMistake = useCallback(
+    async (payload: {
+      topic: string;
+      question: string;
+      wrongAttempt?: string;
+      correctIdea: string;
+      subject: 'calculus' | 'linalg';
+    }): Promise<{ code: string; dueDate: string } | null> => {
+      const todayKey = getLocalDateKey();
+      const added = addMistake({
+        subject: payload.subject,
+        topic: payload.topic.slice(0, 48),
+        question: payload.question,
+        wrongAttempt: payload.wrongAttempt,
+        correctIdea: payload.correctIdea,
+        tags: ['闭卷诊断卡', '待回炉'],
+        source: 'manual',
+        sessionTitle: `教练诊断卡 · ${todayKey}`
+      });
+      const meta = await scheduleMistakeForCoachReview({
+        mistakeId: added.item.id,
+        title: added.item.topic,
+        subjectId: payload.subject,
+        errType: '步骤',
+        source: '闭卷诊断卡',
+        todayKey
+      });
+      onDataMutated();
+      return { code: meta.code, dueDate: meta.dueDate };
+    },
+    [onDataMutated]
+  );
 
   const handleRecordOutcome = useCallback(
     async (
@@ -109,7 +195,7 @@ export const SharedCoachModals: React.FC<SharedCoachModalsProps> = ({
     [loadDueReviews, onDataMutated]
   );
 
-  if (!reviewOpen && !toolboxOpen) {
+  if (!reviewOpen && !diagnosticOpen && !toolboxOpen) {
     return null;
   }
 
@@ -121,6 +207,16 @@ export const SharedCoachModals: React.FC<SharedCoachModalsProps> = ({
           items={dueReviewItems}
           onRecordOutcome={handleRecordOutcome}
           onClose={onCloseReview}
+        />
+      )}
+      {diagnosticOpen && (
+        <LazyCoachDiagnosticModal
+          open={diagnosticOpen}
+          todayKey={diagnosticDateKey}
+          journal={diagnosticJournal}
+          onSubmitDiagnostics={handleSubmitDiagnostics}
+          onAddToMistakeReview={handleQuickAddDiagnosticMistake}
+          onClose={onCloseDiagnostic}
         />
       )}
       {toolboxOpen && (

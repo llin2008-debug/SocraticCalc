@@ -36,6 +36,8 @@ export interface CoachDiagnosticCardProps {
   initialStuckPoint?: string;
   /** 浏览已归档只读周报时禁用写回 */
   readOnly?: boolean;
+  /** 专注弹窗模式：仅展示【诊断题】题干（解析不到时自动回退全文） */
+  diagnosticOnly?: boolean;
   onSubmitDiagnostics?: (
     diagnostics: CoachDiagnosticActual[],
     stuckPoint?: string
@@ -64,6 +66,7 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
   initialDiagnostics,
   initialStuckPoint,
   readOnly = false,
+  diagnosticOnly = false,
   onSubmitDiagnostics,
   onAddToMistakeReview
 }) => {
@@ -72,9 +75,17 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
     [rawText, targetDate]
   );
 
+  const targetDateShort = /^\d{4}-\d{2}-\d{2}$/.test(targetDate)
+    ? targetDate.slice(5)
+    : targetDate;
+
   const sepIdx = rawText.indexOf(COACH_ANSWER_SEPARATOR);
   const frontMarkdown =
     sepIdx >= 0 ? rawText.slice(0, sepIdx).trim() : rawText.trim();
+  const displayFrontMarkdown =
+    diagnosticOnly && parsed.diagnosticSection.trim()
+      ? `**【诊断题】闭卷 10 分钟**\n\n${parsed.diagnosticSection.trim()}`
+      : frontMarkdown;
   const answerMarkdown =
     sepIdx >= 0
       ? rawText.slice(sepIdx + COACH_ANSWER_SEPARATOR.length).trim()
@@ -258,12 +269,12 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
 
   return (
     <div data-coach-diagnostic-card="true" className="space-y-3">
-      {/* 1. 前半段：计划 / 砍 / 判据 / 诊断题面 / 归因 */}
+      {/* 1. 前半段：计划 / 砍 / 判据 / 诊断题面 / 归因（或专注弹窗仅展示诊断题） */}
       <div className="math-prose text-sm leading-7 text-ink">
-        <MathMarkdown content={frontMarkdown} />
+        <MathMarkdown content={displayFrontMarkdown} />
       </div>
 
-      {parsed.violations.length > 0 && (
+      {!diagnosticOnly && parsed.violations.length > 0 && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-800 dark:text-amber-300">
           骨架校验提醒：{parsed.violations.join('；')}
         </div>
@@ -405,7 +416,7 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
                     </p>
                     {savedNotice && (
                       <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                        已同步写入实际
+                        已同步写入 {targetDateShort} 实际
                       </span>
                     )}
                   </div>
@@ -491,12 +502,17 @@ export const CoachDiagnosticCard: React.FC<CoachDiagnosticCardProps> = ({
                     />
                     <button
                       type="button"
+                      data-coach-diag-submit-btn="true"
                       disabled={!canSubmit}
                       onClick={() => void handleSaveScores()}
                       className="inline-flex items-center gap-1 rounded-xl bg-accent px-3 py-1 text-xs font-semibold text-white shadow-xs hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>{savedNotice ? '更新今日实际' : '写入今日实际'}</span>
+                      <span>
+                        {savedNotice
+                          ? `更新 ${targetDateShort} 实际`
+                          : `写入 ${targetDateShort} 实际`}
+                      </span>
                     </button>
                   </div>
 

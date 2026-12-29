@@ -33,8 +33,10 @@ import {
 } from '../../lib/agent/attachmentParser';
 import {
   COACH_ANSWER_SEPARATOR,
-  resolveDiagnosticCardInitialState
+  resolveDiagnosticCardInitialStateWithFallback,
+  resolveDiagnosticTargetDateKey
 } from '../../lib/coach/boxScheduler';
+import { saveCoachDiagnosticPromptForDate } from '../../lib/coach/coachRepo';
 import { AgentPendingConfirmBar } from './AgentPendingConfirmBar';
 import { AgentPersonaSettingsView } from './AgentPersonaSettingsView';
 import { AgentToolEventsList } from './AgentToolEventsList';
@@ -63,8 +65,10 @@ import {
   type PersonalAgentHostBridge
 } from '../../lib/agent/personalAgentTools';
 import {
-  focusElementIfDesktop
+  focusElementIfDesktop,
+  shouldUseMobileCaptureMenu
 } from '../../lib/ui/mobileFocusGuard';
+import { MobileMediaCapturePopover } from '../common/MobileMediaCapturePopover';
 import { useLiveTodayKey } from '../../hooks/useLiveTodayKey';
 import {
   addDaysToDateKey,
@@ -143,6 +147,8 @@ export interface PersonalAgentPaneProps {
   onOpenPlanPage?: () => void;
   /** 打开共享的 8 分钟回炉弹窗 */
   onOpenReviewModal?: () => void;
+  /** 打开共享的今日闭卷诊断（10 分钟）专注弹窗 */
+  onOpenDiagnosticModal?: () => void;
   /** 打开共享的 3-Tab 教练工具箱（排课/禁读锁/导入） */
   onOpenToolboxModal?: () => void;
   onToggleExpanded: () => void;
@@ -272,6 +278,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   onConsumeRequestedPlanOpen,
   onOpenPlanPage,
   onOpenReviewModal,
+  onOpenDiagnosticModal,
   onOpenToolboxModal,
   onToggleExpanded,
   onClose
@@ -316,6 +323,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   >([]);
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const [attachmentNotice, setAttachmentNotice] = useState('');
+  const [captureMenuOpen, setCaptureMenuOpen] = useState(false);
   const [isDragActive, setIsDragActive] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [handoffBanner, setHandoffBanner] = useState('');
@@ -334,6 +342,8 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
   const isComposingRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const attachBtnRef = useRef<HTMLButtonElement | null>(null);
   const scannedPdfFilesRef = useRef<Map<string, File>>(new Map());
   const sentAttachmentsCacheRef = useRef<Map<string, PendingAgentAttachment[]>>(
     new Map()
@@ -918,6 +928,19 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
           await persistCoachMessages([...historyWithUser, assistantMsg], {
             notifyHost: true
           });
+          if (assistantMsg.text.includes(COACH_ANSWER_SEPARATOR)) {
+            const msgDateKey = getMessageDateKey(assistantMsg.createdAt);
+            const planDateKey = resolveDiagnosticTargetDateKey(
+              assistantMsg.text,
+              msgDateKey
+            );
+            await saveCoachDiagnosticPromptForDate({
+              targetDate: planDateKey,
+              messageId: assistantMsg.id,
+              rawText: assistantMsg.text,
+              createdAt: assistantMsg.createdAt
+            });
+          }
           await refreshCoachData();
         } else {
           await persistMessages([...historyWithUser, assistantMsg]);
@@ -1662,21 +1685,41 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                             renderToolEvents(msg.toolEvents, msg.id)}
                           {msg.text.includes(COACH_ANSWER_SEPARATOR) ? (
                             (() => {
+                              const planDateKey = resolveDiagnosticTargetDateKey(
+                                msg.text,
+                                dateKey
+                              );
                               const firstDiagOfDate = displayedMessages.find(
-                                (m) =>
-                                  m.role === 'assistant' &&
-                                  getMessageDateKey(m.createdAt) === dateKey &&
-                                  m.text.includes(COACH_ANSWER_SEPARATOR)
+                                (m) => {
+                                  if (
+                                    m.role !== 'assistant' ||
+                                    !m.text.includes(COACH_ANSWER_SEPARATOR)
+                                  ) {
+                                    return false;
+                                  }
+                                  return (
+                                    resolveDiagnosticTargetDateKey(
+                                      m.text,
+                                      getMessageDateKey(m.createdAt)
+                                    ) === planDateKey
+                                  );
+                                }
                               )?.id;
-                              const diagInit = resolveDiagnosticCardInitialState({
-                                messageId: msg.id,
-                                firstDiagnosticMessageIdOfDate: firstDiagOfDate,
-                                actual: journalsByDate[dateKey]?.actual
-                              });
+                              const diagInit =
+                                resolveDiagnosticCardInitialStateWithFallback({
+                                  messageId: msg.id,
+                                  firstDiagnosticMessageIdOfDate: firstDiagOfDate,
+                                  targetActual: journalsByDate[planDateKey]?.actual,
+                                  legacyActual:
+                                    planDateKey !== dateKey
+                                      ? journalsByDate[dateKey]?.actual
+                                      : null
+                                });
                               return (
                                 <CoachDiagnosticCard
+                                  key={msg.id}
                                   rawText={msg.text}
-                                  targetDate={addDaysToDateKey(dateKey, 1)}
+                                  targetDate={planDateKey}
                                   initialDiagnostics={diagInit.initialDiagnostics}
                                   initialStuckPoint={diagInit.initialStuckPoint}
                                   readOnly={Boolean(viewingArchiveWeek)}
@@ -1687,7 +1730,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                                           handleSubmitCoachDiagnostics(
                                             diags,
                                             stuck,
-                                            dateKey,
+                                            planDateKey,
                                             msg.id
                                           )
                                   }
@@ -1925,8 +1968,24 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               accept={AGENT_ATTACHMENT_ACCEPT}
               className="hidden"
               onChange={(e) => {
-                if (e.target.files && e.target.files.length > 0) {
-                  void handleAttachFiles(e.target.files);
+                const files = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                if (files.length > 0) {
+                  void handleAttachFiles(files);
+                }
+              }}
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                if (files.length > 0) {
+                  void handleAttachFiles(files);
                 }
               }}
             />
@@ -1999,13 +2058,22 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
               <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-0.5">
                 <div className="flex items-center gap-1.5">
                   <button
+                    ref={attachBtnRef}
                     type="button"
                     data-agent-attach-btn="true"
                     disabled={isSending || attachmentBusy || pendingAttachments.length >= MAX_AGENT_ATTACHMENTS}
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => {
+                      if (shouldUseMobileCaptureMenu()) {
+                        setCaptureMenuOpen((prev) => !prev);
+                      } else {
+                        fileInputRef.current?.click();
+                      }
+                    }}
                     title="上传附件（图片 / PDF / MD / TXT / LaTeX / ICS / CSV / HTML / JSON，也支持拖拽与粘贴截图）"
                     aria-label="上传附件"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-45"
+                    aria-haspopup="menu"
+                    aria-expanded={captureMenuOpen}
+                    className="sc-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-surface hover:text-ink disabled:opacity-45"
                   >
                     {attachmentBusy ? (
                       <Loader2 className="h-4 w-4 animate-spin text-accent" />
@@ -2013,6 +2081,15 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                       <Paperclip className="h-4 w-4" />
                     )}
                   </button>
+                  <MobileMediaCapturePopover
+                    open={captureMenuOpen}
+                    anchorRef={attachBtnRef}
+                    placement="top"
+                    pickerLabel="相册 / 文件"
+                    onSelectCamera={() => cameraInputRef.current?.click()}
+                    onSelectPicker={() => fileInputRef.current?.click()}
+                    onClose={() => setCaptureMenuOpen(false)}
+                  />
                   <span className="hidden text-[11px] text-muted/60 sm:inline">
                     Enter 发送 · Shift+Enter 换行
                   </span>
@@ -2418,6 +2495,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                 sharedStudyPlan={studyPlan}
                 onSharedStudyPlanChange={setStudyPlan}
                 onOpenReviewModal={openReviewModal}
+                onOpenDiagnosticModal={onOpenDiagnosticModal}
                 onOpenToolboxModal={openToolboxModal}
                 onStartEveningReport={handleStartEveningReportInline}
                 onOpenAgent={() => setMobileSubView('chat')}
@@ -2451,6 +2529,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                 sharedStudyPlan={studyPlan}
                 onSharedStudyPlanChange={setStudyPlan}
                 onOpenReviewModal={openReviewModal}
+                onOpenDiagnosticModal={onOpenDiagnosticModal}
                 onOpenToolboxModal={openToolboxModal}
                 onStartEveningReport={handleStartEveningReportInline}
                 onOpenAgent={() => {

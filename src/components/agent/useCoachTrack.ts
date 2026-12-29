@@ -8,7 +8,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildCoachScheduleIcs } from '../../lib/agent/icsUtils';
 import type { PersonalAgentHostBridge } from '../../lib/agent/personalAgentTools';
-import { selectDueReviewMistakes } from '../../lib/coach/boxScheduler';
+import {
+  COACH_ANSWER_SEPARATOR,
+  resolveDiagnosticTargetDateKey,
+  selectDueReviewMistakes
+} from '../../lib/coach/boxScheduler';
 import {
   applyMistakeReviewOutcome,
   computeWeeklyAuditSummary
@@ -27,15 +31,17 @@ import {
   loadCoachWeekPlan,
   loadCoachWeekThreadMessages,
   saveActiveCoachWeekThreadMeta,
+  saveCoachDiagnosticPromptForDate,
   saveCoachJournal,
   saveCoachState,
   saveCoachWeekThreadMessages,
   scheduleMistakeForCoachReview,
+  submitCoachDiagnosticsForDate,
   upsertMistakeCoachMetas,
   type ArchivedCoachWeekThread
 } from '../../lib/coach/coachRepo';
 import { getActiveExamLocks } from '../../lib/coach/examLockGuard';
-import { addDaysToDateKey } from '../../lib/db/studyPlanRepo';
+import { addDaysToDateKey, getLocalDateKey } from '../../lib/db/studyPlanRepo';
 import { addMistake, loadMistakesWithSync } from '../../services/mistakeStorage';
 import type {
   CoachAttemptMode,
@@ -130,19 +136,57 @@ export function useCoachTrack({
     const dueMetas = selectDueReviewMistakes(metas, todayKey);
     const mistakeMap = new Map(mistakes.map((m) => [m.id, m]));
 
+    // 自动补写今日缺失的诊断题快照（兼容昨夜生成但尚未写入 diagnosticPrompt 的历史消息，覆盖滚周后的最近一期归档）
+    let resolvedTodayJournal = journal;
+    const candidateDiagMsgs = [
+      ...weekMsgs,
+      ...(archived[0]?.messages ?? [])
+    ]
+      .filter((m) => {
+        if (m.role !== 'assistant' || !m.text.includes(COACH_ANSWER_SEPARATOR)) {
+          return false;
+        }
+        const dt = new Date(m.createdAt);
+        const msgDateKey = !Number.isNaN(dt.getTime())
+          ? getLocalDateKey(dt)
+          : /^\d{4}-\d{2}-\d{2}/.test(m.createdAt)
+            ? m.createdAt.slice(0, 10)
+            : todayKey;
+        return resolveDiagnosticTargetDateKey(m.text, msgDateKey) === todayKey;
+      })
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+    const latestDiagMsg = candidateDiagMsgs[0];
+    if (latestDiagMsg) {
+      const existingPrompt = resolvedTodayJournal.diagnosticPrompt;
+      const shouldBackfill =
+        !existingPrompt ||
+        (latestDiagMsg.id !== existingPrompt.messageId &&
+          Date.parse(latestDiagMsg.createdAt) >
+            Date.parse(existingPrompt.createdAt));
+      if (shouldBackfill) {
+        resolvedTodayJournal = await saveCoachDiagnosticPromptForDate({
+          targetDate: todayKey,
+          messageId: latestDiagMsg.id,
+          rawText: latestDiagMsg.text,
+          createdAt: latestDiagMsg.createdAt
+        });
+      }
+    }
+
     const journalMap: Record<string, CoachJournalRecord> = {};
     for (const j of journals) {
       journalMap[j.date] = j;
     }
-    journalMap[journal.date] = journal;
+    journalMap[resolvedTodayJournal.date] = resolvedTodayJournal;
 
-    todayJournalRef.current = journal;
+    todayJournalRef.current = resolvedTodayJournal;
     coachStateRef.current = st;
     coachWeekMetaRef.current = weekMeta;
     coachMessagesRef.current = weekMsgs;
     dueReviewCountRef.current = dueMetas.length;
 
-    setTodayJournal(journal);
+    setTodayJournal(resolvedTodayJournal);
     setJournalsByDate(journalMap);
     setCoachState(st);
     setCoachWeekPlan(wp);
@@ -150,7 +194,7 @@ export function useCoachTrack({
     setCoachMessages(weekMsgs);
     setArchivedCoachWeeks(archived);
     setActiveLockCount(getActiveExamLocks(locks, todayKey).length);
-    setHighPressureMode(Boolean(journal.actual.highPressureFallback));
+    setHighPressureMode(Boolean(resolvedTodayJournal.actual.highPressureFallback));
     setDueReviewItems(
       dueMetas.map((meta) => ({ meta, mistake: mistakeMap.get(meta.mistakeId) }))
     );
@@ -306,29 +350,11 @@ export function useCoachTrack({
       journalDate = todayKey,
       messageId?: string
     ) => {
-      const journal = await ensureCoachJournalForDate(journalDate);
-      const nowIso = new Date().toISOString();
-      const nextByMsg = messageId
-        ? {
-            ...(journal.actual.diagnosticsByMessageId ?? {}),
-            [messageId]: {
-              diagnostics,
-              ...(stuckPoint ? { stuckPoint } : {}),
-              savedAt: nowIso
-            }
-          }
-        : journal.actual.diagnosticsByMessageId;
-      await saveCoachJournal({
-        ...journal,
-        actual: {
-          ...journal.actual,
-          diagnostics,
-          ...(messageId ? { diagnosticMessageId: messageId } : {}),
-          ...(nextByMsg ? { diagnosticsByMessageId: nextByMsg } : {}),
-          stuckPoint: stuckPoint || journal.actual.stuckPoint,
-          submitted: true,
-          updatedAt: nowIso
-        }
+      await submitCoachDiagnosticsForDate({
+        diagnostics,
+        stuckPoint,
+        journalDate,
+        messageId
       });
       bridgeRef.current.onDataMutated();
       await refreshCoachData();
