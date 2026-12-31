@@ -514,7 +514,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
             type: 'string',
             enum: ['settings_sync', 'coach_toolbox'],
             description:
-              '可选直达弹窗：settings_sync 打开设置页并滚动聚焦到跨端同步/扫码配对区；coach_toolbox 打开教练 3-Tab 工具箱（排课/禁读锁/SEU 迁入）'
+              '可选直达弹窗：settings_sync 打开设置页并滚动聚焦到跨端同步/扫码配对区；coach_toolbox 打开教练 3-Tab 工具箱（排课/禁读锁/本地教练数据迁入）'
           },
           triggerSyncNow: {
             type: 'boolean',
@@ -668,7 +668,7 @@ export const PERSONAL_AGENT_TOOLS: ReadonlyArray<LlmToolDefinition> = [
     function: {
       name: 'export_data',
       description:
-        'L2 安全导出数据：一键导出脱敏全量备份 JSON（full_backup，自动剥离全部 API Key）、导出指定会话为 Markdown（session_markdown）、导出抽认卡组为 Markdown（flashcards_markdown）、导出历史学案为离线可打印 HTML（study_guide_html）、导出历史学案为 Markdown（study_guide_markdown）、导出 DDL 与待办日历（study_plan_ics）、导出带精确时间段与提前闹钟的每日教练学习盒日历（coach_schedule_ics），或导出 D:\\seu 兼容 Markdown 快照包（seu_snapshot）。注：导入恢复涉及文件选择器与覆盖风险，请引导用户在设置页或教练工具箱手动操作。',
+        'L2 安全导出数据：一键导出脱敏全量备份 JSON（full_backup，自动剥离全部 API Key）、导出指定会话为 Markdown（session_markdown）、导出抽认卡组为 Markdown（flashcards_markdown）、导出历史学案为离线可打印 HTML（study_guide_html）、导出历史学案为 Markdown（study_guide_markdown）、导出 DDL 与待办日历（study_plan_ics）、导出带精确时间段与提前闹钟的每日教练学习盒日历（coach_schedule_ics），或导出本地学习教练兼容 Markdown 快照包（seu_snapshot）。注：导入恢复涉及文件选择器与覆盖风险，请引导用户在设置页或教练工具箱手动操作。',
       parameters: {
         type: 'object',
         properties: {
@@ -3790,14 +3790,14 @@ export async function executePersonalAgentTool(
           '../../services/fileExport'
         );
         const fileName = sanitizeExportFilename(
-          `SocraticCalc-SEU快照-${todayKey}`,
+          `SocraticCalc-学习教练快照-${todayKey}`,
           '.md'
         );
         const exported = await exportFile({
           content: snapshotMd,
           fileName,
           mimeType: 'text/markdown;charset=utf-8',
-          shareTitle: 'SocraticCalc SEU 兼容快照'
+          shareTitle: 'SocraticCalc 学习教练兼容快照'
         });
         return {
           toolMessageContent: JSON.stringify({
@@ -3811,9 +3811,9 @@ export async function executePersonalAgentTool(
             id: makeEventId('exp_seu'),
             toolName,
             level: 'L2',
-            label: '导出 SEU 兼容快照包 (.md)',
+            label: '导出学习教练兼容快照包 (.md)',
             status: 'done',
-            summary: `已导出兼容 D:\\seu 格式的纯文本快照包（含 ${metas.length} 条错题元数据）→ ${exported.fileName}`
+            summary: `已导出兼容本地学习教练格式的纯文本快照包（含 ${metas.length} 条错题元数据）→ ${exported.fileName}`
           }
         };
       }

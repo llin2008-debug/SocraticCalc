@@ -6,7 +6,7 @@
 
 export type CoachTier = 'A' | 'B' | 'C';
 
-/** 0 = 周一 ... 6 = 周日（与 Python date.weekday() 及 D:\seu\90_scripts\day.py 保持一致） */
+/** 0 = 周一 ... 6 = 周日（与 Python date.weekday() 保持一致） */
 export type CoachWeekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export type CoachBoxKind =

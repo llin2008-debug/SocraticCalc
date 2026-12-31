@@ -1,7 +1,7 @@
 # SocraticCalc
 
 面向工科数理（高等数学、线性代数等，支持扩展自定义学科）的苏格拉底式防剧透 AI 学习工作台。  
-BG4L0070 人工智能通识导论课程双人协作项目，基于 Web + PWA 形态交付（线上演示：<https://socraticcalc.xyz>，Cloudflare Pages + Pages Functions），并在服务层预留 Capacitor 原生打包适配位。
+个人独立维护的工科数理学习工作台，基于 Web + PWA 形态交付（线上站点：<https://socraticcalc.xyz>，Cloudflare Pages + Pages Functions），并在服务层预留 Capacitor 原生打包适配位。
 
 ---
 

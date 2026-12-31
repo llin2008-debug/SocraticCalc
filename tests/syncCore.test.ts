@@ -1281,9 +1281,9 @@ describe('Cloudflare D1 Sync API (atomic seq, pagination, blob limit, CORS, 503)
             uploadedAt: '2026-12-01T00:00:00.000Z'
           },
           {
-            id: 'user_seu_final_1',
-            fileName: 'seu-final.md',
-            title: 'SEU 期末真题',
+            id: 'user_math_final_1',
+            fileName: 'math-final.md',
+            title: '高数期末真题',
             subject: 'calculus',
             enabled: true,
             rawContent: '# 真题\n## 1\n真实内容',
@@ -1332,7 +1332,7 @@ describe('Cloudflare D1 Sync API (atomic seq, pagination, blob limit, CORS, 503)
       ) as Array<{ id: string }>;
       assert.deepEqual(
         remainingDocs.map((d) => d.id),
-        ['user_seu_final_1']
+        ['user_math_final_1']
       );
       const remainingMistakes = JSON.parse(
         store.get(MISTAKES_STORAGE_KEY) ?? '[]'

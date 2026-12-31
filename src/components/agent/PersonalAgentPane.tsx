@@ -1558,7 +1558,7 @@ export const PersonalAgentPane: React.FC<PersonalAgentPaneProps> = ({
                       onClick={openToolboxModal}
                       className="rounded-full bg-surface/85 px-3 py-1.5 text-xs font-medium text-ink/80 hover:bg-accent-soft hover:text-accent"
                     >
-                      D:\seu 导入与禁读锁
+                      教练数据导入与禁读锁
                     </button>
                   </div>
                 ) : (

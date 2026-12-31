@@ -1,5 +1,5 @@
 /**
- * D:\seu 历史数据一键导入与兼容 Markdown 快照导出器（v3-personal）
+ * 本地学习教练历史数据一键导入与兼容 Markdown 快照导出器（v3-personal）
  * - 解析 state.json、PLAN_WEEK.md 与 20_errors/*.md（YAML frontmatter + 题目/卡点/起手信号/更快路线）
  * - 支持先预览匹配数量再确认写入，严守「frontmatter done: true 仅作排期标记，不伪造独立迁移实证」
  */
@@ -70,7 +70,7 @@ function stripBom(raw: string): string {
   return raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
 }
 
-/** 零依赖轻量 YAML frontmatter 解析器（与 D:\seu\90_scripts\day.py 完全兼容） */
+/** 零依赖轻量 YAML frontmatter 解析器（兼容本地学习教练脚本格式） */
 export function parseYamlFrontmatter(raw: string): {
   meta: Record<string, string>;
   body: string;
@@ -162,7 +162,7 @@ function parseBoolFlag(raw?: string): boolean {
   return v === 'true' || v === 'yes' || v === '1' || v === 'done';
 }
 
-/** 解析单篇 D:\seu\20_errors\E0xx-*.md */
+/** 解析单篇 20_errors/E0xx-*.md 错题文件 */
 export function parseSeuErrorMarkdown(
   fileName: string,
   rawContent: string
@@ -220,7 +220,7 @@ export function parseSeuErrorMarkdown(
   };
 }
 
-/** 解析 D:\seu\80_meta\state.json */
+/** 解析 80_meta/state.json 教练状态文件 */
 export function parseSeuStateJson(rawContent: string): Partial<CoachState> | null {
   try {
     const obj = JSON.parse(stripBom(rawContent)) as Record<string, unknown>;
@@ -322,7 +322,7 @@ export function parseSeuStateJson(rawContent: string): Partial<CoachState> | nul
   }
 }
 
-/** 解析 D:\seu\00_mission\PLAN_WEEK.md */
+/** 解析 00_mission/PLAN_WEEK.md 周计划文件 */
 export function parseSeuPlanWeekMd(
   rawContent: string
 ): Partial<CoachWeekPlan> | null {
@@ -538,7 +538,7 @@ export async function commitSeuImportPreview(
 }
 
 /**
- * 导出与 D:\seu 目录结构兼容的 Markdown 快照包（纯文本单文件归档，含 state.json、PLAN_WEEK.md 与 20_errors frontmatter）
+ * 导出与本地学习教练目录结构兼容的 Markdown 快照包（纯文本单文件归档，含 state.json、PLAN_WEEK.md 与 20_errors frontmatter）
  */
 export function buildSeuCompatibleMarkdownSnapshot(params: {
   state: CoachState;
@@ -573,7 +573,7 @@ export function buildSeuCompatibleMarkdownSnapshot(params: {
   );
 
   return [
-    `# SocraticCalc × SEU 学习教练兼容快照（${getLocalDateKey()}）`,
+    `# SocraticCalc 学习教练兼容快照（${getLocalDateKey()}）`,
     '',
     '## 1. 80_meta/state.json',
     '',

@@ -1,7 +1,6 @@
 # SocraticCalc v3 分阶段重构与优化路线图
 
-> 修订日期：2026-12-28｜基准分支：`v3-personal`（HEAD `ee4de52`，已推送至 `origin/v3-personal`）
-> 课程基线：`main` @ `7b25eca`（课程里程碑标签 `v2.1-course-submission` @ `2fed985`，冻结至 2026-12-30；遵循 `AGENTS.md` §5，未获用户明确合并指令前严禁触碰 `main`）
+> 修订日期：2026-12-31｜基准分支：`main`（`v3-personal` 已获明确授权完成脱敏收口并 fast-forward 并入 `main`；历史课程里程碑标签 `v2.1-course-submission` @ `2fed985` 永久保留不触碰）
 > 命名约定：代码、文档与提示词统一使用 `agent` / 个人助手页（PersonalAgent），用户自定义助手昵称由运行时配置渲染，不在文档或代码中硬编码。
 > 全局门禁：每个 Phase 完成后均需通过 `npm run typecheck`、`npm test`、`npm run build`（0 错误、全量单测通过），并满足对应 Phase 验收标准。
 
@@ -18,11 +17,13 @@
 ## Phase 0：发布切换与仓库卫生（12-30 答辩结束后、获用户显式指令执行）
 
 - [x] **清理未跟踪目录 `Microsoft/`（已在 Step 0 前置完成）**：删除 PowerShell 模块分析缓存目录并在 `.gitignore` 加入 `Microsoft/`。
-- [ ] **Production D1 建库与主干合并（须用户显式指令）**：
+- [x] **主干合并与基础文档脱敏**：已完成全仓 `SEU` / `D:\seu` / 课程号脱敏、Production 占位文案切换及 `v3-personal` fast-forward 并入 `main`（里程碑标签 `v2.1-course-submission` 保持 `2fed985` 不变）。
+- [ ] **Production D1 建库与绑定核验（待维护者在 Cloudflare 控制台核验）**：
   - 在 Cloudflare 新建生产环境 D1 数据库并执行 `migrations/0001_sync.sql`。
   - 在 Cloudflare Pages Production 控制台绑定 `SYNC_DB`（遵循 `AGENTS.md` §5，严禁在仓库新增/修改 `wrangler.toml` / `wrangler.jsonc`）。
-  - 获明确指令后将 `v3-personal` 合并至 `main`。
-- [ ] **同步对外文档与清理旧分支**：更新停留在 2026-12-24 的 `README.md` 与 `spec.md`（移除已下线的 `demoMode` 描述，补齐 D1 E2EE 同步与三档辅导模式），清理已合入的 `v2-next`、`feat/*` 旧分支（删除远端分支不可逆，须逐个经用户确认）。
+- [ ] **后续对外文档深度同步与旧分支清理（暂不执行）**：
+  - 完整重写 `README.md`，移除已下线的 `demoMode` 描述、过时目录与旧单测数，补齐 D1 E2EE 同步、三档辅导模式与每日学习教练说明。
+  - 清理已合入的 `v2-next`、`feat/*` 旧分支（删除远端分支不可逆，须逐个经用户确认）。
 - **验收标准**：线上 `https://socraticcalc.xyz` `/api/sync/pull` 与 `/api/sync/push` 正常响应非 `503`；工作区无未跟踪杂文件。
 
 ## Phase 2.5：个人助手（`agent`）内响应式计划栏与体验收口（增量优化，不回退 `ee4de52`）
@@ -72,8 +73,8 @@
   - 已新增 `scripts/cdp-smoke.mjs`（无头 Chrome/Edge + Node 内置 WebSocket，支持 `CHROME_PATH` 与 Windows 常见路径探测），实测 9/9 通过（桌面 1440×900 + 移动 375×812 宽矩阵横向滚动、回底按钮不遮挡公式）。
   - 静态规则已在 Phase 1 并入 `npm test`（`tests/securityAndLearning.test.ts`）。
 - [ ] **开源前卫生收口（若未来计划公开仓库）**
-  - 泛化 `SEU` / `D:\seu` 命中（保持导入格式向后兼容；`katexStyles.generated.ts` 只改生成源）。
-  - 复核并更新 `docs/screenshots/01.png`～`06.png`；公开前使用 `git-filter-repo --mailmap` 清洗历史提交邮箱。
+  - [x] 泛化 `SEU` / `D:\seu` / 课程号命中（保持导入格式、内部标识 `seu_snapshot` / `seu-exam-` / Tab `id: 'seu'` 与文件名向后兼容；`katexStyles.generated.ts` 为 base64 字体随机子串不触碰）。
+  - [ ] 复核并更新 `docs/screenshots/01.png`～`06.png`；公开前使用 `git-filter-repo --mailmap` 清洗历史提交邮箱。
 - **验收标准**：`PersonalAgentPane` 主 chunk 体积严格低于基线；入口 JS 维持在 `110 kB gzip` 以内（实测 `108.54 kB gzip`）；PWA precache 显著低于基线（`5555.67 KiB -> 2367.36 KiB`）且首次使用重型模块后断网可复开；`scripts/cdp-smoke.mjs` 375px 烟测与静态规则检查全部通过。
 
 ## Phase 4.5：UI、交互与动效精修（P0 → P1 → P2）

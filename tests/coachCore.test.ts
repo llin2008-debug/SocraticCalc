@@ -943,7 +943,7 @@ function createMemoryLocalStorageWindow() {
   };
 }
 
-describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & adaptive home pill', () => {
+describe('Phase 3: coachRepo dirty queue, local coach importer, all-path exam_locks & adaptive home pill', () => {
   it('enqueues fine-grained (domain, recordId) dirty entries for coachRepo writes and rolls over weekly coach thread', async () => {
     const prevWin = (globalThis as Record<string, unknown>).window;
     (globalThis as Record<string, unknown>).window = createMemoryLocalStorageWindow();
@@ -1019,7 +1019,7 @@ describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & ada
     }
   });
 
-  it('parses D:\\seu state.json, PLAN_WEEK.md, and 20_errors/*.md frontmatter into import preview & snapshot', () => {
+  it('parses local coach state.json, PLAN_WEEK.md, and 20_errors/*.md frontmatter into import preview & snapshot', () => {
     const sampleErrMd = [
       '---',
       'id: E020',
@@ -1113,6 +1113,7 @@ describe('Phase 3: coachRepo dirty queue, seuImporter, all-path exam_locks & ada
       mistakeMetas: createFixtureMetas()
     });
     assert.match(snapshotMd, /id: E021/);
+    assert.match(snapshotMd, /# SocraticCalc 学习教练兼容快照/);
     assert.match(snapshotMd, /80_meta\/state\.json/);
   });
 

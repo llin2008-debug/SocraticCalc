@@ -1,6 +1,6 @@
 # AGENTS.md — SocraticCalc 个人维护与 AI 协作规范
 
-你正在协助仓库维护者持续迭代 **SocraticCalc（理工科数理防剧透解题、交互画布与真题复盘助手）**，当前为个人独立维护模式（`main` 部署于 `https://socraticcalc.xyz`，个人 v3 迭代在 `v3-personal` 分支及对应 Cloudflare Pages Preview 上进行）。修改任何代码前请遵守以下工程规范。
+你正在协助仓库维护者持续迭代 **SocraticCalc（理工科数理防剧透解题、交互画布与真题复盘助手）**，当前为个人独立维护模式（`v3-personal` 已并入 `main`，`main` 部署于 `https://socraticcalc.xyz` 作为主分支生产环境）。修改任何代码前请遵守以下工程规范。
 
 ## 1. 技术栈与架构铁律
 - **核心技术栈**：Vite + React 18 + TypeScript + Tailwind CSS + `vite-plugin-pwa` + `react-markdown` + `remark-math` + `rehype-katex` + `katex` + `lucide-react` + `dexie` + `pdfjs-dist` + `mathlive`。
@@ -46,6 +46,6 @@
 
 ## 5. 开发与验收工作流
 - **先方案后代码**：新建模块或改动超过 2 个文件前，先给出简明变更清单与设计思路，确认后再动代码。
-- **分支与云端配置保护**：课程基线提交窗口期内（或未获明确合并指令前），所有 v3 个人化开发严格仅在 `v3-personal` 分支进行，严禁触碰 `main` 与里程碑标签 `v2.1-course-submission`；严禁在仓库新增或修改 `wrangler.toml` / `wrangler.jsonc`，避免覆盖 Cloudflare Pages 控制台绑定。
+- **分支与云端配置保护**：`v3-personal` 已并入 `main`（`https://socraticcalc.xyz` 为主分支生产部署）；严禁触碰或移动历史里程碑标签 `v2.1-course-submission`；严禁在仓库新增或修改 `wrangler.toml` / `wrangler.jsonc`，避免覆盖 Cloudflare Pages 控制台绑定。
 - **提交前必检**：每次改动后必须运行 `npm test`、`npm run typecheck`、`npm run build` 确保 0 错误、全部单测通过。
 - **交付说明**：每次修改完成后简洁说明：(1) 改动文件清单；(2) 设计思路或根因；(3) 手动复测步骤与建议 Commit 信息。

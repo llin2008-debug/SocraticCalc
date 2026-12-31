@@ -354,7 +354,7 @@ export const CloudSyncSection: React.FC = () => {
                 type="url"
                 value={endpointDraft}
                 onChange={(e) => setEndpointDraft(e.target.value)}
-                placeholder="例如 https://v3-personal.socraticcalc.pages.dev"
+                placeholder="例如 https://socraticcalc.xyz"
                 autoComplete="off"
                 spellCheck={false}
                 className="mt-1.5 w-full rounded-xl border border-ink/15 bg-surface/65 px-2.5 py-1.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-muted/70 focus:border-accent focus:bg-canvas focus:outline-none"

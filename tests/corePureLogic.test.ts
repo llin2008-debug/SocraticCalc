@@ -1246,7 +1246,7 @@ describe('Personal Agent (L0-L3): persona isolation, DDL countdown & undo/confir
   it('builds 0-token daily briefing with urgent DDL countdown and prior-day unfinished carry-over count', () => {
     const profile = sanitizePersonalAgentProfile({
       name: 'agent',
-      userTitle: '林同学',
+      userTitle: '同学',
       style: 'strict',
       ddlAlertDays: 5,
       dailyBriefingEnabled: true,
@@ -1291,7 +1291,7 @@ describe('Personal Agent (L0-L3): persona isolation, DDL countdown & undo/confir
     });
 
     assert.equal(briefing.carryOverCount, 1);
-    assert.match(briefing.text, /林同学/);
+    assert.match(briefing.text, /同学/);
     assert.match(briefing.text, /高等数学期末考试/);
     assert.match(briefing.text, /剩 3 天/);
     assert.match(briefing.text, /6 张到期抽认卡/);

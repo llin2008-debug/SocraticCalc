@@ -1,6 +1,6 @@
 # SocraticCalc（`v2-next`）工程报告素材包
 
-> 本文档所有数字、commit hash、包体积与巡检结果均采集自 `v2-next` 分支实测命令（基准提交 `4ff723f` + Post-Trial v2.1 Batch 3 收口变更），线上部署地址：<https://socraticcalc.xyz>（Cloudflare Pages + Pages Functions），零编造、零估算，可直接用于撰写 BG4L0070 课程开发报告（≤5 页 PDF）与答辩 PPT（≤10 页）。
+> 本文件为 v2 历史工程指标归档：所有数字、commit hash、包体积与巡检结果均采集自 `v2-next` 分支实测命令（基准提交 `4ff723f` + Post-Trial v2.1 Batch 3 收口变更），线上部署地址：<https://socraticcalc.xyz>（Cloudflare Pages + Pages Functions），零编造、零估算。
 
 ---
 

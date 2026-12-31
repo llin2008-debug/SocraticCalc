@@ -2,7 +2,7 @@
  * 教练配置与工具箱弹层（3 Tab 轻量化收口）：
  * 1. 排课与考试：编辑课程章节/游标/backlog、增删考试日期、配置周一～周日固定学习盒与晚间汇报时间
  * 2. 考前禁读锁：全链路物理屏蔽 RAG、会话消息、错题与历史学案
- * 3. SEU 迁入/导出：多选 D:\seu 文件预览导入 + 导出兼容 Markdown 快照
+ * 3. 教练数据迁入/导出：多选本地教练文件预览导入 + 导出兼容 Markdown 快照
  */
 
 import React, { useEffect, useRef, useState } from 'react';
@@ -370,9 +370,9 @@ export const CoachSeuImportModal: React.FC<CoachSeuImportModalProps> = ({
       });
       await exportFile({
         content: md,
-        fileName: sanitizeExportFilename('seu-coach-snapshot', '.md'),
+        fileName: sanitizeExportFilename('coach-snapshot', '.md'),
         mimeType: 'text/markdown;charset=utf-8',
-        shareTitle: 'SEU 学习教练兼容快照'
+        shareTitle: '学习教练兼容快照'
       });
       setNotice('已导出兼容 Markdown 快照包。');
     } finally {
@@ -438,7 +438,7 @@ export const CoachSeuImportModal: React.FC<CoachSeuImportModalProps> = ({
               学习教练配置与工具箱
             </h3>
             <p className="text-[11px] text-muted">
-              自定义周课表/章节/考试、管理考前物理禁读锁，或迁入 D:\seu 数据
+              自定义周课表/章节/考试、管理考前物理禁读锁，或迁入本地教练数据
             </p>
           </div>
           <button
@@ -461,7 +461,7 @@ export const CoachSeuImportModal: React.FC<CoachSeuImportModalProps> = ({
                 label: `考前禁读锁${locks.length > 0 ? ` (${locks.filter((l) => l.locked).length})` : ''}`,
                 icon: Lock
               },
-              { id: 'seu', label: 'SEU 迁入/导出', icon: Upload }
+              { id: 'seu', label: '教练数据迁入/导出', icon: Upload }
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -931,7 +931,7 @@ export const CoachSeuImportModal: React.FC<CoachSeuImportModalProps> = ({
             </section>
           )}
 
-          {/* Tab 3：D:\seu 迁入与兼容 Markdown 快照导出 */}
+          {/* Tab 3：本地教练数据迁入与兼容 Markdown 快照导出 */}
           {activeTab === 'seu' && (
             <section
               onDragOver={(e) => {
@@ -948,7 +948,7 @@ export const CoachSeuImportModal: React.FC<CoachSeuImportModalProps> = ({
             >
               <div>
                 <h4 className="text-xs font-semibold text-ink">
-                  D:\seu 一键迁入与兼容归档
+                  本地教练数据一键迁入与归档
                 </h4>
                 <p className="mt-0.5 text-[11px] text-muted">
                   支持多选或直接拖入 state.json、PLAN_WEEK.md 与 20_errors/*.md，预览确认后按细粒度分片写入并同步。

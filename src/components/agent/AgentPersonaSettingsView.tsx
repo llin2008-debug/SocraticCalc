@@ -160,7 +160,7 @@ export const AgentPersonaSettingsView: React.FC<
               userTitle: e.target.value
             }))
           }
-          placeholder="如：林同学 / 老板"
+          placeholder="如：同学 / 伙伴"
           className="w-full rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs text-ink focus:border-accent/55 focus:outline-none"
         />
       </label>

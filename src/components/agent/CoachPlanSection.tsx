@@ -119,7 +119,7 @@ export const CoachPlanSection: React.FC<CoachPlanSectionProps> = ({
             type="button"
             data-coach-import-btn="true"
             onClick={onOpenImportModal}
-            title="排课与考试配置、考前禁读锁与 D:\seu 导入导出"
+            title="排课与考试配置、考前禁读锁与本地教练数据导入导出"
             className="inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface hover:text-ink"
           >
             <SlidersHorizontal className="h-3 w-3" />

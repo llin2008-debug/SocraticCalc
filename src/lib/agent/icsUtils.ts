@@ -410,7 +410,7 @@ export interface BuildCoachScheduleIcsResult {
 
 /**
  * 消费同一份 CoachScheduleConfig + CoachState，导出带精确时段、VTIMEZONE、RRULE 与 VALARM 的教练日历 .ics
- * （移植并升级自 D:\seu\90_scripts\make_ics.py）
+ * （本地学习教练排程 .ics 导出器）
  */
 export function buildCoachScheduleIcs(
   params: BuildCoachScheduleIcsParams
